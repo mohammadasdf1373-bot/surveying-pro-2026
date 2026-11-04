@@ -11,27 +11,43 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP
+      - name: Extract project
         run: |
-          mkdir extracted
-          unzip -q SurveyingPro-GitHub-ready.zip -d extracted
+          mkdir -p /tmp/surveying
+          unzip -q -o SurveyingPro-GitHub-ready.zip -d /tmp/surveying
 
-          PROJECT_DIR=$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -printf '%h\n' | head -n 1)
+          PROJECT_DIR="/tmp/surveying/SurveyingPro-main"
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Gradle project not found"
+          if [ ! -f "$PROJECT_DIR/settings.gradle.kts" ]; then
+            echo "Project files not found!"
             exit 1
           fi
 
-          cp -a "$PROJECT_DIR"/. .
+          rm -rf app
 
-      - name: Save files
+          cp -a "$PROJECT_DIR/app" ./app
+          cp "$PROJECT_DIR/build.gradle.kts" .
+          cp "$PROJECT_DIR/settings.gradle.kts" .
+          cp "$PROJECT_DIR/gradle.properties" .
+
+          cp "$PROJECT_DIR/README.md" .
+          cp "$PROJECT_DIR/README_FA.md" .
+
+          rm -rf app/src/main/java/com/surveyingpro/app
+
+      - name: Save project files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .
-          git commit -m "Extract SurveyingPro project" || echo "No changes"
-          git push
+
+          git add app build.gradle.kts settings.gradle.kts gradle.properties README.md README_FA.md
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract SurveyingPro source files"
+            git push
+          else
+            echo "No changes to save"
+          fi
