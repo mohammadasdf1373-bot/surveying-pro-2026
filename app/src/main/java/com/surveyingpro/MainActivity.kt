@@ -60,6 +60,7 @@ data class SurveyPoint(
 
 data class Vertex(val e: Double, val n: Double, val h: Double = 0.0)
 data class DrawLine(val a: Vertex, val b: Vertex)
+data class DrawPolyline(val vertices: List<Vertex>)
 data class DxfPoint(val name: String, val e: Double, val n: Double, val h: Double)
 data class DxfDrawing(val points: List<DxfPoint>, val lines: List<DrawLine>)
 
@@ -72,6 +73,13 @@ class MainActivity : Activity() {
 
     private val points = mutableListOf<SurveyPoint>()
     private val lines = mutableListOf<DrawLine>()
+    private val polylines = mutableListOf<DrawPolyline>()
+    private val activeAutoVertices = mutableListOf<Vertex>()
+    private var autoDrawing = false
+    private var lineToolEnabled = false
+    private var selectedPointIndex = -1
+    private var selectedLineIndex = -1
+    private var selectedPolylineIndex = -1
     private var lineStart: Vertex? = null
     private var snapEnabled = true
 
@@ -172,7 +180,20 @@ class MainActivity : Activity() {
 
         plot = PlotView(this).apply {
             snapEnabled = this@MainActivity.snapEnabled
+            lineToolEnabled = this@MainActivity.lineToolEnabled
             onLineTap = { vertex, snappedName -> handleLineTap(vertex, snappedName) }
+            onSelect = { pointIndex, lineIndex, polylineIndex ->
+                selectedPointIndex = pointIndex
+                selectedLineIndex = lineIndex
+                selectedPolylineIndex = polylineIndex
+                val selected = when {
+                    pointIndex >= 0 -> "نقطه ${points[pointIndex].id} انتخاب شد."
+                    lineIndex >= 0 -> "خط انتخاب شد."
+                    polylineIndex >= 0 -> "پلی‌لاین انتخاب شد."
+                    else -> "انتخابی وجود ندارد."
+                }
+                status.text = selected
+            }
             onCoordinate = { e, n ->
                 if (lineStart == null) {
                     status.text = "E ${format(e)} m   N ${format(n)} m   | نقاط: ${points.size}"
@@ -190,6 +211,8 @@ class MainActivity : Activity() {
             commandRow,
             listOf(
                 "LINE" to {
+                    lineToolEnabled = true
+                    plot.lineToolEnabled = true
                     lineStart = null
                     plot.setLineStart(null)
                     status.text = "فرمان LINE فعال است؛ نقطه شروع را انتخاب کن."
@@ -206,6 +229,26 @@ class MainActivity : Activity() {
         root.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(commandRow)
+        }, LinearLayout.LayoutParams(-1, dp(54)))
+
+        val editRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(COLOR_PANEL)
+        }
+        addHorizontalButtons(
+            editRow,
+            listOf(
+                "نقشه جدید" to { newMap() },
+                "حذف نقطه" to { deleteSelectedPoint() },
+                "حذف خط" to { deleteSelectedLine() },
+                "شروع ترسیم خودکار" to { startAutoDrawing() },
+                "قطع ترسیم" to { stopAutoDrawing() }
+            )
+        )
+        root.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(editRow)
         }, LinearLayout.LayoutParams(-1, dp(54)))
 
         setContentView(root)
@@ -252,7 +295,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveDxf() {
-        if (points.isEmpty() && lines.isEmpty()) {
+        if (points.isEmpty() && lines.isEmpty() && polylines.isEmpty()) {
             status.text = "اطلاعاتی برای خروجی DXF وجود ندارد."
             return
         }
@@ -296,6 +339,11 @@ class MainActivity : Activity() {
         points.clear()
         points.addAll(parsed)
         lines.clear()
+        polylines.clear()
+        activeAutoVertices.clear()
+        autoDrawing = false
+        lineToolEnabled = false
+        plot.lineToolEnabled = false
         lineStart = null
         plot.setLineStart(null)
         refreshPlot(fit = true)
@@ -322,6 +370,11 @@ class MainActivity : Activity() {
         }
         lines.clear()
         lines.addAll(drawing.lines)
+        polylines.clear()
+        activeAutoVertices.clear()
+        autoDrawing = false
+        lineToolEnabled = false
+        plot.lineToolEnabled = false
         lineStart = null
         plot.setLineStart(null)
         refreshPlot(fit = true)
@@ -356,6 +409,8 @@ class MainActivity : Activity() {
         }
         lines.add(DrawLine(first, vertex))
         lineStart = null
+        lineToolEnabled = false
+        plot.lineToolEnabled = false
         plot.setLineStart(null)
         refreshPlot(fit = false)
         val snapText = snappedName?.let { "؛ Snap: $it" } ?: ""
@@ -375,6 +430,10 @@ class MainActivity : Activity() {
             lineStart = null
             plot.setLineStart(null)
             status.text = "نقطه شروع خط لغو شد."
+        } else if (polylines.isNotEmpty()) {
+            polylines.removeAt(polylines.lastIndex)
+            refreshPlot(fit = false)
+            status.text = "آخرین پلی‌لاین حذف شد."
         } else if (lines.isNotEmpty()) {
             lines.removeAt(lines.lastIndex)
             refreshPlot(fit = false)
@@ -385,7 +444,78 @@ class MainActivity : Activity() {
     }
 
     private fun refreshPlot(fit: Boolean) {
-        plot.setData(points, lines, fit)
+        plot.setData(points, lines, polylines, fit)
+    }
+
+    private fun newMap() {
+        autoDrawing = false
+        activeAutoVertices.clear()
+        points.clear()
+        lines.clear()
+        polylines.clear()
+        lineStart = null
+        lineToolEnabled = false
+        selectedPointIndex = -1
+        selectedLineIndex = -1
+        selectedPolylineIndex = -1
+        plot.lineToolEnabled = false
+        plot.setLineStart(null)
+        refreshPlot(fit = true)
+        status.text = "نقشه جدید آماده است؛ تمام نقاط و ترسیم‌های قبلی از صفحه پاک شدند."
+    }
+
+    private fun startAutoDrawing() {
+        if (autoDrawing) {
+            status.text = "ترسیم خودکار از قبل فعال است."
+            return
+        }
+        autoDrawing = true
+        activeAutoVertices.clear()
+        status.text = "ترسیم خودکار فعال شد؛ نقاط برداشت زنده به پلی‌لاین باز اضافه می‌شوند."
+    }
+
+    private fun stopAutoDrawing() {
+        if (!autoDrawing) {
+            status.text = "ترسیم خودکاری برای قطع‌کردن فعال نیست."
+            return
+        }
+        if (activeAutoVertices.size >= 2) {
+            polylines.add(DrawPolyline(activeAutoVertices.toList()))
+        }
+        val count = activeAutoVertices.size
+        activeAutoVertices.clear()
+        autoDrawing = false
+        refreshPlot(fit = false)
+        status.text = "ترسیم متوقف شد؛ پلی‌لاین باز با $count رأس ذخیره شد (بدون اتصال به نقطه اول)."
+    }
+
+    private fun deleteSelectedPoint() {
+        if (selectedPointIndex !in points.indices) {
+            status.text = "ابتدا روی مارکر نقطه موردنظر بزن تا انتخاب شود."
+            return
+        }
+        val removed = points.removeAt(selectedPointIndex)
+        selectedPointIndex = -1
+        refreshPlot(fit = false)
+        status.text = "نقطه ${removed.id} از نقشه حذف شد."
+    }
+
+    private fun deleteSelectedLine() {
+        when {
+            selectedPolylineIndex in polylines.indices -> {
+                polylines.removeAt(selectedPolylineIndex)
+                selectedPolylineIndex = -1
+                refreshPlot(fit = false)
+                status.text = "پلی‌لاین انتخاب‌شده حذف شد."
+            }
+            selectedLineIndex in lines.indices -> {
+                lines.removeAt(selectedLineIndex)
+                selectedLineIndex = -1
+                refreshPlot(fit = false)
+                status.text = "خط انتخاب‌شده حذف شد."
+            }
+            else -> status.text = "ابتدا روی خط یا پلی‌لاین موردنظر بزن تا انتخاب شود."
+        }
     }
 
     private fun makeDxf(): String {
@@ -396,6 +526,7 @@ class MainActivity : Activity() {
             allE.add(it.a.e); allE.add(it.b.e)
             allN.add(it.a.n); allN.add(it.b.n)
         }
+        polylines.flatMap { it.vertices }.forEach { allE.add(it.e); allN.add(it.n) }
         val spanE = if (allE.isEmpty()) 1.0 else (allE.maxOrNull()!! - allE.minOrNull()!!).coerceAtLeast(1.0)
         val spanN = if (allN.isEmpty()) 1.0 else (allN.maxOrNull()!! - allN.minOrNull()!!).coerceAtLeast(1.0)
         val markerRadius = (max(spanE, spanN) * 0.003).coerceAtLeast(0.025)
@@ -403,13 +534,21 @@ class MainActivity : Activity() {
 
         return buildString {
             append("0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n6\n0\nENDSEC\n")
-            append("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n4\n")
+            append("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n6\n")
             append("0\nLAYER\n2\nPOINTS\n70\n0\n62\n7\n6\nCONTINUOUS\n")
             append("0\nLAYER\n2\nPOINT_MARKERS\n70\n0\n62\n1\n6\nCONTINUOUS\n")
             append("0\nLAYER\n2\nPOINT_LABELS\n70\n0\n62\n7\n6\nCONTINUOUS\n")
             append("0\nLAYER\n2\nLINES\n70\n0\n62\n5\n6\nCONTINUOUS\n")
+            append("0\nLAYER\n2\nPOLYLINES\n70\n0\n62\n3\n6\nCONTINUOUS\n")
+            append("0\nLAYER\n2\nLINE_LENGTHS\n70\n0\n62\n7\n6\nCONTINUOUS\n")
             append("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n")
 
+            fun appendLengthLabel(a: Vertex, b: Vertex) {
+                val length = hypot(b.e - a.e, b.n - a.n)
+                val midE = (a.e + b.e) / 2.0
+                val midN = (a.n + b.n) / 2.0
+                append("0\nTEXT\n8\nLINE_LENGTHS\n10\n${dxf(midE)}\n20\n${dxf(midN)}\n30\n${dxf((a.h + b.h) / 2.0)}\n40\n${dxf(labelHeight)}\n1\n${dxf(length)} m\n")
+            }
             points.forEach { point ->
                 val e = point.eastMeters()
                 val n = point.northMeters()
@@ -423,6 +562,17 @@ class MainActivity : Activity() {
                 append("0\nLINE\n8\nLINES\n")
                 append("10\n${dxf(line.a.e)}\n20\n${dxf(line.a.n)}\n30\n${dxf(line.a.h)}\n")
                 append("11\n${dxf(line.b.e)}\n21\n${dxf(line.b.n)}\n31\n${dxf(line.b.h)}\n")
+                appendLengthLabel(line.a, line.b)
+            }
+            polylines.forEach { polyline ->
+                if (polyline.vertices.size >= 2) {
+                    append("0\nLWPOLYLINE\n8\nPOLYLINES\n90\n${polyline.vertices.size}\n70\n0\n")
+                    polyline.vertices.forEach { v ->
+                        append("10\n${dxf(v.e)}\n20\n${dxf(v.n)}\n")
+                    }
+                    append("38\n${dxf(polyline.vertices.first().h)}\n")
+                    for (i in 0 until polyline.vertices.size - 1) appendLengthLabel(polyline.vertices[i], polyline.vertices[i + 1])
+                }
             }
             append("0\nENDSEC\n0\nEOF\n")
         }
@@ -536,8 +686,18 @@ class MainActivity : Activity() {
     private fun addLivePoints(incoming: List<SurveyPoint>) {
         if (incoming.isEmpty()) return
         points.addAll(incoming)
-        plot.setData(points, lines, fit = points.size == incoming.size && lines.isEmpty())
-        status.text = "دریافت زنده: ${incoming.joinToString { it.id }} | کل نقاط: ${points.size}"
+        if (autoDrawing) {
+            incoming.forEach { point ->
+                activeAutoVertices.add(Vertex(point.eastMeters(), point.northMeters(), point.heightMeters()))
+            }
+            // Preview as an open polyline while collecting; stopping stores it permanently.
+            val preview = if (activeAutoVertices.size >= 2) listOf(DrawPolyline(activeAutoVertices.toList())) else emptyList()
+            plot.setData(points, lines, polylines + preview, fit = points.size == incoming.size && lines.isEmpty() && polylines.isEmpty())
+            status.text = "ترسیم خودکار: ${activeAutoVertices.size} رأس | نقاط کل: ${points.size}"
+        } else {
+            plot.setData(points, lines, polylines, fit = points.size == incoming.size && lines.isEmpty() && polylines.isEmpty())
+            status.text = "دریافت زنده: ${incoming.joinToString { it.id }} | کل نقاط: ${points.size}"
+        }
     }
 
     private fun disconnectUsb(closeOnly: Boolean = false) {
@@ -757,11 +917,14 @@ object DxfParser {
 class PlotView(context: Context) : View(context) {
     var snapEnabled: Boolean = true
     var onLineTap: ((Vertex, String?) -> Unit)? = null
+    var onSelect: ((Int, Int, Int) -> Unit)? = null
     var onCoordinate: ((Double, Double) -> Unit)? = null
+    var lineToolEnabled: Boolean = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var surveyPoints: List<SurveyPoint> = emptyList()
     private var drawingLines: List<DrawLine> = emptyList()
+    private var drawingPolylines: List<DrawPolyline> = emptyList()
     private var centerE = 0.0
     private var centerN = 0.0
     private var baseScale = 1f
@@ -793,10 +956,11 @@ class PlotView(context: Context) : View(context) {
         }
     )
 
-    fun setData(points: List<SurveyPoint>, lines: List<DrawLine>, fit: Boolean = false) {
-        val wasEmpty = surveyPoints.isEmpty() && drawingLines.isEmpty()
+    fun setData(points: List<SurveyPoint>, lines: List<DrawLine>, polylines: List<DrawPolyline> = emptyList(), fit: Boolean = false) {
+        val wasEmpty = surveyPoints.isEmpty() && drawingLines.isEmpty() && drawingPolylines.isEmpty()
         surveyPoints = points.toList()
         drawingLines = lines.toList()
+        drawingPolylines = polylines.toList()
         if (fit || (!initialized && (surveyPoints.isNotEmpty() || drawingLines.isNotEmpty()))) {
             fitToData()
         } else if (wasEmpty && (surveyPoints.isNotEmpty() || drawingLines.isNotEmpty())) {
@@ -819,7 +983,7 @@ class PlotView(context: Context) : View(context) {
     private fun fitToData() {
         if (width <= 0 || height <= 0) return
         val all = surveyPoints.map { Vertex(it.eastMeters(), it.northMeters(), it.heightMeters()) } +
-            drawingLines.flatMap { listOf(it.a, it.b) }
+            drawingLines.flatMap { listOf(it.a, it.b) } + drawingPolylines.flatMap { it.vertices }
         if (all.isEmpty()) {
             centerE = 0.0
             centerN = 0.0
@@ -901,6 +1065,17 @@ class PlotView(context: Context) : View(context) {
             val a = screen(line.a)
             val b = screen(line.b)
             canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+            drawLengthLabel(canvas, a, b, line.a, line.b)
+        }
+        drawingPolylines.forEach { polyline ->
+            for (i in 0 until polyline.vertices.size - 1) {
+                val va = polyline.vertices[i]
+                val vb = polyline.vertices[i + 1]
+                val a = screen(va)
+                val b = screen(vb)
+                canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+                drawLengthLabel(canvas, a, b, va, vb)
+            }
         }
 
         // Draw survey points as real markers and retain their original GSI identifiers.
@@ -940,6 +1115,55 @@ class PlotView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
     }
 
+    private fun drawLengthLabel(canvas: Canvas, a: PointF, b: PointF, va: Vertex, vb: Vertex) {
+        val length = hypot(vb.e - va.e, vb.n - va.n)
+        val label = String.format(Locale.US, "%.2f m", length)
+        val x = (a.x + b.x) / 2f
+        val y = (a.y + b.y) / 2f - dp(5)
+        paint.style = Paint.Style.FILL
+        paint.textSize = dp(10).toFloat()
+        paint.textAlign = Paint.Align.CENTER
+        paint.color = 0xFF07111D.toInt()
+        paint.setShadowLayer(dp(2).toFloat(), 0f, 0f, Color.BLACK)
+        canvas.drawText(label, x + 1f, y + 1f, paint)
+        paint.clearShadowLayer()
+        paint.color = 0xFFEAF4FF.toInt()
+        canvas.drawText(label, x, y, paint)
+        paint.textAlign = Paint.Align.LEFT
+        paint.style = Paint.Style.STROKE
+    }
+
+    private fun hitTest(x: Float, y: Float): Triple<Int, Int, Int> {
+        var bestPoint = -1
+        var bestPointDistance = dp(24).toFloat()
+        surveyPoints.forEachIndexed { index, point ->
+            val p = screen(Vertex(point.eastMeters(), point.northMeters(), point.heightMeters()))
+            val d = hypot(p.x - x, p.y - y)
+            if (d < bestPointDistance) { bestPointDistance = d; bestPoint = index }
+        }
+        if (bestPoint >= 0) return Triple(bestPoint, -1, -1)
+        fun distanceToSegment(px: Float, py: Float, a: PointF, b: PointF): Float {
+            val dx = b.x - a.x; val dy = b.y - a.y
+            val denom = dx * dx + dy * dy
+            val t = if (denom <= 0.001f) 0f else (((px - a.x) * dx + (py - a.y) * dy) / denom).coerceIn(0f, 1f)
+            return hypot(px - (a.x + t * dx), py - (a.y + t * dy))
+        }
+        var bestLine = -1
+        var bestPolyline = -1
+        var bestDistance = dp(18).toFloat()
+        drawingLines.forEachIndexed { index, line ->
+            val d = distanceToSegment(x, y, screen(line.a), screen(line.b))
+            if (d < bestDistance) { bestDistance = d; bestLine = index; bestPolyline = -1 }
+        }
+        drawingPolylines.forEachIndexed { index, polyline ->
+            for (i in 0 until polyline.vertices.size - 1) {
+                val d = distanceToSegment(x, y, screen(polyline.vertices[i]), screen(polyline.vertices[i + 1]))
+                if (d < bestDistance) { bestDistance = d; bestLine = -1; bestPolyline = index }
+            }
+        }
+        return Triple(-1, bestLine, bestPolyline)
+    }
+
     private fun drawGrid(canvas: Canvas) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1f
@@ -965,7 +1189,7 @@ class PlotView(context: Context) : View(context) {
                 lastY = event.y
                 moved = false
                 multiTouch = false
-                if (lineStart != null) updateCursor(event.x, event.y)
+                if (lineToolEnabled && lineStart != null) updateCursor(event.x, event.y)
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -978,7 +1202,7 @@ class PlotView(context: Context) : View(context) {
                     multiTouch = true
                     return true
                 }
-                if (lineStart != null) {
+                if (lineToolEnabled && lineStart != null) {
                     updateCursor(event.x, event.y)
                 } else {
                     val dx = event.x - lastX
@@ -1003,16 +1227,19 @@ class PlotView(context: Context) : View(context) {
                     multiTouch = false
                     return true
                 }
-                if (lineStart != null) {
+                if (lineToolEnabled && !moved) {
                     val (vertex, name) = resolveSnap(event.x, event.y)
                     cursorVertex = vertex
                     cursorSnapped = name != null
                     onCoordinate?.invoke(vertex.e, vertex.n)
                     onLineTap?.invoke(vertex, name)
                 } else if (!moved) {
-                    val (vertex, name) = resolveSnap(event.x, event.y)
-                    onCoordinate?.invoke(vertex.e, vertex.n)
-                    onLineTap?.invoke(vertex, name)
+                    val selection = hitTest(event.x, event.y)
+                    onSelect?.invoke(selection.first, selection.second, selection.third)
+                    if (selection.first < 0 && selection.second < 0 && selection.third < 0) {
+                        val (vertex, _) = resolveSnap(event.x, event.y)
+                        onCoordinate?.invoke(vertex.e, vertex.n)
+                    }
                 }
                 performClick()
                 invalidate()
