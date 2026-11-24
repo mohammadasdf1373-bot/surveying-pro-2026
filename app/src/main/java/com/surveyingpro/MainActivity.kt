@@ -1,6 +1,7 @@
 package com.surveyingpro
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -23,9 +24,11 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.text.InputType
 import android.widget.Toast
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -64,6 +67,38 @@ data class DrawPolyline(val vertices: List<Vertex>)
 data class DxfPoint(val name: String, val e: Double, val n: Double, val h: Double)
 data class DxfDrawing(val points: List<DxfPoint>, val lines: List<DrawLine>)
 
+/** A crowned road surface: longitudinal grade plus two crossfall planes meeting at the crown. */
+data class RoadDesignSurface(
+    val startE: Double, val startN: Double, val startH: Double,
+    val endE: Double, val endN: Double,
+    val longitudinalGradePercent: Double,
+    val width: Double,
+    val crossSlopePercent: Double
+) {
+    val length: Double = hypot(endE - startE, endN - startN)
+    private val ux: Double = (endE - startE) / length
+    private val uy: Double = (endN - startN) / length
+
+    /** Returns station, signed offset (left positive), and design elevation; null outside the road. */
+    fun designAt(e: Double, n: Double): Triple<Double, Double, Double>? {
+        val de = e - startE
+        val dn = n - startN
+        val station = de * ux + dn * uy
+        val offset = ux * dn - uy * de
+        if (station < -0.001 || station > length + 0.001 || abs(offset) > width / 2.0 + 0.001) return null
+        val h = startH + station * longitudinalGradePercent / 100.0 - abs(offset) * crossSlopePercent / 100.0
+        return Triple(station.coerceIn(0.0, length), offset, h)
+    }
+
+    fun pointAt(station: Double, offset: Double): Vertex = Vertex(
+        startE + ux * station - uy * offset,
+        startN + uy * station + ux * offset,
+        startH + station * longitudinalGradePercent / 100.0 - abs(offset) * crossSlopePercent / 100.0
+    )
+}
+
+data class DesignCheck(val id: String, val e: Double, val n: Double, val h: Double, val station: Double, val offset: Double, val designH: Double, val deltaH: Double)
+
 class MainActivity : Activity() {
     private lateinit var usb: UsbManager
     private lateinit var plot: PlotView
@@ -82,6 +117,9 @@ class MainActivity : Activity() {
     private var selectedPolylineIndex = -1
     private var lineStart: Vertex? = null
     private var snapEnabled = true
+    private var roadDesign: RoadDesignSurface? = null
+    private var designDisplayOnly = false
+    private val designOnlyPoints = mutableListOf<SurveyPoint>()
 
     private var serialPort: UsbSerialPort? = null
     private var pendingDriver: UsbSerialDriver? = null
@@ -187,7 +225,21 @@ class MainActivity : Activity() {
                 selectedLineIndex = lineIndex
                 selectedPolylineIndex = polylineIndex
                 val selected = when {
-                    pointIndex >= 0 -> "نقطه ${points[pointIndex].id} انتخاب شد."
+                    pointIndex >= 0 -> {
+                        val p = points[pointIndex]
+                        val surface = roadDesign
+                        val result = surface?.designAt(p.eastMeters(), p.northMeters())
+                        if (result == null) "نقطه ${p.id} انتخاب شد؛ خارج از محدوده سطح طراحی است."
+                        else {
+                            val delta = p.heightMeters() - result.third
+                            val action = when {
+                                delta > 0.005 -> "خاک‌برداری ${format(delta * 100.0)} سانتی‌متر"
+                                delta < -0.005 -> "خاک‌ریزی ${format(-delta * 100.0)} سانتی‌متر"
+                                else -> "روی سطح طراحی است"
+                            }
+                            "نقطه ${p.id} | طراحی ${format(result.third)} m | برداشت ${format(p.heightMeters())} m | $action"
+                        }
+                    }
                     lineIndex >= 0 -> "خط انتخاب شد."
                     polylineIndex >= 0 -> "پلی‌لاین انتخاب شد."
                     else -> "انتخابی وجود ندارد."
@@ -239,6 +291,8 @@ class MainActivity : Activity() {
         addHorizontalButtons(
             editRow,
             listOf(
+                "طراحی سطح راه" to { configureRoadDesign() },
+                "پاک‌کردن سطح" to { clearRoadDesign() },
                 "نقشه جدید" to { newMap() },
                 "حذف نقطه" to { deleteSelectedPoint() },
                 "حذف خط" to { deleteSelectedLine() },
@@ -253,6 +307,103 @@ class MainActivity : Activity() {
 
         setContentView(root)
         refreshPlot(fit = true)
+    }
+
+    private fun configureRoadDesign() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        fun field(label: String, value: String): EditText {
+            val caption = TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(7), 0, dp(3))
+            }
+            form.addView(caption)
+            return EditText(this).apply {
+                setSingleLine(true)
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+                setText(value)
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setHintTextColor(0xFF9AA9BA.toInt())
+                form.addView(this, LinearLayout.LayoutParams(-1, dp(44)))
+            }
+        }
+        val ae = field("مختصات E نقطه شروع محور A (متر)", "")
+        val an = field("مختصات N نقطه شروع محور A (متر)", "")
+        val ah = field("ارتفاع طراحی محور در نقطه A (متر)", "")
+        val be = field("مختصات E نقطه انتهای محور B (متر)", "")
+        val bn = field("مختصات N نقطه انتهای محور B (متر)", "")
+        val grade = field("شیب طولی مسیر (درصد؛ منفی یعنی نزولی)", "-4")
+        val widthField = field("عرض کل مسیر (متر)", "10")
+        val cross = field("شیب عرضی هر طرف از تاج (درصد)", "4")
+        val scroll = android.widget.ScrollView(this).apply { addView(form) }
+        AlertDialog.Builder(this)
+            .setTitle("تعریف سطح تاج‌دار مسیر")
+            .setMessage("محور با مختصات A و B تعریف می‌شود. ارتفاع B از روی شیب طولی محاسبه می‌شود.")
+            .setView(scroll)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ادامه", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val values = listOf(ae, an, ah, be, bn, grade, widthField, cross).map { it.text.toString().trim().replace(',', '.') }
+                        val nums = values.map { it.toDoubleOrNull() }
+                        if (nums.any { it == null }) {
+                            Toast.makeText(this, "همه فیلدها باید عدد معتبر داشته باشند.", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        val v = nums.map { it!! }
+                        val length = hypot(v[3] - v[0], v[4] - v[1])
+                        if (length < 0.01 || v[6] <= 0.0 || v[7] < 0.0 || v[7] >= 100.0) {
+                            Toast.makeText(this, "طول محور و عرض باید مثبت باشند و شیب عرضی معتبر باشد.", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        val surface = RoadDesignSurface(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7])
+                        dialog.dismiss()
+                        chooseDesignMode(surface)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun chooseDesignMode(surface: RoadDesignSurface) {
+        val choices = arrayOf("فقط نمایش؛ نقاط جدید ذخیره نشوند", "نمایش و ذخیره نقاط در پروژه")
+        AlertDialog.Builder(this)
+            .setTitle("روش کنترل نقاط برداشت")
+            .setSingleChoiceItems(choices, 0) { dialog, which ->
+                designDisplayOnly = which == 0
+                roadDesign = surface
+                designOnlyPoints.clear()
+                refreshDesignChecks()
+                dialog.dismiss()
+                val endHeight = surface.startH + surface.length * surface.longitudinalGradePercent / 100.0
+                status.text = "سطح تاج‌دار فعال | طول ${format(surface.length)} m | ارتفاع محور انتها ${format(endHeight)} m | شیب عرضی ${format(surface.crossSlopePercent)}%"
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun clearRoadDesign() {
+        roadDesign = null
+        designOnlyPoints.clear()
+        plot.setDesignSurface(null, emptyList())
+        status.text = "سطح طراحی غیرفعال شد."
+    }
+
+    private fun refreshDesignChecks() {
+        val surface = roadDesign ?: return
+        val candidates: List<SurveyPoint> = points.toList() + (if (designDisplayOnly) designOnlyPoints else emptyList())
+        val checks = candidates.mapNotNull { p ->
+            val e = p.eastMeters(); val n = p.northMeters(); val h = p.heightMeters()
+            val result = surface.designAt(e, n) ?: return@mapNotNull null
+            DesignCheck(p.id, e, n, h, result.first, result.second, result.third, h - result.third)
+        }
+        plot.setDesignSurface(surface, checks)
     }
 
     private fun addHorizontalButtons(
@@ -445,6 +596,7 @@ class MainActivity : Activity() {
 
     private fun refreshPlot(fit: Boolean) {
         plot.setData(points, lines, polylines, fit)
+        refreshDesignChecks()
     }
 
     private fun newMap() {
@@ -453,6 +605,9 @@ class MainActivity : Activity() {
         points.clear()
         lines.clear()
         polylines.clear()
+        designOnlyPoints.clear()
+        roadDesign = null
+        plot.setDesignSurface(null, emptyList())
         lineStart = null
         lineToolEnabled = false
         selectedPointIndex = -1
@@ -685,7 +840,14 @@ class MainActivity : Activity() {
 
     private fun addLivePoints(incoming: List<SurveyPoint>) {
         if (incoming.isEmpty()) return
+        if (roadDesign != null && designDisplayOnly) {
+            designOnlyPoints.addAll(incoming)
+            refreshDesignChecks()
+            status.text = "کنترل موقت: ${incoming.joinToString { it.id }} | نقاط داخل محدوده: ${plot.designCheckCount()} | این برداشت‌ها در پروژه ذخیره نشدند."
+            return
+        }
         points.addAll(incoming)
+        refreshDesignChecks()
         if (autoDrawing) {
             incoming.forEach { point ->
                 activeAutoVertices.add(Vertex(point.eastMeters(), point.northMeters(), point.heightMeters()))
@@ -925,6 +1087,8 @@ class PlotView(context: Context) : View(context) {
     private var surveyPoints: List<SurveyPoint> = emptyList()
     private var drawingLines: List<DrawLine> = emptyList()
     private var drawingPolylines: List<DrawPolyline> = emptyList()
+    private var designSurface: RoadDesignSurface? = null
+    private var designChecks: List<DesignCheck> = emptyList()
     private var centerE = 0.0
     private var centerN = 0.0
     private var baseScale = 1f
@@ -976,14 +1140,28 @@ class PlotView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun setDesignSurface(surface: RoadDesignSurface?, checks: List<DesignCheck>) {
+        designSurface = surface
+        designChecks = checks.toList()
+        if (surface != null) fitToData()
+        invalidate()
+    }
+
+    fun designCheckCount(): Int = designChecks.size
+
     fun fitToDataPublic() {
         fitToData()
     }
 
     private fun fitToData() {
         if (width <= 0 || height <= 0) return
+        val surface = designSurface
+        val designBounds = if (surface == null) emptyList() else listOf(
+            surface.pointAt(0.0, surface.width / 2.0), surface.pointAt(0.0, -surface.width / 2.0),
+            surface.pointAt(surface.length, surface.width / 2.0), surface.pointAt(surface.length, -surface.width / 2.0)
+        )
         val all = surveyPoints.map { Vertex(it.eastMeters(), it.northMeters(), it.heightMeters()) } +
-            drawingLines.flatMap { listOf(it.a, it.b) } + drawingPolylines.flatMap { it.vertices }
+            drawingLines.flatMap { listOf(it.a, it.b) } + drawingPolylines.flatMap { it.vertices } + designBounds
         if (all.isEmpty()) {
             centerE = 0.0
             centerN = 0.0
@@ -1056,6 +1234,7 @@ class PlotView(context: Context) : View(context) {
         super.onDraw(canvas)
         canvas.drawColor(COLOR_BACKGROUND)
         drawGrid(canvas)
+        drawRoadDesign(canvas)
 
         paint.style = Paint.Style.STROKE
         paint.pathEffect = null
@@ -1089,6 +1268,25 @@ class PlotView(context: Context) : View(context) {
             canvas.drawText(point.id, marker.x + dp(7), marker.y - dp(5), paint)
         }
 
+        designChecks.forEach { check ->
+            val p = screen(Vertex(check.e, check.n, check.h))
+            paint.style = Paint.Style.FILL
+            paint.color = when {
+                check.deltaH > 0.005 -> 0xFFFF625F.toInt()
+                check.deltaH < -0.005 -> 0xFF45D483.toInt()
+                else -> 0xFFFFD166.toInt()
+            }
+            canvas.drawCircle(p.x, p.y, dp(5).toFloat(), paint)
+            paint.textSize = dp(10).toFloat()
+            paint.color = Color.WHITE
+            val amount = when {
+                check.deltaH > 0.005 -> "CUT ${String.format(Locale.US, "%.1f", check.deltaH * 100.0)}cm"
+                check.deltaH < -0.005 -> "FILL ${String.format(Locale.US, "%.1f", -check.deltaH * 100.0)}cm"
+                else -> "ON DESIGN"
+            }
+            canvas.drawText("${check.id} $amount", p.x + dp(7), p.y - dp(7), paint)
+        }
+
         val start = lineStart
         val cursor = cursorVertex
         if (start != null && cursor != null) {
@@ -1113,6 +1311,43 @@ class PlotView(context: Context) : View(context) {
         }
         paint.pathEffect = null
         paint.style = Paint.Style.FILL
+    }
+
+    private fun drawRoadDesign(canvas: Canvas) {
+        val surface = designSurface ?: return
+        val half = surface.width / 2.0
+        val startLeft = screen(surface.pointAt(0.0, half))
+        val startRight = screen(surface.pointAt(0.0, -half))
+        val endLeft = screen(surface.pointAt(surface.length, half))
+        val endRight = screen(surface.pointAt(surface.length, -half))
+        val startCrown = screen(surface.pointAt(0.0, 0.0))
+        val endCrown = screen(surface.pointAt(surface.length, 0.0))
+        val fillPath = Path().apply {
+            moveTo(startLeft.x, startLeft.y)
+            lineTo(endLeft.x, endLeft.y)
+            lineTo(endRight.x, endRight.y)
+            lineTo(startRight.x, startRight.y)
+            close()
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = 0x3036A8FF
+        canvas.drawPath(fillPath, paint)
+        paint.style = Paint.Style.STROKE
+        paint.pathEffect = null
+        paint.strokeWidth = dp(2).toFloat()
+        paint.color = 0xFF36A8FF.toInt()
+        canvas.drawLine(startLeft.x, startLeft.y, endLeft.x, endLeft.y, paint)
+        canvas.drawLine(startRight.x, startRight.y, endRight.x, endRight.y, paint)
+        canvas.drawLine(startLeft.x, startLeft.y, startRight.x, startRight.y, paint)
+        canvas.drawLine(endLeft.x, endLeft.y, endRight.x, endRight.y, paint)
+        paint.color = 0xFFFFD166.toInt()
+        paint.strokeWidth = dp(3).toFloat()
+        canvas.drawLine(startCrown.x, startCrown.y, endCrown.x, endCrown.y, paint)
+        paint.style = Paint.Style.FILL
+        paint.textSize = dp(11).toFloat()
+        paint.color = 0xFF8CCBFF.toInt()
+        canvas.drawText("A", startCrown.x + dp(5), startCrown.y - dp(5), paint)
+        canvas.drawText("B", endCrown.x + dp(5), endCrown.y - dp(5), paint)
     }
 
     private fun drawLengthLabel(canvas: Canvas, a: PointF, b: PointF, va: Vertex, vb: Vertex) {
