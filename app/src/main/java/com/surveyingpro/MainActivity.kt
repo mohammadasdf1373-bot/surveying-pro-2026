@@ -86,6 +86,9 @@ class MainActivity : Activity() {
             "توقف کنترل شیب" to { stopSlopeControl() }
         )
         addRow(root,
+            "شیب عرضی دوطرفه" to { showCrossfallCalculator() }
+        )
+        addRow(root,
             "انتخاب نقاط" to {
                 drawMode = DrawMode.POINTS
                 plot.mode = PlotView.Mode.POINTS
@@ -190,6 +193,88 @@ class MainActivity : Activity() {
                 }
                 dialog.show()
             }
+    }
+
+    /**
+     * محاسبه شیب عرضی دوطرفه از تاج مسیر؛ افت ارتفاع در هر طرف
+     * برابر فاصله افقی از تاج ضربدر درصد شیب است.
+     */
+    private fun showCrossfallCalculator() {
+        val crownInput = EditText(this).apply {
+            hint = "ارتفاع تاج مسیر (متر)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val leftInput = EditText(this).apply {
+            hint = "فاصله افقی تاج تا لبه چپ (متر)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val rightInput = EditText(this).apply {
+            hint = "فاصله افقی تاج تا لبه راست (متر)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val slopeInput = EditText(this).apply {
+            setText("4")
+            hint = "درصد شیب عرضی هر طرف"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(crownInput)
+            addView(leftInput)
+            addView(rightInput)
+            addView(slopeInput)
+        }
+
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("محاسبه شیب عرضی دوطرفه")
+            .setMessage("مبدأ شیب، تاج وسط مسیر است. افت ارتفاع هر طرف از رابطه فاصله × درصد شیب محاسبه می‌شود.")
+            .setView(form)
+            .setNegativeButton("بستن", null)
+            .setPositiveButton("محاسبه", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                fun number(field: EditText): Double? =
+                    field.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                val crown = number(crownInput)
+                val left = number(leftInput)
+                val right = number(rightInput)
+                val slope = number(slopeInput)
+                if (crown == null || left == null || right == null || slope == null ||
+                    !crown.isFinite() || !left.isFinite() || !right.isFinite() ||
+                    !slope.isFinite() || left < 0.0 || right < 0.0 ||
+                    slope < 0.0 || slope > 100.0
+                ) {
+                    status.text = "ورودی نامعتبر است؛ فاصله‌ها باید نامنفی و شیب بین ۰ تا ۱۰۰ باشد."
+                    return@setOnClickListener
+                }
+                val leftElevation = crown - left * slope / 100.0
+                val rightElevation = crown - right * slope / 100.0
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("نتیجه شیب عرضی")
+                    .setMessage(
+                        "ارتفاع تاج: ${formatMeters(crown)} m\n" +
+                        "شیب هر طرف: ${formatMeters(slope)}٪\n\n" +
+                        "لبه چپ: ${formatMeters(leftElevation)} m  (افت ${formatMeters(crown - leftElevation)} m)\n" +
+                        "لبه راست: ${formatMeters(rightElevation)} m  (افت ${formatMeters(crown - rightElevation)} m)"
+                    )
+                    .setPositiveButton("تأیید", null)
+                    .show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     private fun stopSlopeControl() {
