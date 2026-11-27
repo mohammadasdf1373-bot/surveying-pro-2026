@@ -217,7 +217,8 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton("انصراف", null)
             .setPositiveButton("ذخیره سطح", null)
-            .create()        dialog.setOnShowListener {
+            .create()
+        dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val values = editors.map { it.text.toString().trim().replace(',', '.').toDoubleOrNull() }
                 val bad = values.indexOfFirst { it == null || !it.isFinite() }
@@ -436,7 +437,8 @@ class MainActivity : Activity() {
         plot.visibility = View.GONE
         web.visibility = View.VISIBLE
         web.loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
-        mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }        startGpsUpdates()
+        mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }
+        startGpsUpdates()
         status.text = "در حال نمایش موقعیت گوشی روی نقشه"
     }
 
@@ -655,7 +657,8 @@ class MainActivity : Activity() {
 
     private fun makeCsv(): String {
         return buildString {
-            append("Point,Easting,Northing,Elevation\n")            points.forEach {
+            append("Point,Easting,Northing,Elevation\n")
+            points.forEach {
                 append("${it.id},${formatMeters(it.east())},${formatMeters(it.north())},${formatMeters(it.elev())}\n")
             }
         }
