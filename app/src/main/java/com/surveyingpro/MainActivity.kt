@@ -778,46 +778,89 @@ class MainActivity : Activity() {
         }
     }
 
+    // داده سریال ممکن است با CR، LF یا CRLF تمام شود؛ هر سه حالت پشتیبانی می‌شوند.
     private fun consume(s: String) {
         buffer.append(s)
         while (true) {
-            val index = buffer.indexOf("\n")
+            val cr = buffer.indexOf("\r")
+            val lf = buffer.indexOf("\n")
+            val index = when {
+                cr < 0 -> lf
+                lf < 0 -> cr
+                else -> minOf(cr, lf)
+            }
             if (index < 0) break
+
             val line = buffer.substring(0, index).trim()
+            val delimiter = buffer[index]
             buffer.delete(0, index + 1)
+            if (delimiter == '\r' && buffer.startsWith("\n")) buffer.deleteCharAt(0)
             if (line.isNotBlank()) processRecord(line)
         }
-        if (buffer.length > 12000) buffer.delete(0, buffer.length - 2000)
+
+        // اگر پایان خط ارسال نشود، شروع رکورد بعدی GSI مرز رکورد قبلی است.
+        val nextRecord = buffer.indexOf("*11", 1)
+        if (nextRecord > 0 && buffer.substring(0, nextRecord).contains("*11")) {
+            val previous = buffer.substring(0, nextRecord).trim()
+            buffer.delete(0, nextRecord)
+            if (previous.isNotBlank()) processRecord(previous)
+        }
+        if (buffer.length > 12000) {
+            val preview = buffer.take(100).toString()
+            buffer.delete(0, buffer.length)
+            runOnUiThread { status.text = "داده دریافت شد ولی قالب رکورد شناخته نشد: $preview" }
+        }
     }
 
     private fun processRecord(line: String) {
-        if (!line.trimStart().startsWith("*11")) return
-        val tokens = line.trim().split(Regex("\\s+"))
-        val idMatch = tokens.firstOrNull()?.let {
-            Regex("""^\*11\d{4}[+-](\d+)$""").find(it)
-        } ?: return
+        val record = line.trim()
+        val start = record.indexOf("*11")
+        if (start < 0) {
+            if (record.isNotBlank()) {
+                val preview = record.take(90)
+                runOnUiThread { status.text = "داده از توتال‌استیشن رسید، اما GSI نیست: $preview" }
+            }
+            return
+        }
+
+        val recordText = record.substring(start)
+        val tokens = recordText.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val idMatch = Regex("""^\*11\d{4}[+-](\d+)$""").find(tokens.firstOrNull().orEmpty())
+        if (idMatch == null) {
+            runOnUiThread { status.text = "رکورد GSI دریافت شد؛ قالب شماره نقطه قابل تشخیص نیست: \${record.take(90)}" }
+            return
+        }
         val id = idMatch.groupValues[1].trimStart('0').ifEmpty { "0" }
         if (id == "0") return
 
         val words = mutableMapOf<Int, String>()
-        tokens.drop(1).forEach { token ->
-            val m = Regex("""^(\d{2})[^+-]*([+-])(\d+)$""").find(token) ?: return@forEach
-            val code = m.groupValues[1].toInt()
-            words[code] = (if (m.groupValues[2] == "-") "-" else "") + m.groupValues[3]
+        val wordRegex = Regex("""(?:^|\s)(81|82|83)[^+\-\s]*([+\-])(\d+)""")
+        wordRegex.findAll(recordText).forEach { match ->
+            val code = match.groupValues[1].toInt()
+            val sign = match.groupValues[2]
+            val digits = match.groupValues[3]
+            words[code] = (if (sign == "-") "-" else "") + digits
         }
-        val e = words[81] ?: return
-        val n = words[82] ?: return
-        val h = words[83] ?: return
 
-        val measuredPoint = SurveyPoint(id, e, n, h, line)
+        val e = words[81]
+        val n = words[82]
+        val h = words[83]
+        if (e == null || n == null || h == null) {
+            runOnUiThread {
+                status.text = "رکورد $id دریافت شد، اما مختصات کامل نیست (81/82/83): \${record.take(110)}"
+            }
+            return
+        }
+
+        val measuredPoint = SurveyPoint(id, e, n, h, record)
         points.add(measuredPoint)
         val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
         runOnUiThread {
             pointList.text = points.takeLast(30).joinToString("\n") {
-                "نقطه ${it.id}   E=${formatMeters(it.east())} m   N=${formatMeters(it.north())} m   H=${formatMeters(it.elev())} m"
+                "نقطه \${it.id}   E=\${formatMeters(it.east())} m   N=\${formatMeters(it.north())} m   H=\${formatMeters(it.elev())} m"
             }
             plot.setData(points, lines, activeLine)
-            status.text = surfaceMessage ?: "تعداد نقاط زنده: ${points.size}"
+            status.text = surfaceMessage ?: "نقطه $id ثبت شد | مجموع نقاط: \${points.size}"
         }
     }
 
