@@ -24,9 +24,9 @@ data class SurveyPoint(
 ) {
     // مقادیر Wordهای مختصات در این قالب GSI بر حسب میلی‌متر ذخیره شده‌اند.
     // برای محاسبات نقشه و DXF به متر تبدیل می‌شوند؛ رشته خام در e/n/h حفظ می‌شود.
-    fun east() = (e.toDoubleOrNull() ?: 0.0) / 1000.0
-    fun north() = (n.toDoubleOrNull() ?: 0.0) / 1000.0
-    fun elev() = (h.toDoubleOrNull() ?: 0.0) / 1000.0
+    fun east() = e.toDoubleOrNull() ?: 0.0
+    fun north() = n.toDoubleOrNull() ?: 0.0
+    fun elev() = h.toDoubleOrNull() ?: 0.0
 }
 
 data class Vertex(val e: Double, val n: Double, val h: Double = 0.0)
@@ -68,18 +68,27 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(8, 8, 8, 8)
+            setPadding(10, 10, 10, 10)
+            setBackgroundColor(Color.rgb(10, 16, 29))
         }
 
         status = TextView(this).apply {
             text = "Surveying Pro آماده است"
             textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(12, 14, 12, 14)
+            setBackgroundColor(Color.rgb(25, 38, 58))
         }
         root.addView(status)
 
         addRow(root,
             "باز کردن GSI" to { openGsi() },
             "اتصال USB" to { connectUsb() }
+        )
+        addRow(root,
+            "محاسبه شیب طولی" to { showLongitudinalCalculator() },
+            "شیب عرضی دوطرفه" to { showCrossfallCalculator() },
+            "تراز در کیلومتراژ" to { showStationCalculator() }
         )
         addRow(root,
             "شروع کنترل شیب" to { startSlopeControl() },
@@ -132,7 +141,7 @@ class MainActivity : Activity() {
         }
         root.addView(plot, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        pointList = TextView(this).apply { textSize = 11f }
+        pointList = TextView(this).apply { textSize = 11f; setTextColor(Color.LTGRAY); setPadding(8, 8, 8, 8) }
         val scroll = ScrollView(this).apply { addView(pointList) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(115)))
 
@@ -145,7 +154,11 @@ class MainActivity : Activity() {
         items.forEach { item ->
             row.addView(Button(this).apply {
                 text = item.first
-                textSize = 11f
+                textSize = 10f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(35, 75, 112))
+                setPadding(2, 4, 2, 4)
                 setOnClickListener { item.second.invoke() }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
@@ -217,6 +230,113 @@ class MainActivity : Activity() {
             else -> "ارتفاع نقطه با شیب طراحی منطبق است"
         }
         return "نقطه ${point.id} | فاصله افقی: ${formatMeters(distance)} m | ارتفاع طراحی: ${formatMeters(designElevation)} m | ارتفاع برداشت: ${formatMeters(point.elev())} m\n$directionText"
+    }
+
+
+    private fun makeNumberField(label: String, hint: String = ""): EditText {
+        return EditText(this).apply {
+            this.hint = if (hint.isBlank()) label else hint
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            textSize = 16f
+            singleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(70, 145, 205))
+        }
+    }
+
+    private fun calculatorDialog(title: String, fields: List<Pair<String, String>>, calculate: (List<Double>) -> String) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val editors = fields.map { (label, hint) ->
+            val caption = TextView(this).apply {
+                text = label
+                setTextColor(Color.LTGRAY)
+                textSize = 12f
+                setPadding(0, dp(8), 0, dp(2))
+            }
+            val edit = makeNumberField(label, hint)
+            layout.addView(caption)
+            layout.addView(edit, LinearLayout.LayoutParams(-1, dp(48)))
+            edit
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("بستن", null)
+            .setPositiveButton("محاسبه", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val values = editors.map { it.text.toString().trim().replace(',', '.').toDoubleOrNull() }
+                val bad = values.indexOfFirst { it == null || !it.isFinite() }
+                if (bad >= 0) {
+                    editors[bad].error = "عدد معتبر وارد کن"
+                    return@setOnClickListener
+                }
+                val result = try { calculate(values.map { it!! }) } catch (e: Exception) {
+                    "خطا در محاسبه: ${e.message ?: "ورودی‌ها را بررسی کن"}"
+                }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("نتیجه محاسبه")
+                    .setMessage(result)
+                    .setPositiveButton("تأیید", null)
+                    .show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showLongitudinalCalculator() {
+        calculatorDialog("محاسبه شیب طولی محور", listOf(
+            "مختصات E نقطه ابتدا (متر)" to "E1",
+            "مختصات N نقطه ابتدا (متر)" to "N1",
+            "تراز نقطه ابتدا (متر)" to "H1",
+            "مختصات E نقطه انتها (متر)" to "E2",
+            "مختصات N نقطه انتها (متر)" to "N2",
+            "تراز نقطه انتها (متر)" to "H2"
+        )) { v ->
+            val distance = hypot(v[3] - v[0], v[4] - v[1])
+            require(distance > 0.0) { "فاصله افقی دو نقطه صفر است." }
+            val dh = v[5] - v[2]
+            val slope = dh / distance * 100.0
+            val azimuth = (Math.toDegrees(atan2(v[3] - v[0], v[4] - v[1])) + 360.0) % 360.0
+            "طول افقی: ${formatMeters(distance)} متر\nاختلاف تراز: ${formatMeters(dh)} متر\nشیب طولی: ${formatMeters(slope)}٪\nآزیموت از شمال، ساعت‌گرد: ${formatMeters(azimuth)} درجه"
+        }
+    }
+
+    private fun showCrossfallCalculator() {
+        calculatorDialog("شیب عرضی دوطرفه از تاج", listOf(
+            "تراز تاج وسط (متر)" to "H تاج",
+            "عرض سمت چپ از تاج (متر)" to "عرض چپ",
+            "عرض سمت راست از تاج (متر)" to "عرض راست",
+            "درصد شیب عرضی (مثلاً 4)" to "درصد شیب"
+        )) { v ->
+            require(v[1] >= 0.0 && v[2] >= 0.0) { "عرض‌ها نمی‌توانند منفی باشند." }
+            val dropLeft = v[1] * abs(v[3]) / 100.0
+            val dropRight = v[2] * abs(v[3]) / 100.0
+            val left = v[0] - dropLeft
+            val right = v[0] - dropRight
+            "تراز تاج: ${formatMeters(v[0])} متر\nتراز لبه چپ: ${formatMeters(left)} متر\nتراز لبه راست: ${formatMeters(right)} متر\nافت سمت چپ: ${formatMeters(dropLeft)} متر\nافت سمت راست: ${formatMeters(dropRight)} متر\n\nقرارداد: تاج وسط بالاتر است و هر دو طرف با قدرمطلق شیب واردشده پایین می‌روند."
+        }
+    }
+
+    private fun showStationCalculator() {
+        calculatorDialog("تراز در فاصله از نقطه مبنا", listOf(
+            "تراز نقطه مبنا (متر)" to "H0",
+            "فاصله افقی از مبنا (متر)" to "فاصله",
+            "شیب طولی با علامت (درصد)" to "+4 یا -4"
+        )) { v ->
+            require(v[1] >= 0.0) { "فاصله نمی‌تواند منفی باشد." }
+            val change = v[1] * v[2] / 100.0
+            val result = v[0] + change
+            "تراز مبنا: ${formatMeters(v[0])} متر\nتغییر تراز: ${formatMeters(change)} متر\nتراز طراحی: ${formatMeters(result)} متر\n\nشیب مثبت = صعود در جهت حرکت؛ شیب منفی = نزول."
+        }
     }
 
     private fun openGsi() {
@@ -384,7 +504,7 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         pointList.text = points.joinToString("\n") {
-            "نقطه ${it.id}   E=${formatMeters(it.east())} m   N=${formatMeters(it.north())} m   H=${formatMeters(it.elev())} m"
+            "نقطه ${it.id}   E=${formatMeters(it.east())}   N=${formatMeters(it.north())}   H=${formatMeters(it.elev())}"
         }
         plot.setData(points, lines, activeLine)
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
@@ -394,7 +514,7 @@ class MainActivity : Activity() {
 
     private fun makeCsv(): String {
         return buildString {
-            append("Point,Easting_m,Northing_m,Elevation_m\n")
+            append("Point,Easting,Northing,Elevation\n")
             points.forEach {
                 append("${it.id},${formatMeters(it.east())},${formatMeters(it.north())},${formatMeters(it.elev())}\n")
             }
@@ -671,15 +791,15 @@ class PlotView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.WHITE)
+        canvas.drawColor(Color.rgb(13, 22, 37))
         if (!initialized) fitToData()
 
-        paint.color = Color.LTGRAY
+        paint.color = Color.rgb(38, 55, 76)
         paint.strokeWidth = 1f
         canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
         canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
 
-        paint.color = Color.BLUE
+        paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
         (finishedLines + listOf(currentLine)).forEach { line ->
@@ -699,14 +819,14 @@ class PlotView(context: Context) : View(context) {
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
             val pt = screen(Vertex(e, n))
-            paint.color = Color.RED
+            paint.color = Color.rgb(255, 171, 64)
             canvas.drawCircle(pt.x, pt.y, 7f, paint)
-            paint.color = Color.BLACK
+            paint.color = Color.WHITE
             paint.textSize = 25f
             canvas.drawText(point.id, pt.x + 10f, pt.y - 9f, paint)
         }
 
-        paint.color = Color.rgb(0, 130, 0)
+        paint.color = Color.rgb(75, 220, 160)
         currentLine.forEach { v ->
             val pt = screen(v)
             canvas.drawCircle(pt.x, pt.y, 5f, paint)
