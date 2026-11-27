@@ -65,6 +65,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var pointList: TextView
     private lateinit var plot: PlotView
+    private lateinit var mapContainer: FrameLayout
 
     private enum class DrawMode { POINTS, FREE }
     private var drawMode = DrawMode.POINTS
@@ -142,6 +143,7 @@ class MainActivity : Activity() {
         addRow(root,
             "ورود DXF" to { openDxf() },
             "موقعیت من (GPS)" to { openGpsMap() },
+            "بازگشت به نقشه CAD" to { showCadView() },
             "خروجی DXF" to { requestDxf() }
         )
         addRow(root,
@@ -157,7 +159,9 @@ class MainActivity : Activity() {
         plot.onFreeTap = { vertex ->
             if (drawMode == DrawMode.FREE) addVertex(vertex)
         }
-        root.addView(plot, LinearLayout.LayoutParams(-1, 0, 1f))
+        mapContainer = FrameLayout(this)
+        mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
+        root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
         pointList = TextView(this).apply { textSize = 11f; setTextColor(Color.LTGRAY); setPadding(8, 8, 8, 8) }
         val scroll = ScrollView(this).apply { addView(pointList) }
@@ -400,19 +404,22 @@ class MainActivity : Activity() {
     }
 
     private fun showGpsMap() {
-        val web = WebView(this).apply {
+        val web = gpsWebView ?: WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webViewClient = WebViewClient()
             addJavascriptInterface(object {
-                @JavascriptInterface fun pageReady() { runOnUiThread { latestGpsLocation?.let { updateGpsMap(it) } } }
+                @JavascriptInterface fun pageReady() {
+                    runOnUiThread { latestGpsLocation?.let { updateGpsMap(it) } }
+                }
             }, "AndroidBridge")
-        }
-        gpsWebView = web
+        }.also { gpsWebView = it }
+
+        if (web.parent == null) mapContainer.addView(web, FrameLayout.LayoutParams(-1, -1))
         val html = """
             <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
             <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-            <style>html,body,#map{height:100%;margin:0;background:#101a2b}</style>
+            <style>html,body,#map{height:100%;width:100%;margin:0;background:#101a2b}</style>
             <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head>
             <body><div id="map"></div><script>
             const map=L.map('map').setView([35.7,51.4],5);
@@ -427,13 +434,19 @@ class MainActivity : Activity() {
             setTimeout(()=>{if(window.AndroidBridge)AndroidBridge.pageReady();},700);
             </script></body></html>
         """.trimIndent()
-        val dialog = android.app.AlertDialog.Builder(this).setTitle("موقعیت فعلی گوشی")
-            .setView(web).setNegativeButton("بستن", null).create()
-        dialog.setOnDismissListener { stopGpsUpdates(); gpsWebView = null; web.destroy() }
-        dialog.show()
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.96).toInt(), (resources.displayMetrics.heightPixels * 0.82).toInt())
+        plot.visibility = View.GONE
+        web.visibility = View.VISIBLE
         web.loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
+        mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }
         startGpsUpdates()
+        status.text = "در حال نمایش موقعیت گوشی روی نقشه"
+    }
+
+    private fun showCadView() {
+        gpsWebView?.visibility = View.GONE
+        plot.visibility = View.VISIBLE
+        stopGpsUpdates()
+        status.text = "نمای نقشه‌برداری CAD"
     }
 
     private fun updateGpsMap(location: Location) {
