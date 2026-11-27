@@ -827,7 +827,7 @@ class MainActivity : Activity() {
         val tokens = recordText.split(Regex("\\s+")).filter { it.isNotBlank() }
         val idMatch = Regex("""^\*11\d{4}[+-](\d+)$""").find(tokens.firstOrNull().orEmpty())
         if (idMatch == null) {
-            runOnUiThread { status.text = "رکورد GSI دریافت شد؛ قالب شماره نقطه قابل تشخیص نیست: \${record.take(90)}" }
+            runOnUiThread { status.text = "رکورد GSI دریافت شد؛ قالب شماره نقطه قابل تشخیص نیست: ${record.take(90)}" }
             return
         }
         val id = idMatch.groupValues[1].trimStart('0').ifEmpty { "0" }
@@ -847,7 +847,7 @@ class MainActivity : Activity() {
         val h = words[83]
         if (e == null || n == null || h == null) {
             runOnUiThread {
-                status.text = "رکورد $id دریافت شد، اما مختصات کامل نیست (81/82/83): \${record.take(110)}"
+                status.text = "رکورد $id دریافت شد، اما مختصات کامل نیست (81/82/83): ${record.take(110)}"
             }
             return
         }
@@ -857,10 +857,10 @@ class MainActivity : Activity() {
         val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
         runOnUiThread {
             pointList.text = points.takeLast(30).joinToString("\n") {
-                "نقطه \${it.id}   E=\${formatMeters(it.east())} m   N=\${formatMeters(it.north())} m   H=\${formatMeters(it.elev())} m"
+                "نقطه ${it.id}   E=${formatMeters(it.east())} m   N=${formatMeters(it.north())} m   H=${formatMeters(it.elev())} m"
             }
             plot.setData(points, lines, activeLine)
-            status.text = surfaceMessage ?: "نقطه $id ثبت شد | مجموع نقاط: \${points.size}"
+            status.text = surfaceMessage ?: "نقطه $id ثبت شد | مجموع نقاط: ${points.size}"
         }
     }
 
