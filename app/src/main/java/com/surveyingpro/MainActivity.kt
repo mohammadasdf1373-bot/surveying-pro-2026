@@ -217,8 +217,7 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton("انصراف", null)
             .setPositiveButton("ذخیره سطح", null)
-            .create()
-        dialog.setOnShowListener {
+            .create()        dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val values = editors.map { it.text.toString().trim().replace(',', '.').toDoubleOrNull() }
                 val bad = values.indexOfFirst { it == null || !it.isFinite() }
@@ -423,7 +422,7 @@ class MainActivity : Activity() {
             <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head>
             <body><div id="map"></div><script>
             const map=L.map('map').setView([35.7,51.4],5);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics'}).addTo(map);
             let marker=null,circle=null;
             window.updateUserLocation=function(lat,lon,acc){
               if(marker)map.removeLayer(marker);if(circle)map.removeLayer(circle);
@@ -437,8 +436,7 @@ class MainActivity : Activity() {
         plot.visibility = View.GONE
         web.visibility = View.VISIBLE
         web.loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
-        mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }
-        startGpsUpdates()
+        mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }        startGpsUpdates()
         status.text = "در حال نمایش موقعیت گوشی روی نقشه"
     }
 
@@ -657,8 +655,7 @@ class MainActivity : Activity() {
 
     private fun makeCsv(): String {
         return buildString {
-            append("Point,Easting,Northing,Elevation\n")
-            points.forEach {
+            append("Point,Easting,Northing,Elevation\n")            points.forEach {
                 append("${it.id},${formatMeters(it.east())},${formatMeters(it.north())},${formatMeters(it.elev())}\n")
             }
         }
@@ -897,247 +894,3 @@ class PlotView(context: Context) : View(context) {
     fun fitToDataPublic() {
         resetView()
     }
-
-    private fun fitToData() {
-        val coords = surveyPoints.mapNotNull {
-            val e = it.e.toDoubleOrNull()
-            val n = it.n.toDoubleOrNull()
-            if (e != null && n != null) Vertex(e, n) else null
-        } + finishedLines.flatten() + currentLine + surfaceCorners().map { Vertex(it.e, it.n) }
-
-        if (coords.isEmpty() || width <= 0 || height <= 0) return
-
-        val minE = coords.minOf { it.e }
-        val maxE = coords.maxOf { it.e }
-        val minN = coords.minOf { it.n }
-        val maxN = coords.maxOf { it.n }
-        centerE = (minE + maxE) / 2.0
-        centerN = (minN + maxN) / 2.0
-
-        val rangeE = (maxE - minE).coerceAtLeast(1.0)
-        val rangeN = (maxN - minN).coerceAtLeast(1.0)
-        baseScale = min(
-            (width - 90f) / rangeE.toFloat(),
-            (height - 90f) / rangeN.toFloat()
-        ).coerceAtLeast(0.0000001f)
-
-        zoom = 1f
-        panX = 0f
-        panY = 0f
-        initialized = true
-        invalidate()
-    }
-
-    private fun fmt(value: Double): String = String.format(Locale.US, "%.2f", value)
-
-    private fun surfaceCorners(): List<Vertex> {
-        val s = designSurface ?: return emptyList()
-        val dx = s.end.e-s.start.e
-        val dy = s.end.n-s.start.n
-        val len = hypot(dx,dy)
-        if (len < 1e-6) return emptyList()
-        val le = -dy/len
-        val ln = dx/len
-        return listOf(
-            Vertex(s.start.e+le*s.leftWidth,s.start.n+ln*s.leftWidth,s.start.h),
-            Vertex(s.end.e+le*s.leftWidth,s.end.n+ln*s.leftWidth,s.end.h),
-            Vertex(s.end.e-le*s.rightWidth,s.end.n-ln*s.rightWidth,s.end.h),
-            Vertex(s.start.e-le*s.rightWidth,s.start.n-ln*s.rightWidth,s.start.h)
-        )
-    }
-
-    private fun drawMapLabel(canvas: Canvas, text: String, x: Float, y: Float) {
-        paint.style = Paint.Style.FILL
-        paint.textSize = 23f
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        val bounds = Rect()
-        paint.getTextBounds(text,0,text.length,bounds)
-        val pad = 7f
-        paint.color = Color.argb(210,5,14,26)
-        canvas.drawRoundRect(x-pad,y+bounds.top-pad,x+bounds.width()+pad,y+bounds.bottom+pad,7f,7f,paint)
-        paint.color = Color.WHITE
-        canvas.drawText(text,x,y,paint)
-        paint.typeface = Typeface.DEFAULT
-    }
-
-    private fun screen(v: Vertex): PointF = PointF(
-        width / 2f + ((v.e - centerE) * baseScale * zoom).toFloat() + panX,
-        height / 2f - ((v.n - centerN) * baseScale * zoom).toFloat() + panY
-    )
-
-    private fun world(x: Float, y: Float): Vertex = Vertex(
-        centerE + ((x - width / 2f - panX) / (baseScale * zoom)).toDouble(),
-        centerN - ((y - height / 2f - panY) / (baseScale * zoom)).toDouble(),
-        0.0
-    )
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (!initialized) fitToData()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        canvas.drawColor(Color.rgb(13, 22, 37))
-        if (!initialized) fitToData()
-
-        paint.color = Color.rgb(38, 55, 76)
-        paint.strokeWidth = 1f
-        canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
-        canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
-
-        val surface = designSurface
-        if (surface != null) {
-            val corners = surfaceCorners()
-            if (corners.size == 4) {
-                val pts = corners.map { screen(it) }
-                val plane = Path().apply {
-                    moveTo(pts[0].x, pts[0].y)
-                    for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                    close()
-                }
-                paint.style = Paint.Style.FILL
-                paint.color = Color.argb(58, 35, 145, 235)
-                canvas.drawPath(plane, paint)
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 3f
-                paint.color = Color.rgb(55, 169, 255)
-                canvas.drawPath(plane, paint)
-                val a = screen(surface.start)
-                val b = screen(surface.end)
-                paint.strokeWidth = 2f
-                paint.color = Color.rgb(255, 205, 75)
-                canvas.drawLine(a.x, a.y, b.x, b.y, paint)
-                val len = hypot(surface.end.e - surface.start.e, surface.end.n - surface.start.n)
-                val grade = if (len > 1e-6) (surface.end.h - surface.start.h) / len * 100.0 else 0.0
-                drawMapLabel(canvas, "L=${fmt(len)} m  شیب طولی=${fmt(grade)}%", (a.x+b.x)/2f, (a.y+b.y)/2f - 18f)
-                val lm = screen(Vertex((corners[0].e+corners[1].e)/2, (corners[0].n+corners[1].n)/2))
-                val rm = screen(Vertex((corners[2].e+corners[3].e)/2, (corners[2].n+corners[3].n)/2))
-                drawMapLabel(canvas, "عرض چپ ${fmt(surface.leftWidth)} m", lm.x, lm.y)
-                drawMapLabel(canvas, "عرض راست ${fmt(surface.rightWidth)} m", rm.x, rm.y)
-                drawMapLabel(canvas, "شیب عرضی 0.00%", (a.x+b.x)/2f + 12f, (a.y+b.y)/2f + 28f)
-            }
-        }
-
-        paint.color = Color.rgb(52, 164, 255)
-        paint.strokeWidth = 3f
-        paint.style = Paint.Style.STROKE
-        (finishedLines + listOf(currentLine)).forEach { line ->
-            if (line.size >= 2) {
-                val path = Path()
-                line.forEachIndexed { i, v ->
-                    val pt = screen(v)
-                    if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
-                }
-                canvas.drawPath(path, paint)
-            }
-        }
-
-        // Red point markers with original point numbers
-        paint.style = Paint.Style.FILL
-        surveyPoints.forEach { point ->
-            val e = point.e.toDoubleOrNull() ?: return@forEach
-            val n = point.n.toDoubleOrNull() ?: return@forEach
-            val pt = screen(Vertex(e, n))
-            paint.color = Color.rgb(255, 171, 64)
-            canvas.drawCircle(pt.x, pt.y, 7f, paint)
-            paint.color = Color.WHITE
-            paint.textSize = 25f
-            canvas.drawText(point.id, pt.x + 10f, pt.y - 9f, paint)
-            val ds = designSurface
-            if (ds != null) {
-                val dx = ds.end.e - ds.start.e
-                val dy = ds.end.n - ds.start.n
-                val den = dx * dx + dy * dy
-                if (den > 1e-12) {
-                    val t = ((e-ds.start.e)*dx + (n-ds.start.n)*dy) / den
-                    val zDesign = ds.start.h + t*(ds.end.h-ds.start.h)
-                    val diff = (zDesign-point.elev())*100.0
-                    val label = if (diff >= 0.0) "FILL ${fmt(abs(diff))} cm" else "CUT ${fmt(abs(diff))} cm"
-                    drawMapLabel(canvas, label, pt.x+12f, pt.y+24f)
-                }
-            }
-        }
-
-        paint.color = Color.rgb(75, 220, 160)
-        currentLine.forEach { v ->
-            val pt = screen(v)
-            canvas.drawCircle(pt.x, pt.y, 5f, paint)
-        }
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                lastX = event.x
-                lastY = event.y
-                moved = false
-                return true
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                moved = true
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
-                    val dx = event.x - lastX
-                    val dy = event.y - lastY
-                    if (abs(dx) > 2f || abs(dy) > 2f) moved = true
-                    if (moved) {
-                        panX += dx
-                        panY += dy
-                        invalidate()
-                    }
-                    lastX = event.x
-                    lastY = event.y
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                if (!moved && !scaleDetector.isInProgress) handleTap(event.x, event.y)
-                performClick()
-                return true
-            }
-        }
-        return true
-    }
-
-    private fun handleTap(x: Float, y: Float) {
-        // Snap to the nearest surveyed point within 36 screen pixels.
-        val snapped = if (snapEnabled) {
-            surveyPoints.mapNotNull { point ->
-                val e = point.e.toDoubleOrNull() ?: return@mapNotNull null
-                val n = point.n.toDoubleOrNull() ?: return@mapNotNull null
-                val pt = screen(Vertex(e, n))
-                val d = hypot(pt.x - x, pt.y - y)
-                if (d <= 36f) point to d else null
-            }.minByOrNull { it.second }?.first
-        } else null
-
-        when (mode) {
-            Mode.POINTS -> {
-                val point = snapped ?: surveyPoints.mapNotNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
-                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
-                    val pt = screen(Vertex(e, n))
-                    val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= 48f) p to d else null
-                }.minByOrNull { it.second }?.first
-                point?.let { onPointTap?.invoke(it) }
-            }
-            Mode.FREE -> {
-                if (snapped != null) {
-                    onFreeTap?.invoke(Vertex(snapped.east(), snapped.north(), snapped.elev()))
-                } else {
-                    onFreeTap?.invoke(world(x, y))
-                }
-            }
-        }
-    }
-
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
-    }
-}
