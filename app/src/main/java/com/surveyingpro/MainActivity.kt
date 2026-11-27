@@ -5,6 +5,14 @@ import android.os.Bundle
 import android.content.Context
 import android.content.Intent
 import android.hardware.usb.UsbManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.Manifest
+import android.content.pm.PackageManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.JavascriptInterface
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -67,6 +75,8 @@ class MainActivity : Activity() {
         private const val PICK_GSI = 1001
         private const val SAVE_CSV = 1002
         private const val SAVE_DXF = 1003
+        private const val PICK_DXF = 1004
+        private const val GPS_PERMISSION = 1005
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -130,7 +140,11 @@ class MainActivity : Activity() {
             }
         )
         addRow(root,
-            "خروجی DXF" to { requestDxf() },
+            "ورود DXF" to { openDxf() },
+            "موقعیت من (GPS)" to { openGpsMap() },
+            "خروجی DXF" to { requestDxf() }
+        )
+        addRow(root,
             "خروجی CSV" to { requestCsv() },
             "نمایش همه" to { plot.fitToDataPublic() }
         )
@@ -309,6 +323,159 @@ class MainActivity : Activity() {
         startActivityForResult(intent, PICK_GSI)
     }
 
+    private fun openDxf() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, PICK_DXF)
+    }
+
+    private fun importDxf(uri: Uri) {
+        val source = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: throw Exception("فایل DXF خوانده نشد.")
+        val rows = source.replace("\r", "").lines()
+        val pairs = mutableListOf<Pair<Int, String>>()
+        var i = 0
+        while (i + 1 < rows.size) {
+            val code = rows[i].trim().toIntOrNull()
+            if (code != null) pairs.add(code to rows[i + 1].trim())
+            i += 2
+        }
+        val importedPoints = mutableListOf<SurveyPoint>()
+        val importedLines = mutableListOf<MutableList<Vertex>>()
+        var index = 0
+        var pointNumber = 1
+        while (index < pairs.size) {
+            if (pairs[index].first != 0) { index++; continue }
+            val entity = pairs[index].second.uppercase(Locale.US)
+            index++
+            val data = mutableListOf<Pair<Int, String>>()
+            while (index < pairs.size && pairs[index].first != 0) {
+                data.add(pairs[index]); index++
+            }
+            fun value(code: Int): Double? = data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
+            when (entity) {
+                "POINT" -> {
+                    val e = value(10); val n = value(20); val z = value(30) ?: 0.0
+                    if (e != null && n != null) importedPoints.add(SurveyPoint("DXF${pointNumber++}", e.toString(), n.toString(), z.toString(), "DXF"))
+                }
+                "LINE" -> {
+                    val x1 = value(10); val y1 = value(20); val z1 = value(30) ?: 0.0
+                    val x2 = value(11); val y2 = value(21); val z2 = value(31) ?: 0.0
+                    if (x1 != null && y1 != null && x2 != null && y2 != null) importedLines.add(mutableListOf(Vertex(x1,y1,z1), Vertex(x2,y2,z2)))
+                }
+                "LWPOLYLINE" -> {
+                    val xs = data.filter { it.first == 10 }.mapNotNull { it.second.toDoubleOrNull() }
+                    val ys = data.filter { it.first == 20 }.mapNotNull { it.second.toDoubleOrNull() }
+                    val z = value(38) ?: 0.0
+                    val vertices = xs.zip(ys).map { Vertex(it.first,it.second,z) }.toMutableList()
+                    if (vertices.size >= 2) {
+                        val closed = ((data.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1) != 0
+                        if (closed && vertices.first() != vertices.last()) vertices.add(vertices.first())
+                        importedLines.add(vertices)
+                    }
+                }
+            }
+        }
+        if (importedPoints.isEmpty() && importedLines.isEmpty()) throw Exception("موجودیت پشتیبانی‌شده‌ای پیدا نشد (POINT، LINE، LWPOLYLINE).")
+        points.addAll(importedPoints)
+        lines.addAll(importedLines)
+        refresh()
+        plot.resetView()
+        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط: ${importedLines.size}"
+    }
+
+    private var gpsWebView: WebView? = null
+    private var latestGpsLocation: Location? = null
+    private var gpsLocationListener: LocationListener? = null
+
+    private fun openGpsMap() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), GPS_PERMISSION)
+            return
+        }
+        showGpsMap()
+    }
+
+    private fun showGpsMap() {
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = WebViewClient()
+            addJavascriptInterface(object {
+                @JavascriptInterface fun pageReady() { runOnUiThread { latestGpsLocation?.let { updateGpsMap(it) } } }
+            }, "AndroidBridge")
+        }
+        gpsWebView = web
+        val html = """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+            <style>html,body,#map{height:100%;margin:0;background:#101a2b}</style>
+            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head>
+            <body><div id="map"></div><script>
+            const map=L.map('map').setView([35.7,51.4],5);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+            let marker=null,circle=null;
+            window.updateUserLocation=function(lat,lon,acc){
+              if(marker)map.removeLayer(marker);if(circle)map.removeLayer(circle);
+              marker=L.marker([lat,lon]).addTo(map).bindPopup('موقعیت گوشی شما').openPopup();
+              circle=L.circle([lat,lon],{radius:acc,color:'#287bff',fillOpacity:0.12}).addTo(map);
+              map.setView([lat,lon],17);
+            };
+            setTimeout(()=>{if(window.AndroidBridge)AndroidBridge.pageReady();},700);
+            </script></body></html>
+        """.trimIndent()
+        val dialog = android.app.AlertDialog.Builder(this).setTitle("موقعیت فعلی گوشی")
+            .setView(web).setNegativeButton("بستن", null).create()
+        dialog.setOnDismissListener { stopGpsUpdates(); gpsWebView = null; web.destroy() }
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.96).toInt(), (resources.displayMetrics.heightPixels * 0.82).toInt())
+        web.loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
+        startGpsUpdates()
+    }
+
+    private fun updateGpsMap(location: Location) {
+        gpsWebView?.evaluateJavascript("window.updateUserLocation(${location.latitude},${location.longitude},${location.accuracy});", null)
+        status.text = String.format(Locale.US, "GPS: %.6f, %.6f | دقت %.1f متر", location.latitude, location.longitude, location.accuracy)
+    }
+
+    private fun startGpsUpdates() {
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) { latestGpsLocation = location; updateGpsMap(location) }
+        }
+        gpsLocationListener = listener
+        try {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { latestGpsLocation = it }
+                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener)
+            }
+            if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
+                    if (latestGpsLocation == null || it.accuracy < latestGpsLocation!!.accuracy) latestGpsLocation = it
+                }
+                manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 2f, listener)
+            }
+            latestGpsLocation?.let { updateGpsMap(it) }
+        } catch (_: SecurityException) { status.text = "دسترسی موقعیت داده نشده است." }
+    }
+
+    private fun stopGpsUpdates() {
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        gpsLocationListener?.let { try { manager.removeUpdates(it) } catch (_: Exception) {} }
+        gpsLocationListener = null
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == GPS_PERMISSION) {
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) showGpsMap()
+            else status.text = "برای نمایش موقعیت، مجوز GPS لازم است."
+        }
+    }
+
     private fun requestCsv() {
         if (points.isEmpty()) {
             status.text = "نقطه‌ای برای خروجی وجود ندارد."
@@ -343,6 +510,7 @@ class MainActivity : Activity() {
         try {
             when (requestCode) {
                 PICK_GSI -> importGsi(uri)
+                PICK_DXF -> importDxf(uri)
                 SAVE_CSV -> writeUri(uri, makeCsv())
                 SAVE_DXF -> writeUri(uri, makeDxf())
             }
@@ -645,6 +813,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopGpsUpdates()
+        gpsWebView?.destroy()
         readThread?.interrupt()
         try { port?.close() } catch (_: Exception) {}
     }
