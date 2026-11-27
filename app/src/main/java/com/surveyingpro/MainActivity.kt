@@ -31,6 +31,13 @@ data class SurveyPoint(
 
 data class Vertex(val e: Double, val n: Double, val h: Double = 0.0)
 
+data class DesignSurface(
+    val start: Vertex,
+    val end: Vertex,
+    val leftWidth: Double,
+    val rightWidth: Double
+)
+
 class MainActivity : Activity() {
 
     private lateinit var usb: UsbManager
@@ -42,10 +49,9 @@ class MainActivity : Activity() {
     private var activeLine = mutableListOf<Vertex>()
     private val buffer = StringBuilder()
 
-    // کنترل زنده شیب: اولین برداشت پس از فعال‌سازی، نقطه مبنا است.
-    private var slopeControlActive = false
-    private var slopeBasePoint: SurveyPoint? = null
-    private var designSlopePercent = 0.0
+    // سطح طراحی: محور بین دو نقطه سه‌بعدی؛ تراز در عرض ثابت است.
+    private var designSurface: DesignSurface? = null
+    private var surfaceControlActive = false
 
     private lateinit var status: TextView
     private lateinit var pointList: TextView
@@ -82,17 +88,14 @@ class MainActivity : Activity() {
         root.addView(status)
 
         addRow(root,
-            "باز کردن GSI" to { openGsi() },
-            "اتصال USB" to { connectUsb() }
+            "باز کردن فایل GSI" to { openGsi() },
+            "اتصال توتال‌استیشن" to { connectUsb() },
+            "قطع اتصال" to { disconnectUsb() }
         )
         addRow(root,
-            "محاسبه شیب طولی" to { showLongitudinalCalculator() },
-            "شیب عرضی دوطرفه" to { showCrossfallCalculator() },
-            "تراز در کیلومتراژ" to { showStationCalculator() }
-        )
-        addRow(root,
-            "شروع کنترل شیب" to { startSlopeControl() },
-            "توقف کنترل شیب" to { stopSlopeControl() }
+            "تعریف سطح طراحی" to { configureDesignSurface() },
+            "شروع کنترل سطح" to { startSurfaceControl() },
+            "توقف کنترل" to { stopSurfaceControl() }
         )
         addRow(root,
             "انتخاب نقاط" to {
@@ -167,71 +170,114 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    /**
-     * کاربر فقط درصد شیب را وارد می‌کند. علامت مثبت یعنی صعودی و
-     * علامت منفی یعنی نزولی. برداشت بعدی به عنوان نقطه مبنا ثبت می‌شود.
-     */
-    private fun startSlopeControl() {
-        val input = EditText(this).apply {
-            hint = "مثلاً 4 یا -4"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
-                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setSingleLine(true)
+    private fun configureDesignSurface() {
+        val fields = listOf(
+            "E نقطه اول (متر)", "N نقطه اول (متر)", "Z نقطه اول (متر)",
+            "E نقطه دوم (متر)", "N نقطه دوم (متر)", "Z نقطه دوم (متر)",
+            "عرض سطح به سمت چپ محور (متر)", "عرض سطح به سمت راست محور (متر)"
+        )
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(6), dp(18), dp(6))
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("تنظیم شیب طراحی")
-            .setMessage("درصد شیب را وارد کن؛ مثبت = صعودی، منفی = نزولی\nمثال: 4 یا -4")
-            .setView(input)
-            .setNegativeButton("انصراف", null)
-            .setPositiveButton("ادامه", null)
-            .create().also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val value = input.text.toString().trim().replace(',', '.')
-                            .toDoubleOrNull()
-                        if (value == null || !value.isFinite() || abs(value) > 100.0) {
-                            input.error = "درصد شیب معتبر وارد کن (بین 100- تا 100+)"
-                            return@setOnClickListener
-                        }
-                        designSlopePercent = value
-                        slopeBasePoint = null
-                        slopeControlActive = true
-                        dialog.dismiss()
-                        status.text = "شیب ${formatMeters(value)}٪ تنظیم شد. برداشت بعدی را به عنوان نقطه مبنا بگیر."
-                    }
-                }
-                dialog.show()
+        val editors = fields.map { label ->
+            val caption = TextView(this).apply {
+                text = label
+                setTextColor(Color.LTGRAY)
+                textSize = 12f
+                setPadding(0, dp(7), 0, dp(2))
             }
-    }
-
-    private fun stopSlopeControl() {
-        slopeControlActive = false
-        slopeBasePoint = null
-        status.text = "کنترل زنده شیب متوقف شد. نقاط برداشت‌شده حفظ شدند."
-    }
-
-    private fun slopeResultFor(point: SurveyPoint): String {
-        val base = slopeBasePoint
-        if (base == null) {
-            slopeBasePoint = point
-            return "نقطه مبنا ثبت شد: ${point.id} | H=${formatMeters(point.elev())} m. اکنون نقاط بعدی را برداشت کن."
+            val edit = makeNumberField(label)
+            layout.addView(caption)
+            layout.addView(edit, LinearLayout.LayoutParams(-1, dp(46)))
+            edit
         }
-
-        // فاصله افقی واقعی بین نقطه مبنا و نقطه جاری؛ مستقل از اختلاف ارتفاع
-        val distance = hypot(point.east() - base.east(), point.north() - base.north())
-        val designElevation = base.elev() + distance * (designSlopePercent / 100.0)
-        // مقدار مثبت: باید بالا برود؛ مقدار منفی: باید پایین بیاید
-        val correction = designElevation - point.elev()
-        val correctionCm = correction * 100.0
-        val directionText = when {
-            correctionCm > 0.05 -> "بیا ${formatMeters(abs(correctionCm))} سانتی‌متر بالا"
-            correctionCm < -0.05 -> "برو ${formatMeters(abs(correctionCm))} سانتی‌متر پایین"
-            else -> "ارتفاع نقطه با شیب طراحی منطبق است"
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("تعریف سطح طراحی سه‌بعدی")
+            .setMessage("دو نقطه، محور و شیب طولی را مشخص می‌کنند. سطح در عرض کاملاً افقی است.")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ذخیره سطح", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val values = editors.map { it.text.toString().trim().replace(',', '.').toDoubleOrNull() }
+                val bad = values.indexOfFirst { it == null || !it.isFinite() }
+                if (bad >= 0) {
+                    editors[bad].error = "عدد معتبر وارد کن"
+                    return@setOnClickListener
+                }
+                val v = values.map { it!! }
+                val length = hypot(v[3] - v[0], v[4] - v[1])
+                if (length < 0.001) {
+                    editors[3].error = "دو نقطه نباید مختصات افقی یکسان داشته باشند"
+                    return@setOnClickListener
+                }
+                if (v[6] < 0.0 || v[7] < 0.0 || v[6] + v[7] <= 0.0) {
+                    editors[6].error = "عرض‌ها باید مثبت یا صفر باشند و مجموعشان بیشتر از صفر باشد"
+                    return@setOnClickListener
+                }
+                designSurface = DesignSurface(
+                    Vertex(v[0], v[1], v[2]),
+                    Vertex(v[3], v[4], v[5]),
+                    v[6], v[7]
+                )
+                surfaceControlActive = false
+                dialog.dismiss()
+                status.text = "سطح طراحی ذخیره شد | طول محور: ${formatMeters(length)} متر | چپ: ${formatMeters(v[6])} متر | راست: ${formatMeters(v[7])} متر"
+            }
         }
-        return "نقطه ${point.id} | فاصله افقی: ${formatMeters(distance)} m | ارتفاع طراحی: ${formatMeters(designElevation)} m | ارتفاع برداشت: ${formatMeters(point.elev())} m\n$directionText"
+        dialog.show()
     }
 
+    private fun startSurfaceControl() {
+        if (designSurface == null) {
+            status.text = "ابتدا با گزینه «تعریف سطح طراحی» دو نقطه و عرض‌ها را وارد کن."
+            return
+        }
+        surfaceControlActive = true
+        status.text = "کنترل سطح فعال است. برداشت بعدی از توتال‌استیشن با سطح طراحی مقایسه می‌شود."
+    }
+
+    private fun stopSurfaceControl() {
+        surfaceControlActive = false
+        status.text = "کنترل سطح متوقف شد."
+    }
+
+    private fun surfaceResultFor(point: SurveyPoint): String {
+        val surface = designSurface ?: return "سطح طراحی تعریف نشده است."
+        val a = surface.start
+        val b = surface.end
+        val dx = b.e - a.e
+        val dy = b.n - a.n
+        val length = hypot(dx, dy)
+        if (length < 0.001) return "خطای سطح طراحی: طول محور صفر است."
+
+        val pe = point.east() - a.e
+        val pn = point.north() - a.n
+        val stationRatio = (pe * dx + pn * dy) / (length * length)
+        val leftOffset = pe * (-dy / length) + pn * (dx / length)
+        val station = stationRatio * length
+        val designZ = a.h + stationRatio * (b.h - a.h)
+        val correctionCm = (designZ - point.elev()) * 100.0
+        val side = when {
+            leftOffset > 0.005 -> "چپ"
+            leftOffset < -0.005 -> "راست"
+            else -> "روی محور"
+        }
+        val inLength = stationRatio >= -0.0001 && stationRatio <= 1.0001
+        val inWidth = leftOffset <= surface.leftWidth + 0.0001 &&
+            leftOffset >= -surface.rightWidth - 0.0001
+        val correctionText = when {
+            correctionCm > 0.05 -> "باید ${formatMeters(abs(correctionCm))} سانتی‌متر بالا بیاید"
+            correctionCm < -0.05 -> "باید ${formatMeters(abs(correctionCm))} سانتی‌متر پایین برود"
+            else -> "تراز نقطه با سطح طراحی منطبق است"
+        }
+        val boundaryWarning = if (!inLength || !inWidth) {
+            "\nهشدار: نقطه خارج از محدوده تعریف‌شده سطح است."
+        } else ""
+        return "برداشت نقطه ${point.id}\nموقعیت طولی از ابتدای محور: ${formatMeters(station)} متر\nفاصله عمود از محور: ${formatMeters(abs(leftOffset))} متر به سمت $side\nتراز طراحی: ${formatMeters(designZ)} متر\nتراز برداشت: ${formatMeters(point.elev())} متر\nاختلاف اصلاح: ${formatMeters(abs(correctionCm))} سانتی‌متر\n$correctionText$boundaryWarning"
+    }
 
     private fun makeNumberField(label: String, hint: String = ""): EditText {
         return EditText(this).apply {
@@ -245,97 +291,6 @@ class MainActivity : Activity() {
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(70, 145, 205))
-        }
-    }
-
-    private fun calculatorDialog(title: String, fields: List<Pair<String, String>>, calculate: (List<Double>) -> String) {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(4))
-        }
-        val editors = fields.map { (label, hint) ->
-            val caption = TextView(this).apply {
-                text = label
-                setTextColor(Color.LTGRAY)
-                textSize = 12f
-                setPadding(0, dp(8), 0, dp(2))
-            }
-            val edit = makeNumberField(label, hint)
-            layout.addView(caption)
-            layout.addView(edit, LinearLayout.LayoutParams(-1, dp(48)))
-            edit
-        }
-        val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(ScrollView(this).apply { addView(layout) })
-            .setNegativeButton("بستن", null)
-            .setPositiveButton("محاسبه", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val values = editors.map { it.text.toString().trim().replace(',', '.').toDoubleOrNull() }
-                val bad = values.indexOfFirst { it == null || !it.isFinite() }
-                if (bad >= 0) {
-                    editors[bad].error = "عدد معتبر وارد کن"
-                    return@setOnClickListener
-                }
-                val result = try { calculate(values.map { it!! }) } catch (e: Exception) {
-                    "خطا در محاسبه: ${e.message ?: "ورودی‌ها را بررسی کن"}"
-                }
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("نتیجه محاسبه")
-                    .setMessage(result)
-                    .setPositiveButton("تأیید", null)
-                    .show()
-            }
-        }
-        dialog.show()
-    }
-
-    private fun showLongitudinalCalculator() {
-        calculatorDialog("محاسبه شیب طولی محور", listOf(
-            "مختصات E نقطه ابتدا (متر)" to "E1",
-            "مختصات N نقطه ابتدا (متر)" to "N1",
-            "تراز نقطه ابتدا (متر)" to "H1",
-            "مختصات E نقطه انتها (متر)" to "E2",
-            "مختصات N نقطه انتها (متر)" to "N2",
-            "تراز نقطه انتها (متر)" to "H2"
-        )) { v ->
-            val distance = hypot(v[3] - v[0], v[4] - v[1])
-            require(distance > 0.0) { "فاصله افقی دو نقطه صفر است." }
-            val dh = v[5] - v[2]
-            val slope = dh / distance * 100.0
-            val azimuth = (Math.toDegrees(atan2(v[3] - v[0], v[4] - v[1])) + 360.0) % 360.0
-            "طول افقی: ${formatMeters(distance)} متر\nاختلاف تراز: ${formatMeters(dh)} متر\nشیب طولی: ${formatMeters(slope)}٪\nآزیموت از شمال، ساعت‌گرد: ${formatMeters(azimuth)} درجه"
-        }
-    }
-
-    private fun showCrossfallCalculator() {
-        calculatorDialog("شیب عرضی دوطرفه از تاج", listOf(
-            "تراز تاج وسط (متر)" to "H تاج",
-            "عرض سمت چپ از تاج (متر)" to "عرض چپ",
-            "عرض سمت راست از تاج (متر)" to "عرض راست",
-            "درصد شیب عرضی (مثلاً 4)" to "درصد شیب"
-        )) { v ->
-            require(v[1] >= 0.0 && v[2] >= 0.0) { "عرض‌ها نمی‌توانند منفی باشند." }
-            val dropLeft = v[1] * abs(v[3]) / 100.0
-            val dropRight = v[2] * abs(v[3]) / 100.0
-            val left = v[0] - dropLeft
-            val right = v[0] - dropRight
-            "تراز تاج: ${formatMeters(v[0])} متر\nتراز لبه چپ: ${formatMeters(left)} متر\nتراز لبه راست: ${formatMeters(right)} متر\nافت سمت چپ: ${formatMeters(dropLeft)} متر\nافت سمت راست: ${formatMeters(dropRight)} متر\n\nقرارداد: تاج وسط بالاتر است و هر دو طرف با قدرمطلق شیب واردشده پایین می‌روند."
-        }
-    }
-
-    private fun showStationCalculator() {
-        calculatorDialog("تراز در فاصله از نقطه مبنا", listOf(
-            "تراز نقطه مبنا (متر)" to "H0",
-            "فاصله افقی از مبنا (متر)" to "فاصله",
-            "شیب طولی با علامت (درصد)" to "+4 یا -4"
-        )) { v ->
-            require(v[1] >= 0.0) { "فاصله نمی‌تواند منفی باشد." }
-            val change = v[1] * v[2] / 100.0
-            val result = v[0] + change
-            "تراز مبنا: ${formatMeters(v[0])} متر\nتغییر تراز: ${formatMeters(change)} متر\nتراز طراحی: ${formatMeters(result)} متر\n\nشیب مثبت = صعود در جهت حرکت؛ شیب منفی = نزول."
         }
     }
 
@@ -437,8 +392,8 @@ class MainActivity : Activity() {
 
         points.clear()
         points.addAll(imported)
-        slopeControlActive = false
-        slopeBasePoint = null
+        surfaceControlActive = false
+        
         lines.clear()
         activeLine.clear()
         refresh()
@@ -448,8 +403,8 @@ class MainActivity : Activity() {
 
     private fun newDrawing() {
         points.clear()
-        slopeControlActive = false
-        slopeBasePoint = null
+        surfaceControlActive = false
+        
         lines.clear()
         activeLine.clear()
         buffer.clear()
@@ -596,6 +551,14 @@ class MainActivity : Activity() {
         } else openDriver(driver)
     }
 
+    private fun disconnectUsb() {
+        readThread?.interrupt()
+        readThread = null
+        try { port?.close() } catch (_: Exception) {}
+        port = null
+        status.text = "اتصال توتال‌استیشن قطع شد."
+    }
+
     private fun openDriver(driver: com.hoho.android.usbserial.driver.UsbSerialDriver) {
         try {
             val connection = usb.openDevice(driver.device)
@@ -663,13 +626,13 @@ class MainActivity : Activity() {
 
         val measuredPoint = SurveyPoint(id, e, n, h, line)
         points.add(measuredPoint)
-        val slopeMessage = if (slopeControlActive) slopeResultFor(measuredPoint) else null
+        val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
         runOnUiThread {
             pointList.text = points.takeLast(30).joinToString("\n") {
                 "نقطه ${it.id}   E=${formatMeters(it.east())} m   N=${formatMeters(it.north())} m   H=${formatMeters(it.elev())} m"
             }
             plot.setData(points, lines, activeLine)
-            status.text = slopeMessage ?: "تعداد نقاط زنده: ${points.size}"
+            status.text = surfaceMessage ?: "تعداد نقاط زنده: ${points.size}"
         }
     }
 
