@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.usb.UsbManager
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.*
 import android.widget.*
@@ -118,7 +119,7 @@ class MainActivity : Activity() {
             "پاک‌کردن خطوط" to {
                 lines.clear()
                 activeLine.clear()
-                plot.setData(points, lines, activeLine)
+                plot.setData(points, lines, activeLine, designSurface)
                 status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
             },
             "نقشه جدید" to { newDrawing() },
@@ -282,15 +283,19 @@ class MainActivity : Activity() {
     private fun makeNumberField(label: String, hint: String = ""): EditText {
         return EditText(this).apply {
             this.hint = if (hint.isBlank()) label else hint
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.DKGRAY)
             textSize = 16f
             setSingleLine(true)
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(6).toFloat()
+                setStroke(dp(1), Color.rgb(175, 190, 205))
+            }
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                 android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(70, 145, 205))
         }
     }
 
@@ -655,6 +660,7 @@ class PlotView(context: Context) : View(context) {
     private var surveyPoints: List<SurveyPoint> = emptyList()
     private var finishedLines: List<List<Vertex>> = emptyList()
     private var currentLine: List<Vertex> = emptyList()
+    private var designSurface: DesignSurface? = null
 
     // World/screen transform. Coordinates stay raw; only screen rendering is scaled.
     private var centerE = 0.0
@@ -683,11 +689,12 @@ class PlotView(context: Context) : View(context) {
         }
     )
 
-    fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>) {
+    fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
         val hadNoPoints = surveyPoints.isEmpty()
         surveyPoints = points.toList()
         finishedLines = lines.map { it.toList() }
         currentLine = active.toList()
+        designSurface = surface
         if (!initialized && surveyPoints.isNotEmpty()) fitToData()
         if (hadNoPoints && surveyPoints.isNotEmpty()) fitToData()
         invalidate()
@@ -711,7 +718,7 @@ class PlotView(context: Context) : View(context) {
             val e = it.e.toDoubleOrNull()
             val n = it.n.toDoubleOrNull()
             if (e != null && n != null) Vertex(e, n) else null
-        } + finishedLines.flatten() + currentLine
+        } + finishedLines.flatten() + currentLine + surfaceCorners().map { Vertex(it.e, it.n) }
 
         if (coords.isEmpty() || width <= 0 || height <= 0) return
 
@@ -734,6 +741,38 @@ class PlotView(context: Context) : View(context) {
         panY = 0f
         initialized = true
         invalidate()
+    }
+
+    private fun fmt(value: Double): String = String.format(Locale.US, "%.2f", value)
+
+    private fun surfaceCorners(): List<Vertex> {
+        val s = designSurface ?: return emptyList()
+        val dx = s.end.e-s.start.e
+        val dy = s.end.n-s.start.n
+        val len = hypot(dx,dy)
+        if (len < 1e-6) return emptyList()
+        val le = -dy/len
+        val ln = dx/len
+        return listOf(
+            Vertex(s.start.e+le*s.leftWidth,s.start.n+ln*s.leftWidth,s.start.h),
+            Vertex(s.end.e+le*s.leftWidth,s.end.n+ln*s.leftWidth,s.end.h),
+            Vertex(s.end.e-le*s.rightWidth,s.end.n-ln*s.rightWidth,s.end.h),
+            Vertex(s.start.e-le*s.rightWidth,s.start.n-ln*s.rightWidth,s.start.h)
+        )
+    }
+
+    private fun drawMapLabel(canvas: Canvas, text: String, x: Float, y: Float) {
+        paint.style = Paint.Style.FILL
+        paint.textSize = 23f
+        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val bounds = Rect()
+        paint.getTextBounds(text,0,text.length,bounds)
+        val pad = 7f
+        paint.color = Color.argb(210,5,14,26)
+        canvas.drawRoundRect(x-pad,y+bounds.top-pad,x+bounds.width()+pad,y+bounds.bottom+pad,7f,7f,paint)
+        paint.color = Color.WHITE
+        canvas.drawText(text,x,y,paint)
+        paint.typeface = Typeface.DEFAULT
     }
 
     private fun screen(v: Vertex): PointF = PointF(
@@ -762,6 +801,39 @@ class PlotView(context: Context) : View(context) {
         canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
         canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
 
+        val surface = designSurface
+        if (surface != null) {
+            val corners = surfaceCorners()
+            if (corners.size == 4) {
+                val pts = corners.map { screen(it) }
+                val plane = Path().apply {
+                    moveTo(pts[0].x, pts[0].y)
+                    for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+                    close()
+                }
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(58, 35, 145, 235)
+                canvas.drawPath(plane, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 3f
+                paint.color = Color.rgb(55, 169, 255)
+                canvas.drawPath(plane, paint)
+                val a = screen(surface.start)
+                val b = screen(surface.end)
+                paint.strokeWidth = 2f
+                paint.color = Color.rgb(255, 205, 75)
+                canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+                val len = hypot(surface.end.e - surface.start.e, surface.end.n - surface.start.n)
+                val grade = if (len > 1e-6) (surface.end.h - surface.start.h) / len * 100.0 else 0.0
+                drawMapLabel(canvas, "L=${fmt(len)} m  شیب طولی=${fmt(grade)}%", (a.x+b.x)/2f, (a.y+b.y)/2f - 18f)
+                val lm = screen(Vertex((corners[0].e+corners[1].e)/2, (corners[0].n+corners[1].n)/2))
+                val rm = screen(Vertex((corners[2].e+corners[3].e)/2, (corners[2].n+corners[3].n)/2))
+                drawMapLabel(canvas, "عرض چپ ${fmt(surface.leftWidth)} m", lm.x, lm.y)
+                drawMapLabel(canvas, "عرض راست ${fmt(surface.rightWidth)} m", rm.x, rm.y)
+                drawMapLabel(canvas, "شیب عرضی 0.00%", (a.x+b.x)/2f + 12f, (a.y+b.y)/2f + 28f)
+            }
+        }
+
         paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
@@ -787,6 +859,19 @@ class PlotView(context: Context) : View(context) {
             paint.color = Color.WHITE
             paint.textSize = 25f
             canvas.drawText(point.id, pt.x + 10f, pt.y - 9f, paint)
+            val ds = designSurface
+            if (ds != null) {
+                val dx = ds.end.e - ds.start.e
+                val dy = ds.end.n - ds.start.n
+                val den = dx * dx + dy * dy
+                if (den > 1e-12) {
+                    val t = ((e-ds.start.e)*dx + (n-ds.start.n)*dy) / den
+                    val zDesign = ds.start.h + t*(ds.end.h-ds.start.h)
+                    val diff = (zDesign-point.elev())*100.0
+                    val label = if (diff >= 0.0) "FILL ${fmt(abs(diff))} cm" else "CUT ${fmt(abs(diff))} cm"
+                    drawMapLabel(canvas, label, pt.x+12f, pt.y+24f)
+                }
+            }
         }
 
         paint.color = Color.rgb(75, 220, 160)
