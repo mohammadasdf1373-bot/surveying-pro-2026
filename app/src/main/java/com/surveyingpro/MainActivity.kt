@@ -224,6 +224,8 @@ class MainActivity : Activity() {
                     v[6], v[7]
                 )
                 surfaceControlActive = false
+                plot.setData(points, lines, activeLine, designSurface)
+                plot.resetView()
                 dialog.dismiss()
                 status.text = "سطح طراحی ذخیره شد | طول محور: ${formatMeters(length)} متر | چپ: ${formatMeters(v[6])} متر | راست: ${formatMeters(v[7])} متر"
             }
@@ -695,8 +697,8 @@ class PlotView(context: Context) : View(context) {
         finishedLines = lines.map { it.toList() }
         currentLine = active.toList()
         designSurface = surface
-        if (!initialized && surveyPoints.isNotEmpty()) fitToData()
-        if (hadNoPoints && surveyPoints.isNotEmpty()) fitToData()
+        if (!initialized && (surveyPoints.isNotEmpty() || designSurface != null)) fitToData()
+        if (hadNoPoints && (surveyPoints.isNotEmpty() || designSurface != null)) fitToData()
         invalidate()
     }
 
