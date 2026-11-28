@@ -23,6 +23,8 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.*
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class SurveyPoint(
     val id: String,
@@ -168,6 +170,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(115)))
 
         setContentView(root)
+        restorePoints()
         refresh()
     }
 
@@ -549,28 +552,9 @@ class MainActivity : Activity() {
 
         val imported = mutableListOf<SurveyPoint>()
         for (line in text.lineSequence()) {
-            val tokens = line.trim().split(Regex("\\s+"))
-            if (tokens.isEmpty() || !tokens[0].startsWith("*11")) continue
-
-            val idMatch = Regex("""^\*11\d{4}[+-]([A-Za-z0-9_.-]+)$""").find(tokens[0]) ?: continue
-            val id = idMatch.groupValues[1].trimStart('0').ifEmpty { "0" }
-            val words = mutableMapOf<Int, String>()
-
-            for (token in tokens.drop(1)) {
-                val m = Regex("""^(\d{2})[^+-]*([+-])(\d+)$""").find(token) ?: continue
-                val code = m.groupValues[1].toIntOrNull() ?: continue
-                val sign = m.groupValues[2]
-                val digits = m.groupValues[3]
-                words[code] = (if (sign == "-") "-" else "") + digits
-            }
-
-            val e = words[81] ?: continue
-            val n = words[82] ?: continue
-            val h = words[83] ?: continue
-            // رکورد S (جهت‌گیری) معمولاً مختصات صفر دارد؛ نقطه برداشت واقعی نیست.
-            if (id == "0" || id == "S") continue
-
-            imported.add(SurveyPoint(id, e, n, h, line))
+            val record = line.trim()
+            if (!record.contains("*11")) continue
+            parseGsiPoint(record)?.let { imported.add(it) }
         }
 
         if (imported.isEmpty()) {
@@ -578,27 +562,24 @@ class MainActivity : Activity() {
             return
         }
 
-        points.clear()
+        // ورود فایل فقط نقاط را اضافه می‌کند؛ برداشت‌های قبلی هرگز پاک نمی‌شوند.
         points.addAll(imported)
+        persistPoints()
         surfaceControlActive = false
-        
-        lines.clear()
-        activeLine.clear()
         refresh()
         plot.resetView()
-        status.text = "تعداد ${points.size} نقطه از GSI وارد شد."
+        status.text = "${imported.size} نقطه از GSI اضافه شد | مجموع نقاط: ${points.size}"
     }
 
     private fun newDrawing() {
-        points.clear()
+        // نقشه جدید فقط خطوط ترسیمی را پاک می‌کند؛ نقاط برداشت‌شده حفظ می‌شوند.
         surfaceControlActive = false
-        
         lines.clear()
         activeLine.clear()
         buffer.clear()
         refresh()
         plot.resetView()
-        status.text = "نقشه جدید ایجاد شد؛ نقاط و خطوط قبلی پاک شدند."
+        status.text = "خطوط نقشه پاک شدند؛ تمام نقاط برداشت‌شده حفظ شدند."
     }
 
     private fun addVertex(vertex: Vertex) {
@@ -815,56 +796,72 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun processRecord(line: String) {
-        val record = line.trim()
+    // مفسر مشترک برای رکورد زنده و فایل GSI؛ شماره نقطه می‌تواند عددی یا حرفی باشد.
+    private fun parseGsiPoint(record: String): SurveyPoint? {
         val start = record.indexOf("*11")
-        if (start < 0) {
-            if (record.isNotBlank()) {
-                val preview = record.take(90)
-                runOnUiThread { status.text = "داده از توتال‌استیشن رسید، اما GSI نیست: $preview" }
-            }
-            return
-        }
-
+        if (start < 0) return null
         val recordText = record.substring(start)
-        val tokens = recordText.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val idMatch = Regex("""^\*11\d{4}[+-]([A-Za-z0-9_.-]+)$""").find(tokens.firstOrNull().orEmpty())
-        if (idMatch == null) {
-            runOnUiThread { status.text = "رکورد GSI دریافت شد؛ قالب شماره نقطه قابل تشخیص نیست: ${record.take(90)}" }
-            return
-        }
-        val id = idMatch.groupValues[1].trimStart('0').ifEmpty { "0" }
-        if (id == "0") return
-
+        val idMatch = Regex("""\*11\d{4}[+-]([^\s]+)""").find(recordText) ?: return null
+        val id = idMatch.groupValues[1].trimEnd('*').trimStart('0')
+        if (id.isBlank() || id == "S") return null
         val words = mutableMapOf<Int, String>()
         val wordRegex = Regex("""(?:^|\s)(81|82|83)[^+\-\s]*([+\-])(\d+)""")
         wordRegex.findAll(recordText).forEach { match ->
             val code = match.groupValues[1].toInt()
             val sign = match.groupValues[2]
-            val digits = match.groupValues[3]
-            words[code] = (if (sign == "-") "-" else "") + digits
+            words[code] = (if (sign == "-") "-" else "") + match.groupValues[3]
         }
+        val e = words[81] ?: return null
+        val n = words[82] ?: return null
+        val h = words[83] ?: return null
+        return SurveyPoint(id, e, n, h, record)
+    }
 
-        val e = words[81]
-        val n = words[82]
-        val h = words[83]
-        if (e == null || n == null || h == null) {
-            runOnUiThread {
-                status.text = "رکورد $id دریافت شد، اما مختصات کامل نیست (81/82/83): ${record.take(110)}"
+    private fun persistPoints() {
+        val array = JSONArray()
+        points.forEach { p ->
+            array.put(JSONObject().apply {
+                put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h); put("raw", p.raw)
+            })
+        }
+        getSharedPreferences("surveying_points", MODE_PRIVATE).edit()
+            .putString("points", array.toString()).apply()
+    }
+
+    private fun restorePoints() {
+        val saved = getSharedPreferences("surveying_points", MODE_PRIVATE).getString("points", null) ?: return
+        try {
+            val array = JSONArray(saved)
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                points.add(SurveyPoint(item.optString("id"), item.optString("e"),
+                    item.optString("n"), item.optString("h"), item.optString("raw")))
             }
+        } catch (_: Exception) {
+            status.text = "بازیابی نقاط ذخیره‌شده ناموفق بود؛ داده جدید همچنان قابل ثبت است."
+        }
+    }
+
+    private fun processRecord(line: String) {
+        val record = line.trim()
+        val start = record.indexOf("*11")
+        if (start < 0) {
+            if (record.isNotBlank()) status.text = "داده دریافتی GSI نیست: \${record.take(90)}"
             return
         }
-
-        val measuredPoint = SurveyPoint(id, e, n, h, record)
-        points.add(measuredPoint)
-        val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
-        runOnUiThread {
-            pointList.text = points.takeLast(30).joinToString("\n") {
-                "نقطه ${it.id}   E=${formatMeters(it.east())} m   N=${formatMeters(it.north())} m   H=${formatMeters(it.elev())} m"
-            }
-            plot.setData(points, lines, activeLine)
-            status.text = surfaceMessage ?: "نقطه $id ثبت شد | مجموع نقاط: ${points.size}"
+        val measuredPoint = parseGsiPoint(record)
+        if (measuredPoint == null) {
+            status.text = "رکورد GSI دریافت شد، اما شماره نقطه یا مختصات 81/82/83 قابل استخراج نیست: \${record.take(110)}"
+            return
         }
+        points.add(measuredPoint)
+        persistPoints()
+        val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
+        pointList.text = points.takeLast(30).joinToString("\n") {
+            "نقطه \${it.id}   E=\${formatMeters(it.east())} m   N=\${formatMeters(it.north())} m   H=\${formatMeters(it.elev())} m"
+        }
+        plot.setData(points, lines, activeLine)
+        status.text = surfaceMessage ?: "نقطه \${measuredPoint.id} ثبت شد | مجموع نقاط: \${points.size}"
     }
 
     override fun onDestroy() {
