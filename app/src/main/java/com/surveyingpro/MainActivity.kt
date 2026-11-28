@@ -542,35 +542,24 @@ class MainActivity : Activity() {
         status.text = "فایل با موفقیت در محل انتخاب‌شده ذخیره شد."
     }
 
-    // GSI: هر رکورد اندازه‌گیری با *11 شروع می‌شود.
-    // شناسه از اولین کلمه و مختصات از Wordهای 81، 82 و 83 استخراج می‌شوند.
-    // مقادیر رشته‌ای خام نگه داشته می‌شوند؛ هیچ ضریب مقیاسی اعمال نمی‌شود.
+    // پشتیبانی از Leica GSI و فایل جدولی ID, X, Y, Z, Description
+    // مقادیر و شناسه‌ها عیناً نگهداری می‌شوند؛ هیچ شماره‌گذاری مجدد یا تبدیل مقیاس نداریم.
     private fun importGsi(uri: Uri) {
-        val text = contentResolver.openInputStream(uri)
-            ?.bufferedReader(Charsets.US_ASCII)?.use { it.readText() }
+        val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: throw Exception("فایل خوانده نشد.")
-
         val imported = mutableListOf<SurveyPoint>()
         for (line in text.lineSequence()) {
-            val record = line.trim()
-            if (!record.contains("*11")) continue
-            parseGsiPoint(record)?.let { imported.add(it) }
+            val record = line.trim().trimStart(\uFEFF, \u0000, \uFFFD)
+            if (record.isNotBlank()) parseSurveyPoint(record)?.let { imported.add(it) }
         }
-
-        if (imported.isEmpty()) {
-            status.text = "نقطه مختصات‌داری در فایل پیدا نشد."
-            return
-        }
-
-        // ورود فایل فقط نقاط را اضافه می‌کند؛ برداشت‌های قبلی هرگز پاک نمی‌شوند.
+        if (imported.isEmpty()) { status.text = "هیچ رکورد نقطه معتبری پیدا نشد."; return }
         points.addAll(imported)
         persistPoints()
         surfaceControlActive = false
         refresh()
         plot.resetView()
-        status.text = "${imported.size} نقطه از GSI اضافه شد | مجموع نقاط: ${points.size}"
+        status.text = "${imported.size} نقطه از فایل اضافه شد | مجموع نقاط: ${points.size}"
     }
-
     private fun newDrawing() {
         // نقشه جدید فقط خطوط ترسیمی را پاک می‌کند؛ نقاط برداشت‌شده حفظ می‌شوند.
         surfaceControlActive = false
@@ -796,8 +785,30 @@ class MainActivity : Activity() {
         }
     }
 
-    // مفسر مشترک برای رکورد زنده و فایل GSI؛ شماره نقطه می‌تواند عددی یا حرفی باشد.
-    private fun parseGsiPoint(record: String): SurveyPoint? {
+    private fun parseSurveyPoint(record: String): SurveyPoint? {
+        parseDelimitedPoint(record)?.let { return it }
+        return parseLeicaGsiPoint(record)
+    }
+
+    // فرمت جدولی نمونه: شناسه, X, Y, Z, توضیحات
+    private fun parseDelimitedPoint(record: String): SurveyPoint? {
+        if (!record.contains(",")) return null
+        val fields = record.split(",")
+        if (fields.size < 4) return null
+        val id = fields[0].trim().trimStart(\uFEFF, \u0000, \uFFFD)
+        if (id.isBlank() || id.equals("id", true) || id.equals("point", true) || id.equals("pointid", true)) return null
+        fun number(value: String): String? {
+            val v = value.trim()
+            return if (v.toDoubleOrNull()?.isFinite() == true) v else null
+        }
+        val x = number(fields[1]) ?: return null
+        val y = number(fields[2]) ?: return null
+        val z = number(fields[3]) ?: return null
+        return SurveyPoint(id, x, y, z, record)
+    }
+
+    // ساختار کلاسیک Leica GSI با شناسه Word 11 و مختصات Wordهای 81/82/83
+    private fun parseLeicaGsiPoint(record: String): SurveyPoint? {
         val start = record.indexOf("*11")
         if (start < 0) return null
         val recordText = record.substring(start)
@@ -808,15 +819,13 @@ class MainActivity : Activity() {
         val wordRegex = Regex("""(?:^|\s)(81|82|83)[^+\-\s]*([+\-])(\d+)""")
         wordRegex.findAll(recordText).forEach { match ->
             val code = match.groupValues[1].toInt()
-            val sign = match.groupValues[2]
-            words[code] = (if (sign == "-") "-" else "") + match.groupValues[3]
+            words[code] = (if (match.groupValues[2] == "-") "-" else "") + match.groupValues[3]
         }
         val e = words[81] ?: return null
         val n = words[82] ?: return null
         val h = words[83] ?: return null
         return SurveyPoint(id, e, n, h, record)
     }
-
     private fun persistPoints() {
         val array = JSONArray()
         points.forEach { p ->
@@ -849,7 +858,7 @@ class MainActivity : Activity() {
             if (record.isNotBlank()) status.text = "داده دریافتی GSI نیست: \${record.take(90)}"
             return
         }
-        val measuredPoint = parseGsiPoint(record)
+        val measuredPoint = parseSurveyPoint(record)
         if (measuredPoint == null) {
             status.text = "رکورد GSI دریافت شد، اما شماره نقطه یا مختصات 81/82/83 قابل استخراج نیست: \${record.take(110)}"
             return
@@ -860,7 +869,7 @@ class MainActivity : Activity() {
         pointList.text = points.takeLast(30).joinToString("\n") {
             "نقطه \${it.id}   E=\${formatMeters(it.east())} m   N=\${formatMeters(it.north())} m   H=\${formatMeters(it.elev())} m"
         }
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface)
         status.text = surfaceMessage ?: "نقطه \${measuredPoint.id} ثبت شد | مجموع نقاط: \${points.size}"
     }
 
