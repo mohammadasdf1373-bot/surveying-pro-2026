@@ -852,42 +852,36 @@ class MainActivity : Activity() {
     // Leica GSI: Word 11 شناسه، Wordهای 81/82/83 مختصات و Word 71 شرح/کد در صورت وجود.
     // مقیاس مختصات این نمونه با رکوردهای ایستگاه سازگار است: خام بر حسب میلی‌متر، تبدیل به متر با تقسیم بر 1000.
     // کل رکورد خام بدون تغییر نگهداری می‌شود.
+    // GSI کلاسیک و خروجی سریال چندخطی؛ 81/82/83 مختصات XYZ و مقادیر خام میلی‌متر هستند.
     private fun parseLeicaGsiPoint(record: String): SurveyPoint? {
-        val start = record.indexOf("*11")
-        if (start < 0) return null
-        val recordText = record.substring(start)
-        val idMatch = Regex("""\*11\d{4}[+-]([^\s]+)""").find(recordText) ?: return null
-        val id = idMatch.groupValues[1].trimEnd('*').trimStart('0')
+        val recordText = record.trim()
+        val classicId = Regex("""\*11\d{4}[+\-]([^\s]+)""").find(recordText)?.groupValues?.get(1)?.trimEnd('*')
+        // در خروجی سریال عکس: 0000000000000T28+....11* ؛ شناسه T28 قبل از + قرار دارد.
+        val serialId = Regex("""(?:^|\s)0*([A-Za-z][A-Za-z0-9_.-]*)\+[^\\s]*11\*""").find(recordText)?.groupValues?.get(1)
+        val id = (classicId ?: serialId)?.trim()?.trimStart('0').orEmpty()
         if (id.isBlank()) return null
 
         val words = mutableMapOf<Int, String>()
-        val wordRegex = Regex("""(?:^|\s)(31|81|82|83)[^+\-\s]*([+\-])(\d+)""")
+        val wordRegex = Regex("""(?:^|\s)(21|22|31|71|81|82|83)[^+\-\s]*([+\-])(\d+)""")
         wordRegex.findAll(recordText).forEach { match ->
             val code = match.groupValues[1].toInt()
             words[code] = (if (match.groupValues[2] == "-") "-" else "") + match.groupValues[3]
         }
-        val rawE = words[81] ?: return null
-        val rawN = words[82] ?: return null
-        val rawH = words[83] ?: return null
-
-        // رکوردهایی مانند S1 در ابتدای فایل، صرفاً رکورد ایستگاه/پشت‌دید هستند
-        // و مختصات برداشت‌شده ندارند؛ آن‌ها نباید به‌صورت نقطه (0,0) روی نقشه بیایند.
-        val eRaw = rawE.toDoubleOrNull() ?: return null
-        val nRaw = rawN.toDoubleOrNull() ?: return null
-        val hRaw = rawH.toDoubleOrNull() ?: return null
-        val distanceRaw = words[31]?.toDoubleOrNull() ?: 0.0
+        val eRaw = words[81]?.toDoubleOrNull() ?: return null
+        val nRaw = words[82]?.toDoubleOrNull() ?: return null
+        val hRaw = words[83]?.toDoubleOrNull() ?: return null
         if (eRaw == 0.0 && nRaw == 0.0 && hRaw == 0.0) return null
 
-        val scale = 1000.0
         return SurveyPoint(
             id,
-            (eRaw / scale).toString(),
-            (nRaw / scale).toString(),
-            (hRaw / scale).toString(),
+            (eRaw / 1000.0).toString(),
+            (nRaw / 1000.0).toString(),
+            (hRaw / 1000.0).toString(),
             record,
-            Regex("""(?:^|\s)71[^+\-\s]*\+([^\s]+)""").find(recordText)?.groupValues?.get(1)?.trimStart('0').orEmpty()
+            words[71]?.trimStart('0').orEmpty()
         )
     }
+
     private fun persistPoints() {
         val array = JSONArray()
         points.forEach { p ->
