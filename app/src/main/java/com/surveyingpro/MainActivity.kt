@@ -858,7 +858,7 @@ class MainActivity : Activity() {
         val recordText = record.trim()
         val classicId = Regex("""\*11\d{4}[+\-]([^\s]+)""").find(recordText)?.groupValues?.get(1)?.trimEnd('*')
         // در خروجی سریال عکس: 0000000000000T28+....11* ؛ شناسه T28 قبل از + قرار دارد.
-        val serialId = Regex("""(?:^|\s)0*([A-Za-z][A-Za-z0-9_.-]*)\+[^\\s]*11\*""").find(recordText)?.groupValues?.get(1)
+        val serialId = Regex("""(?:^|\s)0*([A-Za-z][A-Za-z0-9_.-]*)\+[^\s]*11\*""").find(recordText)?.groupValues?.get(1)
         val id = (classicId ?: serialId)?.trim()?.trimStart('0').orEmpty()
         if (id.isBlank()) return null
 
