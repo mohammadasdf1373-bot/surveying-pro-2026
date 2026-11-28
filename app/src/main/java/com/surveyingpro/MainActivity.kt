@@ -548,20 +548,39 @@ class MainActivity : Activity() {
     // پشتیبانی از Leica GSI و فایل جدولی ID, X, Y, Z, Description
     // شناسه واقعی حفظ می‌شود؛ مختصات GSI طبق مقیاس نمونه به متر تبدیل و رکورد خام نگهداری می‌شود.
     private fun importGsi(uri: Uri) {
-        val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        val source = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: throw Exception("فایل خوانده نشد.")
-        val imported = mutableListOf<SurveyPoint>()
-        for (line in text.lineSequence()) {
-            val record = line.trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
-            if (record.isNotBlank()) parseSurveyPoint(record)?.let { imported.add(it) }
+        // AA.gsi: یک رکورد نقطه از Word 11 شروع می‌شود و Wordهای 21/22/31/81/82/83
+        // ممکن است در خط‌های جداگانه باشند. هرگز هر خط را جداگانه به‌عنوان نقطه تفسیر نکن.
+        val normalized = source.replace("\\r\\n", "\\n").replace('\\r', '\\n')
+        val records = mutableListOf<String>()
+        val current = StringBuilder()
+        for (line in normalized.lineSequence()) {
+            val part = line.trim().trim { it == '\\uFEFF' || it == '\\u0000' || it == '\\uFFFD' }
+            if (part.isBlank()) continue
+            if (part.contains("*11") && current.isNotEmpty()) {
+                records.add(current.toString())
+                current.setLength(0)
+            }
+            if (current.isNotEmpty()) current.append(' ')
+            current.append(part)
         }
-        if (imported.isEmpty()) { status.text = "هیچ رکورد نقطه معتبری پیدا نشد."; return }
+        if (current.isNotEmpty()) records.add(current.toString())
+
+        val imported = mutableListOf<SurveyPoint>()
+        for (record in records) {
+            parseSurveyPoint(record)?.let { imported.add(it) }
+        }
+        if (imported.isEmpty()) {
+            status.text = "در فایل AA هیچ رکورد کامل دارای شناسه Word 11 و مختصات 81/82/83 پیدا نشد."
+            return
+        }
         points.addAll(imported)
         persistPoints()
         surfaceControlActive = false
         refresh()
         plot.resetView()
-        status.text = "${imported.size} نقطه از فایل اضافه شد | مجموع نقاط: ${points.size}"
+        status.text = "${imported.size} نقطه از AA.gsi ثبت شد | مجموع نقاط: ${points.size}"
     }
     private fun newDrawing() {
         // نقشه جدید فقط خطوط ترسیمی را پاک می‌کند؛ نقاط برداشت‌شده حفظ می‌شوند.
