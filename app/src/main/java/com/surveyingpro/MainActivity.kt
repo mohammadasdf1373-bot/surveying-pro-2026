@@ -933,7 +933,7 @@ class MainActivity : Activity() {
         // AA.gsi and live output start the point identifier with *11.
         // Some instruments send each GSI Word on a separate serial line.
         val looksLikeGsi = incoming.contains("*11") || incoming.contains("11*") ||
-            Regex("""(?:^|\\s)(21|22|31|71|81|82|83)[^+\\-\\s]*[+\\-]""").containsMatchIn(incoming)
+            Regex("""(?:^|\s)(21|22|31|71|81|82|83)[^+\-\s]*[+\-]""").containsMatchIn(incoming)
         val candidate = if (looksLikeGsi || pendingGsiRecord.isNotEmpty()) {
             if (pendingGsiRecord.isNotEmpty()) pendingGsiRecord.append(' ')
             pendingGsiRecord.append(incoming)
