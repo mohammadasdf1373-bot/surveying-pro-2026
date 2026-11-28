@@ -885,7 +885,7 @@ class MainActivity : Activity() {
             (nRaw / scale).toString(),
             (hRaw / scale).toString(),
             record,
-            Regex("""(?:^|\\s)71[^+\\-\\s]*\\+([^\\s]+)""").find(recordText)?.groupValues?.get(1)?.trimStart('0').orEmpty()
+            Regex("""(?:^|\s)71[^+\-\s]*\+([^\s]+)""").find(recordText)?.groupValues?.get(1)?.trimStart('0').orEmpty()
         )
     }
     private fun persistPoints() {
