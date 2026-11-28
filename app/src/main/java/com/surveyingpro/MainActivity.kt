@@ -808,7 +808,7 @@ class MainActivity : Activity() {
         // Accept common delimited serial exports: comma, tab, or semicolon.
         val fields = when {
             record.contains(",") -> record.split(",")
-            record.contains("\\t") -> record.split("\\t")
+            record.contains('\t') -> record.split('\t')
             record.contains(";") -> record.split(";")
             else -> return null
         }
