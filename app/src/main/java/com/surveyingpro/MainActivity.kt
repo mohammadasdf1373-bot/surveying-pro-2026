@@ -549,7 +549,7 @@ class MainActivity : Activity() {
             ?: throw Exception("فایل خوانده نشد.")
         val imported = mutableListOf<SurveyPoint>()
         for (line in text.lineSequence()) {
-            val record = line.trim().trimStart(\uFEFF, \u0000, \uFFFD)
+            val record = line.trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
             if (record.isNotBlank()) parseSurveyPoint(record)?.let { imported.add(it) }
         }
         if (imported.isEmpty()) { status.text = "هیچ رکورد نقطه معتبری پیدا نشد."; return }
@@ -795,7 +795,7 @@ class MainActivity : Activity() {
         if (!record.contains(",")) return null
         val fields = record.split(",")
         if (fields.size < 4) return null
-        val id = fields[0].trim().trimStart(\uFEFF, \u0000, \uFFFD)
+        val id = fields[0].trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
         if (id.isBlank() || id.equals("id", true) || id.equals("point", true) || id.equals("pointid", true)) return null
         fun number(value: String): String? {
             val v = value.trim()
