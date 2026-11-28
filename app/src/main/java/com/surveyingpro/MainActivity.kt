@@ -850,6 +850,12 @@ class MainActivity : Activity() {
     private fun flushPendingRecord() {
         val record = buffer.toString().trim()
         if (record.isBlank()) return
+
+        // A USB read can split the "*11" marker across packets. Do not flush
+        // arbitrary fragments until a point marker has arrived, unless a
+        // previous packet already started a GSI point record.
+        if (!record.contains("*11") && pendingGsiRecord.isEmpty()) return
+
         buffer.clear()
         processRecord(record)
     }
