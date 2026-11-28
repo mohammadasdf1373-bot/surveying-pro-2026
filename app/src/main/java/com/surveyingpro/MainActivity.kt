@@ -71,6 +71,8 @@ class MainActivity : Activity() {
 
     private enum class DrawMode { POINTS, FREE }
     private var drawMode = DrawMode.POINTS
+    // Live measurements are connected automatically until Finish Line is pressed.
+    private var autoLineEnabled = true
     private var snapEnabled = true
     private val action = "com.surveyingpro.USB_PERMISSION"
 
@@ -117,10 +119,9 @@ class MainActivity : Activity() {
                 plot.mode = PlotView.Mode.POINTS
                 status.text = "حالت انتخاب نقاط: نقاط برداشت‌شده را لمس کن."
             },
-            "ترسیم آزاد" to {
-                drawMode = DrawMode.FREE
-                plot.mode = PlotView.Mode.FREE
-                status.text = "حالت ترسیم آزاد: برای ایجاد رأس‌ها روی نقشه لمس کن."
+            "شروع ترسیم خودکار" to {
+                autoLineEnabled = true
+                status.text = "ترسیم خودکار فعال شد؛ برداشت‌های توتال‌استیشن به‌ترتیب به هم وصل می‌شوند."
             }
         )
         addRow(root,
@@ -582,14 +583,16 @@ class MainActivity : Activity() {
     }
 
     private fun finishLine() {
-        if (activeLine.size < 2) {
-            status.text = "برای تشکیل خط حداقل دو رأس لازم است."
-            return
-        }
-        lines.add(activeLine.toMutableList())
+        autoLineEnabled = false
+        if (activeLine.size >= 2) lines.add(activeLine.toMutableList())
+        val count = activeLine.size
         activeLine = mutableListOf()
-        plot.setData(points, lines, activeLine)
-        status.text = "خط پایان یافت. برای خط بعدی دوباره نقاط را انتخاب یا ترسیم کن."
+        plot.setData(points, lines, activeLine, designSurface)
+        status.text = if (count >= 2) {
+            "ترسیم خط متوقف شد؛ ${count} رأس و تمام نقاط برداشت‌شده حفظ شدند. برای مسیر بعدی «شروع ترسیم خودکار» را بزن."
+        } else {
+            "ترسیم خودکار متوقف شد؛ نقاط برداشت‌شده حفظ شدند."
+        }
     }
 
     private fun closeLine() {
@@ -906,6 +909,12 @@ class MainActivity : Activity() {
 
         // Append only: never clear previously surveyed points.
         points.add(measuredPoint)
+        // Each live measurement becomes the next vertex without manual point selection.
+        if (autoLineEnabled) {
+            val vertex = Vertex(measuredPoint.east(), measuredPoint.north(), measuredPoint.elev())
+            val previous = activeLine.lastOrNull()
+            if (previous == null || previous.e != vertex.e || previous.n != vertex.n) activeLine.add(vertex)
+        }
         persistPoints()
         val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
         runOnUiThread {
@@ -913,7 +922,11 @@ class MainActivity : Activity() {
                 "●  ${it.id}  |  روی نقشه ثبت شده"
             }
             plot.setData(points, lines, activeLine, designSurface)
-            status.text = surfaceMessage ?: "نقطه ${measuredPoint.id} ثبت شد | مجموع نقاط: ${points.size}"
+            status.text = surfaceMessage ?: if (autoLineEnabled) {
+                "نقطه ${measuredPoint.id} ثبت و به خط جاری وصل شد | رأس‌های خط: ${activeLine.size}"
+            } else {
+                "نقطه ${measuredPoint.id} ثبت شد | مجموع نقاط: ${points.size}"
+            }
         }
     }
 
