@@ -31,7 +31,8 @@ data class SurveyPoint(
     val e: String,       // مقدار خام GSI؛ بدون تقسیم یا تغییر
     val n: String,
     val h: String,
-    val raw: String
+    val raw: String,
+    val description: String = ""
 ) {
     // مقادیر Wordهای مختصات در این قالب GSI بر حسب میلی‌متر ذخیره شده‌اند.
     // برای محاسبات نقشه و DXF به متر تبدیل می‌شوند؛ رشته خام در e/n/h حفظ می‌شود.
@@ -620,7 +621,7 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         pointList.text = points.takeLast(80).joinToString("\n") {
-            "●  ${it.id}  |  روی نقشه ثبت شده"
+            "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
         plot.setData(points, lines, activeLine)
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
@@ -630,9 +631,10 @@ class MainActivity : Activity() {
 
     private fun makeCsv(): String {
         return buildString {
-            append("Point,Easting,Northing,Elevation\n")
+            append("Point,Easting,Northing,Elevation,Description\n")
             points.forEach {
-                append("${it.id},${formatMeters(it.east())},${formatMeters(it.north())},${formatMeters(it.elev())}\n")
+                val desc = it.description.replace("\\", "\\\\").replace("\"", "\"\"")
+                append("\"${it.id}\",${formatMeters(it.east())},${formatMeters(it.north())},${formatMeters(it.elev())},\"$desc\"\n")
             }
         }
     }
@@ -844,12 +846,12 @@ class MainActivity : Activity() {
         val x = number(fields[1]) ?: return null
         val y = number(fields[2]) ?: return null
         val z = number(fields[3]) ?: return null
-        return SurveyPoint(id, x, y, z, record)
+        return SurveyPoint(id, x, y, z, record, fields.getOrNull(4)?.trim().orEmpty())
     }
 
-    // Leica GSI: Word 11 شناسه نقطه و Wordهای 81/82/83 مختصات هستند.
-    // در نمونه ارسالی اعداد مختصات با چهار رقم اعشار و مقیاس 1/10000 ذخیره شده‌اند.
-    // مختصات داخلی برنامه متر است؛ متن خام GSI نیز برای عیب‌یابی حفظ می‌شود.
+    // Leica GSI: Word 11 شناسه، Wordهای 81/82/83 مختصات و Word 71 شرح/کد در صورت وجود.
+    // مقیاس مختصات این نمونه با رکوردهای ایستگاه سازگار است: خام بر حسب میلی‌متر، تبدیل به متر با تقسیم بر 1000.
+    // کل رکورد خام بدون تغییر نگهداری می‌شود.
     private fun parseLeicaGsiPoint(record: String): SurveyPoint? {
         val start = record.indexOf("*11")
         if (start < 0) return null
@@ -876,20 +878,21 @@ class MainActivity : Activity() {
         val distanceRaw = words[31]?.toDoubleOrNull() ?: 0.0
         if (eRaw == 0.0 && nRaw == 0.0 && distanceRaw == 0.0) return null
 
-        val scale = 10000.0
+        val scale = 1000.0
         return SurveyPoint(
             id,
             (eRaw / scale).toString(),
             (nRaw / scale).toString(),
             (hRaw / scale).toString(),
-            record
+            record,
+            Regex("""(?:^|\\s)71[^+\\-\\s]*\\+([^\\s]+)""").find(recordText)?.groupValues?.get(1)?.trimStart('0').orEmpty()
         )
     }
     private fun persistPoints() {
         val array = JSONArray()
         points.forEach { p ->
             array.put(JSONObject().apply {
-                put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h); put("raw", p.raw)
+                put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h); put("raw", p.raw); put("description", p.description)
             })
         }
         getSharedPreferences("surveying_points", MODE_PRIVATE).edit()
@@ -903,7 +906,7 @@ class MainActivity : Activity() {
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
                 points.add(SurveyPoint(item.optString("id"), item.optString("e"),
-                    item.optString("n"), item.optString("h"), item.optString("raw")))
+                    item.optString("n"), item.optString("h"), item.optString("raw"), item.optString("description")))
             }
         } catch (_: Exception) {
             status.text = "بازیابی نقاط ذخیره‌شده ناموفق بود؛ داده جدید همچنان قابل ثبت است."
@@ -938,7 +941,7 @@ class MainActivity : Activity() {
         val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
         runOnUiThread {
             pointList.text = points.takeLast(80).joinToString("\n") {
-                "●  ${it.id}  |  روی نقشه ثبت شده"
+                "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
             }
             plot.setData(points, lines, activeLine, designSurface)
             status.text = surfaceMessage ?: if (autoLineEnabled) {
