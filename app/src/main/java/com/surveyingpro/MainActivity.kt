@@ -1151,6 +1151,20 @@ class PlotView(context: Context) : View(context) {
                     if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                 }
                 canvas.drawPath(path, paint)
+                // Show the measured length of every consecutive segment.
+                for (i in 0 until line.size - 1) {
+                    val p1 = line[i]
+                    val p2 = line[i + 1]
+                    val s1 = screen(p1)
+                    val s2 = screen(p2)
+                    val segmentLength = hypot(p2.e - p1.e, p2.n - p1.n)
+                    drawMapLabel(
+                        canvas,
+                        "${fmt(segmentLength)} m",
+                        (s1.x + s2.x) / 2f + 5f,
+                        (s1.y + s2.y) / 2f - 8f
+                    )
+                }
             }
         }
 
