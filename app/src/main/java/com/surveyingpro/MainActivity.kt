@@ -543,7 +543,7 @@ class MainActivity : Activity() {
     }
 
     // پشتیبانی از Leica GSI و فایل جدولی ID, X, Y, Z, Description
-    // مقادیر و شناسه‌ها عیناً نگهداری می‌شوند؛ هیچ شماره‌گذاری مجدد یا تبدیل مقیاس نداریم.
+    // شناسه واقعی حفظ می‌شود؛ مختصات GSI طبق مقیاس نمونه به متر تبدیل و رکورد خام نگهداری می‌شود.
     private fun importGsi(uri: Uri) {
         val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: throw Exception("فایل خوانده نشد.")
@@ -683,7 +683,7 @@ class MainActivity : Activity() {
         return out.toString()
     }
 
-    // USB SERIAL: دریافت زنده و استخراج Wordهای مختصات بدون تقسیم مقیاس
+    // USB SERIAL: دریافت زنده و تبدیل Wordهای مختصات GSI به متر با حفظ رکورد خام
     private fun connectUsb() {
         val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usb)
         if (drivers.isEmpty()) {
@@ -825,24 +825,43 @@ class MainActivity : Activity() {
         return SurveyPoint(id, x, y, z, record)
     }
 
-    // ساختار کلاسیک Leica GSI با شناسه Word 11 و مختصات Wordهای 81/82/83
+    // Leica GSI: Word 11 شناسه نقطه و Wordهای 81/82/83 مختصات هستند.
+    // در نمونه ارسالی اعداد مختصات با چهار رقم اعشار و مقیاس 1/10000 ذخیره شده‌اند.
+    // مختصات داخلی برنامه متر است؛ متن خام GSI نیز برای عیب‌یابی حفظ می‌شود.
     private fun parseLeicaGsiPoint(record: String): SurveyPoint? {
         val start = record.indexOf("*11")
         if (start < 0) return null
         val recordText = record.substring(start)
         val idMatch = Regex("""\*11\d{4}[+-]([^\s]+)""").find(recordText) ?: return null
         val id = idMatch.groupValues[1].trimEnd('*').trimStart('0')
-        if (id.isBlank() || id == "S") return null
+        if (id.isBlank()) return null
+
         val words = mutableMapOf<Int, String>()
-        val wordRegex = Regex("""(?:^|\s)(81|82|83)[^+\-\s]*([+\-])(\d+)""")
+        val wordRegex = Regex("""(?:^|\\s)(31|81|82|83)[^+\\-\\s]*([+\\-])(\\d+)""")
         wordRegex.findAll(recordText).forEach { match ->
             val code = match.groupValues[1].toInt()
             words[code] = (if (match.groupValues[2] == "-") "-" else "") + match.groupValues[3]
         }
-        val e = words[81] ?: return null
-        val n = words[82] ?: return null
-        val h = words[83] ?: return null
-        return SurveyPoint(id, e, n, h, record)
+        val rawE = words[81] ?: return null
+        val rawN = words[82] ?: return null
+        val rawH = words[83] ?: return null
+
+        // رکوردهایی مانند S1 در ابتدای فایل، صرفاً رکورد ایستگاه/پشت‌دید هستند
+        // و مختصات برداشت‌شده ندارند؛ آن‌ها نباید به‌صورت نقطه (0,0) روی نقشه بیایند.
+        val eRaw = rawE.toDoubleOrNull() ?: return null
+        val nRaw = rawN.toDoubleOrNull() ?: return null
+        val hRaw = rawH.toDoubleOrNull() ?: return null
+        val distanceRaw = words[31]?.toDoubleOrNull() ?: 0.0
+        if (eRaw == 0.0 && nRaw == 0.0 && distanceRaw == 0.0) return null
+
+        val scale = 10000.0
+        return SurveyPoint(
+            id,
+            (eRaw / scale).toString(),
+            (nRaw / scale).toString(),
+            (hRaw / scale).toString(),
+            record
+        )
     }
     private fun persistPoints() {
         val array = JSONArray()
