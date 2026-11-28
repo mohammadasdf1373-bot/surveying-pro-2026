@@ -552,7 +552,7 @@ class MainActivity : Activity() {
             val tokens = line.trim().split(Regex("\\s+"))
             if (tokens.isEmpty() || !tokens[0].startsWith("*11")) continue
 
-            val idMatch = Regex("""^\*11\d{4}[+-](\d+)$""").find(tokens[0]) ?: continue
+            val idMatch = Regex("""^\*11\d{4}[+-]([A-Za-z0-9_.-]+)$""").find(tokens[0]) ?: continue
             val id = idMatch.groupValues[1].trimStart('0').ifEmpty { "0" }
             val words = mutableMapOf<Int, String>()
 
@@ -828,7 +828,7 @@ class MainActivity : Activity() {
 
         val recordText = record.substring(start)
         val tokens = recordText.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val idMatch = Regex("""^\*11\d{4}[+-](\d+)$""").find(tokens.firstOrNull().orEmpty())
+        val idMatch = Regex("""^\*11\d{4}[+-]([A-Za-z0-9_.-]+)$""").find(tokens.firstOrNull().orEmpty())
         if (idMatch == null) {
             runOnUiThread { status.text = "رکورد GSI دریافت شد؛ قالب شماره نقطه قابل تشخیص نیست: ${record.take(90)}" }
             return
