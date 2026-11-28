@@ -740,8 +740,13 @@ class MainActivity : Activity() {
                 try {
                     val count = p.read(bytes, 300)
                     if (count > 0) {
-                        val received = String(bytes, 0, count, Charsets.US_ASCII)
+                        // Preserve incoming bytes as a one-byte character mapping for diagnostics.
+                        val received = String(bytes, 0, count, Charsets.ISO_8859_1)
                         runOnUiThread { consume(received) }
+                    } else {
+                        // Some total stations send a complete measurement without CR/LF.
+                        // Flush the pending record after the serial read timeout.
+                        runOnUiThread { flushPendingRecord() }
                     }
                 } catch (e: Exception) {
                     runOnUiThread { status.text = "ارتباط قطع شد: ${e.message}" }
@@ -781,8 +786,16 @@ class MainActivity : Activity() {
         if (buffer.length > 12000) {
             val preview = buffer.take(100).toString()
             buffer.delete(0, buffer.length)
-            runOnUiThread { status.text = "داده دریافت شد ولی قالب رکورد شناخته نشد: $preview" }
+            status.text = "داده دریافتی بیش از حد طولانی است؛ نمونه: $preview"
         }
+    }
+
+    // Flush a complete record when the instrument does not send CR/LF.
+    private fun flushPendingRecord() {
+        val record = buffer.toString().trim()
+        if (record.isBlank()) return
+        buffer.clear()
+        processRecord(record)
     }
 
     private fun parseSurveyPoint(record: String): SurveyPoint? {
@@ -792,8 +805,13 @@ class MainActivity : Activity() {
 
     // فرمت جدولی نمونه: شناسه, X, Y, Z, توضیحات
     private fun parseDelimitedPoint(record: String): SurveyPoint? {
-        if (!record.contains(",")) return null
-        val fields = record.split(",")
+        // Accept common delimited serial exports: comma, tab, or semicolon.
+        val fields = when {
+            record.contains(",") -> record.split(",")
+            record.contains("\\t") -> record.split("\\t")
+            record.contains(";") -> record.split(";")
+            else -> return null
+        }
         if (fields.size < 4) return null
         val id = fields[0].trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
         if (id.isBlank() || id.equals("id", true) || id.equals("point", true) || id.equals("pointid", true)) return null
@@ -859,7 +877,10 @@ class MainActivity : Activity() {
         val measuredPoint = parseSurveyPoint(record)
         if (measuredPoint == null) {
             runOnUiThread {
-                status.text = "رکورد دریافت شد اما قابل‌خواندن نیست: ${record.take(110)}"
+                val preview = record.take(150).map { ch ->
+                    if (ch.code in 32..126) ch.toString() else "[%02X]".format(ch.code and 0xFF)
+                }.joinToString("")
+                status.text = "داده از توتال‌استیشن رسید اما قالبش شناسایی نشد.\nنمونه دریافتی: $preview"
             }
             return
         }
