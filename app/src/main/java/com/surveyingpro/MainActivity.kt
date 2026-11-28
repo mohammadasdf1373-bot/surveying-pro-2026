@@ -694,6 +694,11 @@ class MainActivity : Activity() {
             return
         }
         val driver = drivers[0]
+        val dev = driver.device
+        val usbInfo = "USB VID=%04X PID=%04X | %s".format(
+            dev.vendorId, dev.productId, driver.javaClass.simpleName
+        )
+        status.text = "مبدل شناسایی شد: $usbInfo"
         if (!usb.hasPermission(driver.device)) {
             val pi = android.app.PendingIntent.getBroadcast(
                 this, 0, Intent(action),
@@ -721,17 +726,31 @@ class MainActivity : Activity() {
     }
 
     private fun openDriver(driver: com.hoho.android.usbserial.driver.UsbSerialDriver) {
+        var connection: android.hardware.usb.UsbDeviceConnection? = null
+        var openedPort: UsbSerialPort? = null
+        val dev = driver.device
+        val usbInfo = "VID=%04X PID=%04X | %s".format(
+            dev.vendorId, dev.productId, driver.javaClass.simpleName
+        )
         try {
-            val connection = usb.openDevice(driver.device)
-                ?: throw Exception("باز کردن USB ناموفق بود.")
+            connection = usb.openDevice(dev)
+                ?: throw Exception("باز کردن USB ناموفق بود. $usbInfo")
             val p = driver.ports[0]
+            openedPort = p
             p.open(connection)
             p.setParameters(9600, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
             port = p
-            status.text = "USB متصل شد؛ 9600 / 8-N-1"
+            status.text = "اتصال برقرار شد؛ 9600 / 8-N-1 | $usbInfo"
             startReading(p)
         } catch (e: Exception) {
-            status.text = "خطای اتصال: ${e.message}"
+            // Release partially opened USB resources so repeated connection attempts
+            // do not leave the adapter locked or destabilize the activity.
+            try { openedPort?.close() } catch (_: Exception) {}
+            try { connection?.close() } catch (_: Exception) {}
+            port = null
+            readThread?.interrupt()
+            readThread = null
+            status.text = "اتصال USB ناموفق | $usbInfo\nمرحله خطا: ${e.javaClass.simpleName}\n${e.message ?: "بدون شرح"}"
         }
     }
 
