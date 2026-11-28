@@ -881,36 +881,45 @@ class MainActivity : Activity() {
         return SurveyPoint(id, x, y, z, record, fields.getOrNull(4)?.trim().orEmpty())
     }
 
-    // Leica GSI: Word 11 شناسه، Wordهای 81/82/83 مختصات و Word 71 شرح/کد در صورت وجود.
-    // مقیاس مختصات این نمونه با رکوردهای ایستگاه سازگار است: خام بر حسب میلی‌متر، تبدیل به متر با تقسیم بر 1000.
-    // کل رکورد خام بدون تغییر نگهداری می‌شود.
-    // GSI کلاسیک و خروجی سریال چندخطی؛ 81/82/83 مختصات XYZ و مقادیر خام میلی‌متر هستند.
+    // GSI parser tolerant to spaces, CR/LF, and '*' separators between words.
+    // Word 11 is the original point ID; 81/82/83 are E/N/Z in millimetres.
+    // Word 31 is reflector height and is deliberately NOT used as elevation.
     private fun parseLeicaGsiPoint(record: String): SurveyPoint? {
-        val recordText = record.trim()
-        val classicId = Regex("""\*11\d{4}[+\-]([^\s]+)""").find(recordText)?.groupValues?.get(1)?.trimEnd('*')
-        // در خروجی سریال عکس: 0000000000000T28+....11* ؛ شناسه T28 قبل از + قرار دارد.
-        val serialId = Regex("""(?:^|\s)0*([A-Za-z][A-Za-z0-9_.-]*)\+[^\s]*11\*""").find(recordText)?.groupValues?.get(1)
-        val id = (classicId ?: serialId)?.trim()?.trimStart('0').orEmpty()
-        if (id.isBlank()) return null
+        val recordText = record
+            .replace('\u0000', ' ')
+            .replace('\uFEFF', ' ')
+            .replace('\uFFFD', ' ')
+            .trim()
 
         val words = mutableMapOf<Int, String>()
-        val wordRegex = Regex("""(?:^|\s)\*?(21|22|31|71|81|82|83)[^+\-\s]*([+\-])(\d+)""")
+        val wordRegex = Regex("""(?:^|[\\s*])\\*?(11|21|22|31|71|81|82|83)[A-Z0-9.]*?([+\\-])(\\d+)""")
         wordRegex.findAll(recordText).forEach { match ->
-            val code = match.groupValues[1].toInt()
-            words[code] = (if (match.groupValues[2] == "-") "-" else "") + match.groupValues[3]
+            val code = match.groupValues[1].toIntOrNull() ?: return@forEach
+            val sign = if (match.groupValues[2] == "-") "-" else ""
+            words[code] = sign + match.groupValues[3]
         }
+
+        // Fallback for serial variants that encode an alphanumeric point name.
+        val classicId = Regex("""\\*11\\d{4}[+\\-]([^\\s*]+)""")
+            .find(recordText)?.groupValues?.get(1)
+        val serialId = Regex("""(?:^|\\s)0*([A-Za-z][A-Za-z0-9_.-]*)\\+[^\\s]*11\\*""")
+            .find(recordText)?.groupValues?.get(1)
+        val idRaw = words[11] ?: classicId ?: serialId ?: return null
+        val id = idRaw.trim().trimStart('0').ifBlank { "0" }
+
         val eRaw = words[81]?.toDoubleOrNull() ?: return null
         val nRaw = words[82]?.toDoubleOrNull() ?: return null
         val hRaw = words[83]?.toDoubleOrNull() ?: return null
+        if (!eRaw.isFinite() || !nRaw.isFinite() || !hRaw.isFinite()) return null
         if (eRaw == 0.0 && nRaw == 0.0 && hRaw == 0.0) return null
 
         return SurveyPoint(
-            id,
-            (eRaw / 1000.0).toString(),
-            (nRaw / 1000.0).toString(),
-            (hRaw / 1000.0).toString(),
-            record,
-            words[71]?.trimStart('0').orEmpty()
+            id = id,
+            e = (eRaw / 1000.0).toString(),
+            n = (nRaw / 1000.0).toString(),
+            h = (hRaw / 1000.0).toString(),
+            raw = record,
+            description = words[71]?.trimStart('0').orEmpty()
         )
     }
 
