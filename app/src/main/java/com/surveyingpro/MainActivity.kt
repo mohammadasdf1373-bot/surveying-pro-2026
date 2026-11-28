@@ -892,7 +892,7 @@ class MainActivity : Activity() {
             .trim()
 
         val words = mutableMapOf<Int, String>()
-        val wordRegex = Regex("""(?:^|[\\s*])\\*?(11|21|22|31|71|81|82|83)[A-Z0-9.]*?([+\\-])(\\d+)""")
+        val wordRegex = Regex("""(?:^|[\s*])\*?(11|21|22|31|71|81|82|83)[A-Z0-9.]*?([+\-])(\d+)""")
         wordRegex.findAll(recordText).forEach { match ->
             val code = match.groupValues[1].toIntOrNull() ?: return@forEach
             val sign = if (match.groupValues[2] == "-") "-" else ""
@@ -900,9 +900,9 @@ class MainActivity : Activity() {
         }
 
         // Fallback for serial variants that encode an alphanumeric point name.
-        val classicId = Regex("""\\*11\\d{4}[+\\-]([^\\s*]+)""")
+        val classicId = Regex("""\*11\d{4}[+\-]([^\s*]+)""")
             .find(recordText)?.groupValues?.get(1)
-        val serialId = Regex("""(?:^|\\s)0*([A-Za-z][A-Za-z0-9_.-]*)\\+[^\\s]*11\\*""")
+        val serialId = Regex("""(?:^|\s)0*([A-Za-z][A-Za-z0-9_.-]*)\+[^\s]*11\*""")
             .find(recordText)?.groupValues?.get(1)
         val idRaw = words[11] ?: classicId ?: serialId ?: return null
         val id = idRaw.trim().trimStart('0').ifBlank { "0" }
