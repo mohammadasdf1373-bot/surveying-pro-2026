@@ -894,7 +894,7 @@ class MainActivity : Activity() {
         if (id.isBlank()) return null
 
         val words = mutableMapOf<Int, String>()
-        val wordRegex = Regex("""(?:^|\s)(21|22|31|71|81|82|83)[^+\-\s]*([+\-])(\d+)""")
+        val wordRegex = Regex("""(?:^|\s)\*?(21|22|31|71|81|82|83)[^+\-\s]*([+\-])(\d+)""")
         wordRegex.findAll(recordText).forEach { match ->
             val code = match.groupValues[1].toInt()
             words[code] = (if (match.groupValues[2] == "-") "-" else "") + match.groupValues[3]
