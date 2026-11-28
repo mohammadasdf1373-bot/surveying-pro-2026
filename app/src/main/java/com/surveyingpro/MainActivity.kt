@@ -876,7 +876,7 @@ class MainActivity : Activity() {
         val nRaw = rawN.toDoubleOrNull() ?: return null
         val hRaw = rawH.toDoubleOrNull() ?: return null
         val distanceRaw = words[31]?.toDoubleOrNull() ?: 0.0
-        if (eRaw == 0.0 && nRaw == 0.0 && distanceRaw == 0.0) return null
+        if (eRaw == 0.0 && nRaw == 0.0 && hRaw == 0.0) return null
 
         val scale = 1000.0
         return SurveyPoint(
