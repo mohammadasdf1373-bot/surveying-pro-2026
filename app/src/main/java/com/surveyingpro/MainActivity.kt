@@ -552,11 +552,11 @@ class MainActivity : Activity() {
             ?: throw Exception("فایل خوانده نشد.")
         // AA.gsi: یک رکورد نقطه از Word 11 شروع می‌شود و Wordهای 21/22/31/81/82/83
         // ممکن است در خط‌های جداگانه باشند. هرگز هر خط را جداگانه به‌عنوان نقطه تفسیر نکن.
-        val normalized = source.replace("\\r\\n", "\\n").replace('\\r', '\\n')
+        val normalized = source.replace("\r\n", "\n").replace('\r', '\n')
         val records = mutableListOf<String>()
         val current = StringBuilder()
         for (line in normalized.lineSequence()) {
-            val part = line.trim().trim { it == '\\uFEFF' || it == '\\u0000' || it == '\\uFFFD' }
+            val part = line.trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
             if (part.isBlank()) continue
             if (part.contains("*11") && current.isNotEmpty()) {
                 records.add(current.toString())
