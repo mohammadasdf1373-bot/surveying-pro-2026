@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private val lines = mutableListOf<MutableList<Vertex>>()
     private var activeLine = mutableListOf<Vertex>()
     private val buffer = StringBuilder()
+    private val pendingGsiRecord = StringBuilder()
 
     // سطح طراحی: محور بین دو نقطه سه‌بعدی؛ تراز در عرض ثابت است.
     private var designSurface: DesignSurface? = null
@@ -908,21 +909,38 @@ class MainActivity : Activity() {
     }
 
     private fun processRecord(line: String) {
-        // Accept both the user's delimited ID,X,Y,Z records and classic Leica GSI.
-        val record = line.trim().trimStart('\u0000', '\uFEFF', '\uFFFD')
-        if (record.isBlank()) return
+        val incoming = line.trim().trimStart('\u0000', '\uFEFF', '\uFFFD')
+        if (incoming.isBlank()) return
+        val looksLikeGsi = incoming.contains("11*") ||
+            Regex("""(?:^|\s)(21|22|31|71|81|82|83)[^+\-\s]*[+\-]""").containsMatchIn(incoming)
+        val candidate = if (looksLikeGsi || pendingGsiRecord.isNotEmpty()) {
+            if (pendingGsiRecord.isNotEmpty()) pendingGsiRecord.append(' ')
+            pendingGsiRecord.append(incoming)
+            pendingGsiRecord.toString()
+        } else incoming
 
-        val measuredPoint = parseSurveyPoint(record)
+        val measuredPoint = parseSurveyPoint(candidate)
         if (measuredPoint == null) {
+            val hasAllXYZ = listOf(81, 82, 83).all { code ->
+                Regex("""(?:^|\s)$code[^+\-\s]*[+\-]\d+""").containsMatchIn(candidate)
+            }
+            if (looksLikeGsi || pendingGsiRecord.isNotEmpty()) {
+                if (hasAllXYZ) {
+                    val preview = candidate.take(150)
+                    pendingGsiRecord.clear()
+                    runOnUiThread { status.text = "مختصات GSI دریافت شد، اما شناسه واقعی نقطه پیدا نشد؛ نقطه ثبت نشد.\n$preview" }
+                }
+                return
+            }
             runOnUiThread {
-                val preview = record.take(150).map { ch ->
+                val preview = candidate.take(150).map { ch ->
                     if (ch.code in 32..126) ch.toString() else "[%02X]".format(ch.code and 0xFF)
                 }.joinToString("")
                 status.text = "داده از توتال‌استیشن رسید اما قالبش شناسایی نشد.\nنمونه دریافتی: $preview"
             }
             return
         }
-
+        pendingGsiRecord.clear()
         // Append only: never clear previously surveyed points.
         points.add(measuredPoint)
         // Each live measurement becomes the next vertex without manual point selection.
