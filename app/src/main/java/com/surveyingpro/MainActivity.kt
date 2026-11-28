@@ -852,25 +852,29 @@ class MainActivity : Activity() {
     }
 
     private fun processRecord(line: String) {
-        val record = line.trim()
-        val start = record.indexOf("*11")
-        if (start < 0) {
-            if (record.isNotBlank()) status.text = "داده دریافتی GSI نیست: \${record.take(90)}"
-            return
-        }
+        // Accept both the user's delimited ID,X,Y,Z records and classic Leica GSI.
+        val record = line.trim().trimStart('\u0000', '\uFEFF', '\uFFFD')
+        if (record.isBlank()) return
+
         val measuredPoint = parseSurveyPoint(record)
         if (measuredPoint == null) {
-            status.text = "رکورد GSI دریافت شد، اما شماره نقطه یا مختصات 81/82/83 قابل استخراج نیست: \${record.take(110)}"
+            runOnUiThread {
+                status.text = "رکورد دریافت شد اما قابل‌خواندن نیست: ${record.take(110)}"
+            }
             return
         }
+
+        // Append only: never clear previously surveyed points.
         points.add(measuredPoint)
         persistPoints()
         val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
-        pointList.text = points.takeLast(30).joinToString("\n") {
-            "نقطه \${it.id}   E=\${formatMeters(it.east())} m   N=\${formatMeters(it.north())} m   H=\${formatMeters(it.elev())} m"
+        runOnUiThread {
+            pointList.text = points.takeLast(30).joinToString("\n") {
+                "نقطه ${it.id}   E=${formatMeters(it.east())} m   N=${formatMeters(it.north())} m   H=${formatMeters(it.elev())} m"
+            }
+            plot.setData(points, lines, activeLine, designSurface)
+            status.text = surfaceMessage ?: "نقطه ${measuredPoint.id} ثبت شد | مجموع نقاط: ${points.size}"
         }
-        plot.setData(points, lines, activeLine, designSurface)
-        status.text = surfaceMessage ?: "نقطه \${measuredPoint.id} ثبت شد | مجموع نقاط: \${points.size}"
     }
 
     override fun onDestroy() {
