@@ -801,9 +801,26 @@ class MainActivity : Activity() {
     }
 
     // داده سریال ممکن است با CR، LF یا CRLF تمام شود؛ هر سه حالت پشتیبانی می‌شوند.
+    // GSI live stream framing:
+    // A new *11 starts a new point record. Some instruments send CR/LF,
+    // while others stream several records together without line separators.
+    // Split on every new point marker before processing, so IDs and XYZ words
+    // from neighboring points can never be mixed.
     private fun consume(s: String) {
         buffer.append(s)
         while (true) {
+            val firstStart = buffer.indexOf("*11")
+            val nextStart = if (firstStart >= 0) buffer.indexOf("*11", firstStart + 3) else -1
+
+            // A second *11 is an unambiguous boundary, even when no CR/LF exists.
+            if (nextStart > firstStart) {
+                val completeRecord = buffer.substring(0, nextStart).trim()
+                buffer.delete(0, nextStart)
+                if (completeRecord.isNotBlank()) processRecord(completeRecord)
+                continue
+            }
+
+            // Also support instruments that terminate each GSI word/record with CR, LF or CRLF.
             val cr = buffer.indexOf("\r")
             val lf = buffer.indexOf("\n")
             val index = when {
@@ -811,26 +828,21 @@ class MainActivity : Activity() {
                 lf < 0 -> cr
                 else -> minOf(cr, lf)
             }
-            if (index < 0) break
-
-            val line = buffer.substring(0, index).trim()
-            val delimiter = buffer[index]
-            buffer.delete(0, index + 1)
-            if (delimiter == '\r' && buffer.startsWith("\n")) buffer.deleteCharAt(0)
-            if (line.isNotBlank()) processRecord(line)
+            if (index >= 0) {
+                val line = buffer.substring(0, index).trim()
+                val delimiter = buffer[index]
+                buffer.delete(0, index + 1)
+                if (delimiter == '\r' && buffer.startsWith("\n")) buffer.deleteCharAt(0)
+                if (line.isNotBlank()) processRecord(line)
+                continue
+            }
+            break
         }
 
-        // اگر پایان خط ارسال نشود، شروع رکورد بعدی GSI مرز رکورد قبلی است.
-        val nextRecord = buffer.indexOf("*11", 1)
-        if (nextRecord > 0 && buffer.substring(0, nextRecord).contains("*11")) {
-            val previous = buffer.substring(0, nextRecord).trim()
-            buffer.delete(0, nextRecord)
-            if (previous.isNotBlank()) processRecord(previous)
-        }
         if (buffer.length > 12000) {
             val preview = buffer.take(100).toString()
             buffer.delete(0, buffer.length)
-            status.text = "داده دریافتی بیش از حد طولانی است؛ نمونه: $preview"
+            status.text = "داده دریافتی بیش از حد طولانی است؛ نمونه: ${preview}"
         }
     }
 
@@ -930,6 +942,12 @@ class MainActivity : Activity() {
     private fun processRecord(line: String) {
         val incoming = line.trim().trimStart('\u0000', '\uFEFF', '\uFFFD')
         if (incoming.isBlank()) return
+        // If a fresh point starts before the previous record became complete,
+        // discard only that incomplete buffer. Never combine two point IDs/XYZ sets.
+        if (incoming.contains("*11") && pendingGsiRecord.isNotEmpty() &&
+            pendingGsiRecord.contains("*11")) {
+            pendingGsiRecord.clear()
+        }
         // AA.gsi and live output start the point identifier with *11.
         // Some instruments send each GSI Word on a separate serial line.
         val looksLikeGsi = incoming.contains("*11") || incoming.contains("11*") ||
