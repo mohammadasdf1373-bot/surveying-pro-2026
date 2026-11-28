@@ -928,13 +928,28 @@ class PlotView(context: Context) : View(context) {
     )
 
     fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
-        val hadNoPoints = surveyPoints.isEmpty()
         surveyPoints = points.toList()
         finishedLines = lines.map { it.toList() }
         currentLine = active.toList()
         designSurface = surface
-        if (!initialized && (surveyPoints.isNotEmpty() || designSurface != null)) fitToData()
-        if (hadNoPoints && (surveyPoints.isNotEmpty() || designSurface != null)) fitToData()
+
+        // Keep the current pan/zoom while incoming points remain visible.
+        // If a newly received point falls outside the current CAD viewport,
+        // refit all data so the point is actually drawn instead of being off-screen.
+        val latest = surveyPoints.lastOrNull()
+        val latestVisible = if (latest == null || !initialized || width <= 0 || height <= 0) {
+            false
+        } else {
+            val e = latest.e.toDoubleOrNull()
+            val n = latest.n.toDoubleOrNull()
+            if (e == null || n == null) false else {
+                val p = screen(Vertex(e, n))
+                p.x >= 24f && p.x <= width - 24f && p.y >= 24f && p.y <= height - 24f
+            }
+        }
+        if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
+            fitToData()
+        }
         invalidate()
     }
 
