@@ -616,8 +616,8 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        pointList.text = points.joinToString("\n") {
-            "نقطه ${it.id}   E=${formatMeters(it.east())}   N=${formatMeters(it.north())}   H=${formatMeters(it.elev())}"
+        pointList.text = points.takeLast(80).joinToString("\n") {
+            "●  ${it.id}  |  روی نقشه ثبت شده"
         }
         plot.setData(points, lines, activeLine)
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
@@ -869,8 +869,8 @@ class MainActivity : Activity() {
         persistPoints()
         val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
         runOnUiThread {
-            pointList.text = points.takeLast(30).joinToString("\n") {
-                "نقطه ${it.id}   E=${formatMeters(it.east())} m   N=${formatMeters(it.north())} m   H=${formatMeters(it.elev())} m"
+            pointList.text = points.takeLast(80).joinToString("\n") {
+                "●  ${it.id}  |  روی نقشه ثبت شده"
             }
             plot.setData(points, lines, activeLine, designSurface)
             status.text = surfaceMessage ?: "نقطه ${measuredPoint.id} ثبت شد | مجموع نقاط: ${points.size}"
@@ -1107,11 +1107,18 @@ class PlotView(context: Context) : View(context) {
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
             val pt = screen(Vertex(e, n))
+            // نقشه‌نگار استاندارد نقطه: دایره مرکزی + علامت بعلاوه؛
+            // موقعیت دقیق از مختصات شرقی/شمالی همین نقطه محاسبه می‌شود.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.5f
             paint.color = Color.rgb(255, 171, 64)
-            canvas.drawCircle(pt.x, pt.y, 7f, paint)
-            paint.color = Color.WHITE
-            paint.textSize = 25f
-            canvas.drawText(point.id, pt.x + 10f, pt.y - 9f, paint)
+            canvas.drawCircle(pt.x, pt.y, 8f, paint)
+            canvas.drawLine(pt.x - 13f, pt.y, pt.x + 13f, pt.y, paint)
+            canvas.drawLine(pt.x, pt.y - 13f, pt.x, pt.y + 13f, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(255, 171, 64)
+            canvas.drawCircle(pt.x, pt.y, 2.8f, paint)
+            drawMapLabel(canvas, point.id, pt.x + 15f, pt.y - 12f)
             val ds = designSurface
             if (ds != null) {
                 val dx = ds.end.e - ds.start.e
