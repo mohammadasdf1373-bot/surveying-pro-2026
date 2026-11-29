@@ -583,14 +583,21 @@ class MainActivity : Activity() {
         status.text = "${imported.size} نقطه از AA.gsi ثبت شد | مجموع نقاط: ${points.size}"
     }
     private fun newDrawing() {
-        // نقشه جدید فقط خطوط ترسیمی را پاک می‌کند؛ نقاط برداشت‌شده حفظ می‌شوند.
-        surfaceControlActive = false
+        // شروع نقشه کاملاً تازه: پاک‌سازی عوارض نقشه جاری، بدون دست‌زدن به اتصال یا تنظیمات.
+        points.clear()
         lines.clear()
         activeLine.clear()
+        designSurface = null
+        surfaceControlActive = false
         buffer.clear()
+        pendingGsiRecord.clear()
+
+        // پاک‌سازی ذخیره پایدار نقاط تا بعد از بستن و اجرای دوباره برنامه برنگردند.
+        persistPoints()
+
         refresh()
         plot.resetView()
-        status.text = "خطوط نقشه پاک شدند؛ تمام نقاط برداشت‌شده حفظ شدند."
+        status.text = "نقشه جدید آماده است؛ تمام نقاط، خطوط و سطح قبلی پاک شدند."
     }
 
     private fun addVertex(vertex: Vertex) {
