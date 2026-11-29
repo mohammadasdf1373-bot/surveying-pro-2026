@@ -47,7 +47,10 @@ data class DesignSurface(
     val start: Vertex,
     val end: Vertex,
     val leftWidth: Double,
-    val rightWidth: Double
+    val rightWidth: Double,
+    // Positive grade rises away from the axis; negative grade falls away.
+    val leftCrossSlope: Double,
+    val rightCrossSlope: Double
 )
 
 class MainActivity : Activity() {
@@ -199,7 +202,8 @@ class MainActivity : Activity() {
         val fields = listOf(
             "E نقطه اول (متر)", "N نقطه اول (متر)", "Z نقطه اول (متر)",
             "E نقطه دوم (متر)", "N نقطه دوم (متر)", "Z نقطه دوم (متر)",
-            "عرض سطح به سمت چپ محور (متر)", "عرض سطح به سمت راست محور (متر)"
+            "عرض سطح به سمت چپ محور (متر)", "عرض سطح به سمت راست محور (متر)",
+            "درصد شیب عرضی سمت چپ (%)", "درصد شیب عرضی سمت راست (%)"
         )
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -217,9 +221,27 @@ class MainActivity : Activity() {
             layout.addView(edit, LinearLayout.LayoutParams(-1, dp(46)))
             edit
         }
+        fun directionPicker(label: String): Spinner {
+            layout.addView(TextView(this).apply {
+                text = label
+                setTextColor(Color.LTGRAY)
+                textSize = 12f
+                setPadding(0, dp(9), 0, dp(2))
+            })
+            val spinner = Spinner(this)
+            val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item,
+                listOf("نزولی از محور به بیرون", "صعودی از محور به بیرون"))
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            spinner.adapter = adapter
+            layout.addView(spinner, LinearLayout.LayoutParams(-1, dp(46)))
+            return spinner
+        }
+        val leftDirection = directionPicker("جهت شیب عرضی سمت چپ")
+        val rightDirection = directionPicker("جهت شیب عرضی سمت راست")
+
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("تعریف سطح طراحی سه‌بعدی")
-            .setMessage("دو نقطه، محور و شیب طولی را مشخص می‌کنند. سطح در عرض کاملاً افقی است.")
+            .setMessage("درصد و جهت شیب عرضی هر طرف را جداگانه انتخاب کن. جهت صعودی یا نزولی از محور به سمت بیرون تعریف می‌شود.")
             .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton("انصراف", null)
             .setPositiveButton("ذخیره سطح", null)
@@ -242,16 +264,23 @@ class MainActivity : Activity() {
                     editors[6].error = "عرض‌ها باید مثبت یا صفر باشند و مجموعشان بیشتر از صفر باشد"
                     return@setOnClickListener
                 }
+                if (v[8] < 0.0 || v[9] < 0.0) {
+                    editors[8].error = "درصد شیب را مثبت وارد کن و جهت را از فهرست انتخاب کن"
+                    return@setOnClickListener
+                }
+                val leftSign = if (leftDirection.selectedItemPosition == 1) 1.0 else -1.0
+                val rightSign = if (rightDirection.selectedItemPosition == 1) 1.0 else -1.0
                 designSurface = DesignSurface(
-                    Vertex(v[0], v[1], v[2]),
-                    Vertex(v[3], v[4], v[5]),
-                    v[6], v[7]
+                    Vertex(v[0], v[1], v[2]), Vertex(v[3], v[4], v[5]),
+                    v[6], v[7], v[8] * leftSign, v[9] * rightSign
                 )
                 surfaceControlActive = false
                 plot.setData(points, lines, activeLine, designSurface)
                 plot.resetView()
                 dialog.dismiss()
-                status.text = "سطح طراحی ذخیره شد | طول محور: ${formatMeters(length)} متر | چپ: ${formatMeters(v[6])} متر | راست: ${formatMeters(v[7])} متر"
+                val leftText = if (leftSign > 0) "صعودی" else "نزولی"
+                val rightText = if (rightSign > 0) "صعودی" else "نزولی"
+                status.text = "سطح ذخیره شد | طول محور: ${formatMeters(length)} متر | چپ: ${formatMeters(v[8])}% $leftText | راست: ${formatMeters(v[9])}% $rightText"
             }
         }
         dialog.show()
@@ -285,7 +314,13 @@ class MainActivity : Activity() {
         val stationRatio = (pe * dx + pn * dy) / (length * length)
         val leftOffset = pe * (-dy / length) + pn * (dx / length)
         val station = stationRatio * length
-        val designZ = a.h + stationRatio * (b.h - a.h)
+        val axisZ = a.h + stationRatio * (b.h - a.h)
+        val crossSlope = when {
+            leftOffset > 0.005 -> surface.leftCrossSlope
+            leftOffset < -0.005 -> surface.rightCrossSlope
+            else -> 0.0
+        }
+        val designZ = axisZ + abs(leftOffset) * crossSlope / 100.0
         val correctionCm = (designZ - point.elev()) * 100.0
         val side = when {
             leftOffset > 0.005 -> "چپ"
@@ -303,7 +338,7 @@ class MainActivity : Activity() {
         val boundaryWarning = if (!inLength || !inWidth) {
             "\nهشدار: نقطه خارج از محدوده تعریف‌شده سطح است."
         } else ""
-        return "برداشت نقطه ${point.id}\nموقعیت طولی از ابتدای محور: ${formatMeters(station)} متر\nفاصله عمود از محور: ${formatMeters(abs(leftOffset))} متر به سمت $side\nتراز طراحی: ${formatMeters(designZ)} متر\nتراز برداشت: ${formatMeters(point.elev())} متر\nاختلاف اصلاح: ${formatMeters(abs(correctionCm))} سانتی‌متر\n$correctionText$boundaryWarning"
+        return "برداشت نقطه ${point.id}\nموقعیت طولی از ابتدای محور: ${formatMeters(station)} متر\nفاصله عمود از محور: ${formatMeters(abs(leftOffset))} متر به سمت $side\nتراز محور: ${formatMeters(axisZ)} متر\nشیب عرضی طراحی: ${formatMeters(abs(crossSlope))}% ${if (crossSlope >= 0.0) "صعودی" else "نزولی"}\nتراز طراحی در محل نقطه: ${formatMeters(designZ)} متر\nتراز برداشت: ${formatMeters(point.elev())} متر\nاختلاف اصلاح: ${formatMeters(abs(correctionCm))} سانتی‌متر\n$correctionText$boundaryWarning"
     }
 
     private fun makeNumberField(label: String, hint: String = ""): EditText {
@@ -1155,10 +1190,10 @@ class PlotView(context: Context) : View(context) {
         val le = -dy/len
         val ln = dx/len
         return listOf(
-            Vertex(s.start.e+le*s.leftWidth,s.start.n+ln*s.leftWidth,s.start.h),
-            Vertex(s.end.e+le*s.leftWidth,s.end.n+ln*s.leftWidth,s.end.h),
-            Vertex(s.end.e-le*s.rightWidth,s.end.n-ln*s.rightWidth,s.end.h),
-            Vertex(s.start.e-le*s.rightWidth,s.start.n-ln*s.rightWidth,s.start.h)
+            Vertex(s.start.e+le*s.leftWidth,s.start.n+ln*s.leftWidth,s.start.h + s.leftWidth*s.leftCrossSlope/100.0),
+            Vertex(s.end.e+le*s.leftWidth,s.end.n+ln*s.leftWidth,s.end.h + s.leftWidth*s.leftCrossSlope/100.0),
+            Vertex(s.end.e-le*s.rightWidth,s.end.n-ln*s.rightWidth,s.end.h + s.rightWidth*s.rightCrossSlope/100.0),
+            Vertex(s.start.e-le*s.rightWidth,s.start.n-ln*s.rightWidth,s.start.h + s.rightWidth*s.rightCrossSlope/100.0)
         )
     }
 
@@ -1231,7 +1266,7 @@ class PlotView(context: Context) : View(context) {
                 val rm = screen(Vertex((corners[2].e+corners[3].e)/2, (corners[2].n+corners[3].n)/2))
                 drawMapLabel(canvas, "عرض چپ ${fmt(surface.leftWidth)} m", lm.x, lm.y)
                 drawMapLabel(canvas, "عرض راست ${fmt(surface.rightWidth)} m", rm.x, rm.y)
-                drawMapLabel(canvas, "شیب عرضی 0.00%", (a.x+b.x)/2f + 12f, (a.y+b.y)/2f + 28f)
+                drawMapLabel(canvas, "چپ ${fmt(abs(surface.leftCrossSlope))}% ${if (surface.leftCrossSlope >= 0.0) "صعودی" else "نزولی"} | راست ${fmt(abs(surface.rightCrossSlope))}% ${if (surface.rightCrossSlope >= 0.0) "صعودی" else "نزولی"}", (a.x+b.x)/2f + 12f, (a.y+b.y)/2f + 28f)
             }
         }
 
