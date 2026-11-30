@@ -84,7 +84,7 @@ class MainActivity : Activity() {
     private val alignmentGroupIndices = mutableSetOf<Int>()
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
     private var alignmentGroupIncludesActiveLine = false
-    private val alignPicked = mutableListOf<SurveyPoint>()
+    private val alignPicked = mutableListOf<Vertex>()
     private var clipboardPoints: List<SurveyPoint> = emptyList()
     private var clipboardLines: List<List<Vertex>> = emptyList()
     private var clipboardAnchor: Vertex? = null
@@ -1439,96 +1439,157 @@ class MainActivity : Activity() {
     }
 
     private fun alignSelectedGroup() {
-        val group = alignmentGroupIndices.filter { it in points.indices }.sorted()
-        if (group.size < 2) {
-            status.text = "ابتدا با کادر، گروه برداشت را انتخاب کن؛ حداقل دو نقطه لازم است."
+        val hasGroupGeometry = alignmentGroupIndices.any { it in points.indices } ||
+            alignmentGroupLineIndices.any { it in lines.indices } ||
+            (alignmentGroupIncludesActiveLine && activeLine.isNotEmpty())
+        if (!hasGroupGeometry) {
+            status.text = "ابتدا با «انتخاب گروه با کادر» شکل موردنظر را انتخاب کن."
             return
         }
         alignPicked.clear()
         plot.mode = PlotView.Mode.ALIGN_PICK
         plot.alignRubberAnchor = null
-        status.text = "ALIGN ـ مرحله ۱ از ۴: نقطه اول را از داخل گروه انتخاب کن."
+        status.text = "ALIGN | ۱ از ۴: نقطه اول را از شکل انتخاب‌شده (گروه) انتخاب کن."
+        plot.invalidate()
     }
 
-    private fun handleAlignPointPicked(point: SurveyPoint) {
-        val index = points.indexOf(point)
-        if (index < 0) return
+    private fun isVertexInsideAlignGroup(v: Vertex): Boolean {
+        fun same(a: Vertex, b: Vertex) = abs(a.e-b.e) <= 0.001 && abs(a.n-b.n) <= 0.001
+        val inPoints = alignmentGroupIndices.any { i ->
+            val p = points.getOrNull(i) ?: return@any false
+            same(v, Vertex(p.east(), p.north(), p.elev()))
+        }
+        if (inPoints) return true
+        val inLines = alignmentGroupLineIndices.any { i ->
+            lines.getOrNull(i)?.any { same(v, it) } == true
+        }
+        if (inLines) return true
+        return alignmentGroupIncludesActiveLine && activeLine.any { same(v, it) }
+    }
+
+    private fun sameAlignXY(a: Vertex, b: Vertex): Boolean =
+        abs(a.e-b.e) <= 0.001 && abs(a.n-b.n) <= 0.001
+
+    private fun handleAlignPointPicked(point: Vertex) {
         when (alignPicked.size) {
             0 -> {
-                if (index !in alignmentGroupIndices) { status.text = "نقطه اول باید از داخل گروه انتخاب‌شده باشد."; return }
+                if (!isVertexInsideAlignGroup(point)) {
+                    status.text = "نقطه اول باید از رأس‌ها یا نقاط داخل گروه انتخاب‌شده باشد."
+                    return
+                }
                 alignPicked.add(point)
-                plot.alignRubberAnchor = Vertex(point.east(), point.north(), point.elev())
-                status.text = "مرحله ۲ از ۴: نقطه مرجع اول را روی نقشه انتخاب کن."
+                plot.alignRubberAnchor = point
+                status.text = "ALIGN | ۲ از ۴: نقطه اول شکل مقصد (مرجع) را انتخاب کن."
             }
             1 -> {
-                if (point === alignPicked[0]) { status.text = "نقطه مرجع باید با نقطه اول گروه متفاوت باشد."; return }
+                if (sameAlignXY(point, alignPicked[0])) {
+                    status.text = "نقطه مرجع اول باید با نقطه اول گروه متفاوت باشد."
+                    return
+                }
                 alignPicked.add(point)
-                plot.alignRubberAnchor = Vertex(point.east(), point.north(), point.elev())
-                status.text = "مرحله ۳ از ۴: نقطه دوم را از داخل گروه انتخاب کن."
+                plot.alignRubberAnchor = point
+                status.text = "ALIGN | ۳ از ۴: نقطه دوم را از همان گروه انتخاب کن."
             }
             2 -> {
-                if (index !in alignmentGroupIndices || point === alignPicked[0]) { status.text = "نقطه دوم باید نقطه‌ای متفاوت و داخل گروه باشد."; return }
+                if (!isVertexInsideAlignGroup(point)) {
+                    status.text = "نقطه دوم باید از رأس‌ها یا نقاط داخل گروه انتخاب‌شده باشد."
+                    return
+                }
+                if (sameAlignXY(point, alignPicked[0])) {
+                    status.text = "نقطه دوم گروه باید با نقطه اول متفاوت باشد."
+                    return
+                }
                 alignPicked.add(point)
-                plot.alignRubberAnchor = Vertex(point.east(), point.north(), point.elev())
-                status.text = "مرحله ۴ از ۴: نقطه مرجع دوم را روی نقشه انتخاب کن."
+                plot.alignRubberAnchor = point
+                status.text = "ALIGN | ۴ از ۴: نقطه دوم شکل مقصد (مرجع) را انتخاب کن."
             }
             3 -> {
-                if (point === alignPicked[1]) { status.text = "نقطه مرجع دوم باید با نقطه مرجع اول متفاوت باشد."; return }
+                if (sameAlignXY(point, alignPicked[1])) {
+                    status.text = "نقطه مرجع دوم باید با نقطه مرجع اول متفاوت باشد."
+                    return
+                }
                 alignPicked.add(point)
-                applyGraphicalAlignment()
+                plot.alignRubberAnchor = point
+                plot.invalidate()
+                val a = alignPicked[0]
+                val b = alignPicked[1]
+                val c = alignPicked[2]
+                val d = alignPicked[3]
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("تأیید اجرای ALIGN")
+                    .setMessage(
+                        "چهار نقطه انتخاب شدند:\n" +
+                        "۱) گروه: E=" + formatMeters(a.e) + "  N=" + formatMeters(a.n) + "\n" +
+                        "۲) مقصد: E=" + formatMeters(b.e) + "  N=" + formatMeters(b.n) + "\n" +
+                        "۳) گروه: E=" + formatMeters(c.e) + "  N=" + formatMeters(c.n) + "\n" +
+                        "۴) مقصد: E=" + formatMeters(d.e) + "  N=" + formatMeters(d.n) + "\n\n" +
+                        "گروه انتخاب‌شده با انتقال و چرخش روی دو نقطه مقصد منطبق شود؟"
+                    )
+                    .setNegativeButton("خیر") { _, _ ->
+                        cancelGraphicalAlignment()
+                        status.text = "ALIGN لغو شد؛ هیچ مختصاتی تغییر نکرد."
+                    }
+                    .setPositiveButton("بله") { _, _ -> applyGraphicalAlignment() }
+                    .setOnCancelListener {
+                        cancelGraphicalAlignment()
+                        status.text = "ALIGN لغو شد؛ هیچ مختصاتی تغییر نکرد."
+                    }
+                    .show()
             }
         }
     }
 
     private fun applyGraphicalAlignment() {
+        if (alignPicked.size != 4) return
         val sourceA = alignPicked[0]
         val targetA = alignPicked[1]
         val sourceB = alignPicked[2]
         val targetB = alignPicked[3]
-        val sx = sourceB.east() - sourceA.east()
-        val sy = sourceB.north() - sourceA.north()
-        val tx = targetB.east() - targetA.east()
-        val ty = targetB.north() - targetA.north()
+        val sx = sourceB.e - sourceA.e
+        val sy = sourceB.n - sourceA.n
+        val tx = targetB.e - targetA.e
+        val ty = targetB.n - targetA.n
         val sourceLength = hypot(sx, sy)
         val targetLength = hypot(tx, ty)
         if (sourceLength < 1e-8 || targetLength < 1e-8) {
             cancelGraphicalAlignment()
-            status.text = "دو نقطه هر جفت نباید مختصات افقی یکسان داشته باشند."
+            status.text = "خطا: فاصله افقی دو نقطه در هر جفت باید بیشتر از صفر باشد."
             return
         }
+        // Rigid 2D transform: translation + rotation only. No scaling; Z is preserved.
         val angle = atan2(sx * ty - sy * tx, sx * tx + sy * ty)
         val c = cos(angle)
         val sn = sin(angle)
         fun transform(v: Vertex): Vertex {
-            val dx = v.e - sourceA.east()
-            val dy = v.n - sourceA.north()
-            return Vertex(targetA.east() + dx * c - dy * sn, targetA.north() + dx * sn + dy * c, v.h)
+            val dx = v.e - sourceA.e
+            val dy = v.n - sourceA.n
+            return Vertex(targetA.e + dx * c - dy * sn, targetA.n + dx * sn + dy * c, v.h)
         }
-        val group = alignmentGroupIndices.filter { it in points.indices }
-        group.forEach { i ->
+        val groupPoints = alignmentGroupIndices.filter { it in points.indices }
+        val groupLines = alignmentGroupLineIndices.filter { it in lines.indices }
+        groupPoints.forEach { i ->
             val p = points[i]
             val v = transform(Vertex(p.east(), p.north(), p.elev()))
             points[i] = p.copy(e = v.e.toString(), n = v.n.toString())
         }
-        alignmentGroupLineIndices.filter { it in lines.indices }.forEach { lineIndex ->
+        groupLines.forEach { lineIndex ->
             val line = lines[lineIndex]
             for (i in line.indices) line[i] = transform(line[i])
         }
-        if (alignmentGroupIncludesActiveLine) for (i in activeLine.indices) activeLine[i] = transform(activeLine[i])
-        val mappedB = transform(Vertex(sourceB.east(), sourceB.north(), sourceB.elev()))
-        val residual = hypot(mappedB.e - targetB.east(), mappedB.n - targetB.north())
+        if (alignmentGroupIncludesActiveLine) {
+            for (i in activeLine.indices) activeLine[i] = transform(activeLine[i])
+        }
+        val mappedB = transform(sourceB)
+        val residual = hypot(mappedB.e-targetB.e, mappedB.n-targetB.n)
         val degrees = Math.toDegrees(angle)
+        val lineCount = groupLines.size + if (alignmentGroupIncludesActiveLine) 1 else 0
         cancelGraphicalAlignment()
         persistPoints()
         refresh()
-        status.text = "ALIGN انجام شد؛ ${group.size} نقطه و عوارض گروه منتقل و چرخانده شدند. زاویه ${String.format(Locale.US, "%.4f", degrees)}° | اختلاف جفت دوم ${formatMeters(residual)} متر. مقیاس و Z حفظ شدند."
-    }
-
-    private fun cancelGraphicalAlignment() {
-        alignPicked.clear()
-        plot.alignRubberAnchor = null
-        plot.mode = PlotView.Mode.POINTS
-        plot.invalidate()
+        status.text = "ALIGN انجام شد؛ " + groupPoints.size + " نقطه و " + lineCount +
+            " خط/پلی‌لاین منتقل و چرخانده شدند. زاویه " +
+            String.format(Locale.US, "%.4f", degrees) + "° | خطای نقطه دوم " +
+            formatMeters(residual) + " متر. مقیاس و ارتفاع‌ها حفظ شدند."
     }
 
     private fun confirmDeletePoint(point: SurveyPoint) {
@@ -1927,7 +1988,7 @@ class PlotView(context: Context) : View(context) {
     var onFreeTap: ((Vertex) -> Unit)? = null
     var onPolylineTap: ((Vertex) -> Unit)? = null
     var onGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
-    var onAlignPointTap: ((SurveyPoint) -> Unit)? = null
+    var onAlignPointTap: ((Vertex) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
     var pastePreviewPoints: List<Vertex> = emptyList()
     var pastePreviewLines: List<List<Vertex>> = emptyList()
@@ -2625,13 +2686,19 @@ class PlotView(context: Context) : View(context) {
         return best?.first
     }
 
-    private fun findAlignPoint(x: Float, y: Float): SurveyPoint? {
-        return surveyPoints.mapNotNull { point ->
-            val e = point.e.toDoubleOrNull() ?: return@mapNotNull null
-            val n = point.n.toDoubleOrNull() ?: return@mapNotNull null
-            val screenPoint = screen(Vertex(e, n))
-            val distance = hypot(screenPoint.x - x, screenPoint.y - y)
-            if (distance <= dpLocal(22f)) point to distance else null
+    private fun findAlignPoint(x: Float, y: Float): Vertex? {
+        // Snap to actual drawing nodes: survey points plus DXF/polyline vertices.
+        val candidates = mutableListOf<Vertex>()
+        surveyPoints.forEach { p ->
+            val e = p.e.toDoubleOrNull() ?: return@forEach
+            val n = p.n.toDoubleOrNull() ?: return@forEach
+            candidates.add(Vertex(e, n, p.elev()))
+        }
+        (finishedLines + listOf(currentLine)).forEach { line -> candidates.addAll(line) }
+        return candidates.distinctBy { "${it.e}:${it.n}" }.mapNotNull { vertex ->
+            val p = screen(vertex)
+            val distance = hypot(p.x-x, p.y-y)
+            if (distance <= dpLocal(30f)) vertex to distance else null
         }.minByOrNull { it.second }?.first
     }
 
@@ -2676,8 +2743,6 @@ class PlotView(context: Context) : View(context) {
             Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
-                // ALIGN only captures actual survey points, never an arbitrary line vertex.
-                // Keep the capture radius tight so a distant point cannot be selected accidentally.
                 findAlignPoint(x, y)?.let { onAlignPointTap?.invoke(it) }
             }
             Mode.FREE -> {
