@@ -2388,9 +2388,11 @@ class PlotView(context: Context) : View(context) {
                     val dx = event.x - boxStartX
                     val dy = event.y - boxStartY
                     onMoveGroup?.invoke(dx / (baseScale * zoom), -dy / (baseScale * zoom))
+                } else if (mode == Mode.ALIGN_PICK) {
+                    // ALIGN follows the finger while aiming; release selects the point.
+                    handleTap(event.x, event.y - dpLocal(48f))
                 } else if (!moved && !scaleDetector.isInProgress) {
-                    val tapY = if (mode == Mode.ALIGN_PICK) event.y - dpLocal(48f) else event.y
-                    handleTap(event.x, tapY)
+                    handleTap(event.x, event.y)
                 }
                 snapPreview = null
                 invalidate()
