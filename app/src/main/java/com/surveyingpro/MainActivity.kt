@@ -1539,6 +1539,13 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun cancelGraphicalAlignment() {
+        alignPicked.clear()
+        plot.alignRubberAnchor = null
+        plot.mode = PlotView.Mode.POINTS
+        plot.invalidate()
+    }
+
     private fun applyGraphicalAlignment() {
         if (alignPicked.size != 4) return
         val sourceA = alignPicked[0]
