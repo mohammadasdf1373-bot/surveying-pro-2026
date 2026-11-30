@@ -891,7 +891,7 @@ class MainActivity : Activity() {
 
     private fun alignPointLabel(index: Int): String {
         val p = points[index]
-        return "\${p.id} | E=\${formatMeters(p.east())} | N=\${formatMeters(p.north())}"
+        return "${p.id} | E=${formatMeters(p.east())} | N=${formatMeters(p.north())}"
     }
 
     private fun selectAlignmentGroup() {
@@ -919,7 +919,7 @@ class MainActivity : Activity() {
                     status.text = "گروه ذخیره نشد؛ حداقل دو نقطه برداشت انتخاب کن."
                 } else {
                     persistAlignmentGroup()
-                    status.text = "گروه برداشت ذخیره شد: \${alignmentGroupIndices.size} نقطه. نقشه طراحی ثابت می‌ماند."
+                    status.text = "گروه برداشت ذخیره شد: ${alignmentGroupIndices.size} نقطه. نقشه طراحی ثابت می‌ماند."
                 }
             }
             .show()
@@ -1004,10 +1004,10 @@ class MainActivity : Activity() {
                 val residual = hypot(mappedSecond.first - tb.east(), mappedSecond.second - tb.north())
                 val angleDegrees = Math.toDegrees(angle)
                 val preview = "نقطه شروع گروه دقیقاً روی نقطه شروع نقشه قرار می‌گیرد.\n" +
-                    "زاویه چرخش: \${String.format(Locale.US, "%.6f", angleDegrees)} درجه\n" +
-                    "فاصله گروه: \${formatMeters(sourceLength)} متر (بدون تغییر)\n" +
-                    "فاصله مرجع نقشه: \${formatMeters(targetLength)} متر\n" +
-                    "اختلاف باقی‌مانده در نقطه دوم: \${formatMeters(residual)} متر\n\n" +
+                    "زاویه چرخش: ${String.format(Locale.US, "%.6f", angleDegrees)} درجه\n" +
+                    "فاصله گروه: ${formatMeters(sourceLength)} متر (بدون تغییر)\n" +
+                    "فاصله مرجع نقشه: ${formatMeters(targetLength)} متر\n" +
+                    "اختلاف باقی‌مانده در نقطه دوم: ${formatMeters(residual)} متر\n\n" +
                     "مقیاس و ارتفاع تغییر نمی‌کنند. اگر فاصله‌ها متفاوت باشند، نقطه دوم دقیقاً روی مرجع نمی‌افتد."
                 android.app.AlertDialog.Builder(this)
                     .setTitle("پیش‌نمایش ALIGN")
@@ -1034,7 +1034,7 @@ class MainActivity : Activity() {
                         for (i in activeLine.indices) activeLine[i] = transformVertex(activeLine[i])
                         persistPoints()
                         refresh()
-                        status.text = "ALIGN انجام شد: \${group.size} نقطه منتقل و چرخانده شد؛ مقیاس، فاصله‌ها و ارتفاع‌ها حفظ شدند. اختلاف نقطه دوم: \${formatMeters(residual)} متر."
+                        status.text = "ALIGN انجام شد: ${group.size} نقطه منتقل و چرخانده شد؛ مقیاس، فاصله‌ها و ارتفاع‌ها حفظ شدند. اختلاف نقطه دوم: ${formatMeters(residual)} متر."
                     }
                     .show()
             }
