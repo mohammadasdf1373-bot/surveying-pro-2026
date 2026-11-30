@@ -516,6 +516,7 @@ class MainActivity : Activity() {
                             rightPercent * rightSign
                         )
                         surfaceControlActive = false
+                        persistDrawings()
                         plot.setData(points, lines, activeLine, designSurface)
                         plot.resetView()
                         pageTwo.dismiss()
@@ -1198,6 +1199,7 @@ class MainActivity : Activity() {
             activeLine.add(vertex)
             plot.invalidate()
         }
+        persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
     }
 
@@ -1207,6 +1209,7 @@ class MainActivity : Activity() {
         val count = activeLine.size
         activeLine = mutableListOf()
         plot.setData(points, lines, activeLine, designSurface)
+        persistDrawings()
         status.text = if (count >= 2) {
             "ترسیم خط متوقف شد؛ ${count} رأس و تمام نقاط برداشت‌شده حفظ شدند. برای مسیر بعدی «شروع ترسیم خودکار» را بزن."
         } else {
@@ -1225,6 +1228,7 @@ class MainActivity : Activity() {
         lines.add(activeLine.toMutableList())
         activeLine = mutableListOf()
         plot.setData(points, lines, activeLine)
+        persistDrawings()
         status.text = "محدوده بسته شد."
     }
 
@@ -1835,7 +1839,13 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        saveActiveDrawing()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        saveActiveDrawing()
         if (usbReceiverRegistered) {
             try { unregisterReceiver(usbDataReceiver) } catch (_: Exception) {}
             usbReceiverRegistered = false
