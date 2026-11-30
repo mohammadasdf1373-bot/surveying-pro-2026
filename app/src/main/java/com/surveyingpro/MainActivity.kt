@@ -421,7 +421,8 @@ class MainActivity : Activity() {
         }
         persistDrawings()
         plot.setData(points, lines, activeLine, designSurface)
-        status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${alignmentGroupIndices.size} نقطه و ${alignmentGroupLineIndices.size + (alignmentGroupIncludesActiveLine ? 1 : 0)} پلی‌لاین."
+        val selectedLineCount = alignmentGroupLineIndices.size + if (alignmentGroupIncludesActiveLine) 1 else 0
+        status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${alignmentGroupIndices.size} نقطه و $selectedLineCount پلی‌لاین."
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -2643,7 +2644,7 @@ class PlotView(context: Context) : View(context) {
                 onPolylineTap?.invoke(picked)
                 invalidate()
             }
-            Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
+            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
                 val point = surveyPoints.mapNotNull { p ->
