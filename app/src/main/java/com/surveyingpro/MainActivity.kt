@@ -59,6 +59,15 @@ data class DesignSurface(
     val rightCrossSlope: Double
 )
 
+data class DrawingDocument(
+    val id: String,
+    var name: String,
+    val points: MutableList<SurveyPoint> = mutableListOf(),
+    val lines: MutableList<MutableList<Vertex>> = mutableListOf(),
+    val activeLine: MutableList<Vertex> = mutableListOf(),
+    var surface: DesignSurface? = null
+)
+
 class MainActivity : Activity() {
 
     private lateinit var usb: UsbManager
@@ -67,6 +76,9 @@ class MainActivity : Activity() {
     private lateinit var toolsPanel: LinearLayout
 
     private val points = mutableListOf<SurveyPoint>()
+    private val drawings = mutableListOf<DrawingDocument>()
+    private var activeDrawingId: String = ""
+    private var loadingDrawing = false
     private val lines = mutableListOf<MutableList<Vertex>>()
     // Selected points and complete polylines that move together during ALIGN.
     private val alignmentGroupIndices = mutableSetOf<Int>()
@@ -289,6 +301,7 @@ class MainActivity : Activity() {
             "خروجی DXF" to { requestDxf() },
             "خروجی CSV" to { requestCsv() },
             "نقشه جدید" to { newDrawing() },
+            "مدیریت نقشه‌ها" to { showDrawingManager() },
             "GPS" to { openGpsMap() },
             "بازگشت به CAD" to { showCadView() }
         ))
@@ -346,7 +359,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
 
         setContentView(root)
-        restorePoints()
+        restoreDrawings()
         restoreAlignmentGroup()
         refresh()
         usbDataReceiver = object : android.content.BroadcastReceiver() {
@@ -973,23 +986,209 @@ class MainActivity : Activity() {
         status.text = "${imported.size} نقطه از AA.gsi ثبت شد | مجموع نقاط: ${points.size}"
     }
     private fun newDrawing() {
-        // شروع نقشه کاملاً تازه: پاک‌سازی عوارض نقشه جاری، بدون دست‌زدن به اتصال یا تنظیمات.
-        points.clear()
-        lines.clear()
-        activeLine.clear()
+        saveActiveDrawing()
+        val nextNumber = (drawings.size + 1).coerceAtLeast(1)
+        val doc = DrawingDocument(
+            id = java.util.UUID.randomUUID().toString(),
+            name = "نقشه $nextNumber"
+        )
+        drawings.add(doc)
+        activateDrawing(doc.id)
+        status.text = "نقشه جدید ساخته شد؛ نقشه‌های قبلی محفوظ هستند."
+    }
+
+    private fun showDrawingManager() {
+        saveActiveDrawing()
+        if (drawings.isEmpty()) {
+            val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1")
+            drawings.add(first)
+            activeDrawingId = first.id
+        }
+        val labels = drawings.map { doc ->
+            val activeMark = if (doc.id == activeDrawingId) "  ✓ فعال" else ""
+            "${doc.name}$activeMark   |   نقاط: ${doc.points.size}   خطوط: ${doc.lines.size}"
+        }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("مدیریت نقشه‌ها")
+            .setItems(labels) { _, which ->
+                val selected = drawings.getOrNull(which) ?: return@setItems
+                activateDrawing(selected.id)
+            }
+            .setPositiveButton("نقشه جدید") { _, _ -> newDrawing() }
+            .setNeutralButton("تغییر نام") { _, _ -> renameActiveDrawing() }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
+    private fun renameActiveDrawing() {
+        val doc = drawings.firstOrNull { it.id == activeDrawingId } ?: return
+        val editor = EditText(this).apply {
+            setSingleLine(true)
+            setText(doc.name)
+            setSelection(text.length)
+            hint = "نام نقشه"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("تغییر نام نقشه فعال")
+            .setView(editor)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ذخیره") { _, _ ->
+                val name = editor.text.toString().trim()
+                if (name.isNotBlank()) {
+                    doc.name = name
+                    persistDrawings()
+                    status.text = "نام نقشه به «$name» تغییر کرد."
+                }
+            }
+            .show()
+    }
+
+    private fun activateDrawing(id: String) {
+        saveActiveDrawing()
+        val doc = drawings.firstOrNull { it.id == id } ?: return
+        loadingDrawing = true
+        activeDrawingId = doc.id
+        points.clear(); points.addAll(doc.points)
+        lines.clear(); doc.lines.forEach { lines.add(it.toMutableList()) }
+        activeLine = doc.activeLine.toMutableList()
+        designSurface = doc.surface
         alignmentGroupIndices.clear()
-        persistAlignmentGroup()
-        designSurface = null
-        surfaceControlActive = false
+        alignmentGroupLineIndices.clear()
+        alignmentGroupIncludesActiveLine = false
+        alignPicked.clear()
+        clipboardPoints = emptyList()
+        clipboardLines = emptyList()
+        clipboardAnchor = null
         buffer.clear()
         pendingGsiRecord.clear()
-
-        // پاک‌سازی ذخیره پایدار نقاط تا بعد از بستن و اجرای دوباره برنامه برنگردند.
+        surfaceControlActive = false
+        plot.clearPastePreview()
+        plot.alignRubberAnchor = null
+        plot.mode = PlotView.Mode.POINTS
+        autoLineEnabled = false
+        drawMode = DrawMode.POINTS
+        loadingDrawing = false
+        persistDrawings()
         persistPoints()
-
         refresh()
         plot.resetView()
-        status.text = "نقشه جدید آماده است؛ تمام نقاط، خطوط و سطح قبلی پاک شدند."
+        status.text = "نقشه «${doc.name}» فعال شد | نقاط: ${points.size} | خطوط: ${lines.size}"
+    }
+
+    private fun saveActiveDrawing() {
+        if (loadingDrawing || activeDrawingId.isBlank()) return
+        val doc = drawings.firstOrNull { it.id == activeDrawingId } ?: return
+        doc.points.clear(); doc.points.addAll(points)
+        doc.lines.clear(); lines.forEach { doc.lines.add(it.toMutableList()) }
+        doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
+        doc.surface = designSurface
+        persistDrawings()
+    }
+
+    private fun persistDrawings() {
+        if (loadingDrawing) return
+        if (activeDrawingId.isNotBlank()) {
+            val doc = drawings.firstOrNull { it.id == activeDrawingId }
+            if (doc != null) {
+                doc.points.clear(); doc.points.addAll(points)
+                doc.lines.clear(); lines.forEach { doc.lines.add(it.toMutableList()) }
+                doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
+                doc.surface = designSurface
+            }
+        }
+        val array = JSONArray()
+        drawings.forEach { doc ->
+            val obj = JSONObject()
+            obj.put("id", doc.id); obj.put("name", doc.name)
+            val pa = JSONArray()
+            doc.points.forEach { p -> pa.put(JSONObject().apply {
+                put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h)
+                put("raw", p.raw); put("description", p.description)
+            }) }
+            obj.put("points", pa)
+            fun vertexJson(v: Vertex) = JSONObject().apply { put("e",v.e); put("n",v.n); put("h",v.h) }
+            val la = JSONArray()
+            doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
+            obj.put("lines", la)
+            val aa = JSONArray(); doc.activeLine.forEach { aa.put(vertexJson(it)) }; obj.put("activeLine", aa)
+            val ds = doc.surface
+            if (ds != null) obj.put("surface", JSONObject().apply {
+                put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
+                put("leftWidth",ds.leftWidth); put("rightWidth",ds.rightWidth)
+                put("leftCrossSlope",ds.leftCrossSlope); put("rightCrossSlope",ds.rightCrossSlope)
+            })
+            array.put(obj)
+        }
+        getSharedPreferences("surveying_drawings", MODE_PRIVATE).edit()
+            .putString("documents", array.toString())
+            .putString("active_id", activeDrawingId)
+            .apply()
+    }
+
+    private fun restoreDrawings() {
+        val prefs = getSharedPreferences("surveying_drawings", MODE_PRIVATE)
+        val saved = prefs.getString("documents", null)
+        if (saved.isNullOrBlank()) {
+            restorePoints()
+            val first = DrawingDocument(
+                id = java.util.UUID.randomUUID().toString(),
+                name = "نقشه 1",
+                points = points.toMutableList()
+            )
+            drawings.add(first)
+            activeDrawingId = first.id
+            persistDrawings()
+            return
+        }
+        try {
+            val array = JSONArray(saved)
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val doc = DrawingDocument(obj.optString("id"), obj.optString("name", "نقشه ${i+1}"))
+                val pa = obj.optJSONArray("points") ?: JSONArray()
+                for (j in 0 until pa.length()) {
+                    val p = pa.getJSONObject(j)
+                    doc.points.add(SurveyPoint(p.optString("id"),p.optString("e"),p.optString("n"),
+                        p.optString("h"),p.optString("raw"),p.optString("description")))
+                }
+                fun readVertex(v: JSONObject) = Vertex(v.optDouble("e"),v.optDouble("n"),v.optDouble("h"))
+                val la = obj.optJSONArray("lines") ?: JSONArray()
+                for (j in 0 until la.length()) {
+                    val arr = la.optJSONArray(j) ?: JSONArray()
+                    val line = mutableListOf<Vertex>()
+                    for (k in 0 until arr.length()) line.add(readVertex(arr.getJSONObject(k)))
+                    doc.lines.add(line)
+                }
+                val aa = obj.optJSONArray("activeLine") ?: JSONArray()
+                for (j in 0 until aa.length()) doc.activeLine.add(readVertex(aa.getJSONObject(j)))
+                val ds = obj.optJSONObject("surface")
+                if (ds != null) doc.surface = DesignSurface(
+                    readVertex(ds.getJSONObject("start")), readVertex(ds.getJSONObject("end")),
+                    ds.optDouble("leftWidth"), ds.optDouble("rightWidth"),
+                    ds.optDouble("leftCrossSlope"), ds.optDouble("rightCrossSlope")
+                )
+                drawings.add(doc)
+            }
+            activeDrawingId = prefs.getString("active_id", null)
+                ?.takeIf { id -> drawings.any { it.id == id } } ?: drawings.firstOrNull()?.id.orEmpty()
+            if (activeDrawingId.isBlank()) {
+                val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1")
+                drawings.add(first); activeDrawingId = first.id
+            }
+            val active = drawings.first { it.id == activeDrawingId }
+            points.clear(); points.addAll(active.points)
+            lines.clear(); active.lines.forEach { lines.add(it.toMutableList()) }
+            activeLine = active.activeLine.toMutableList()
+            designSurface = active.surface
+        } catch (_: Exception) {
+            drawings.clear()
+            points.clear()
+            restorePoints()
+            val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1", points.toMutableList())
+            drawings.add(first); activeDrawingId = first.id
+            persistDrawings()
+            status.text = "بازیابی فهرست نقشه‌ها ناموفق بود؛ نقشه قبلی در نقشه ۱ نگهداری شد."
+        }
     }
 
     private fun addVertex(vertex: Vertex) {
@@ -1039,6 +1238,7 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        persistDrawings()
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
@@ -1554,6 +1754,7 @@ class MainActivity : Activity() {
         }
         getSharedPreferences("surveying_points", MODE_PRIVATE).edit()
             .putString("points", array.toString()).apply()
+        persistDrawings()
     }
 
     private fun restorePoints() {
