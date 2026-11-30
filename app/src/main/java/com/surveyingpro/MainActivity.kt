@@ -1910,6 +1910,9 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(p.x, p.y, 10f, paint)
             canvas.drawLine(p.x - 15f, p.y, p.x + 15f, p.y, paint)
             canvas.drawLine(p.x, p.y - 15f, p.x, p.y + 15f, paint)
+            paint.strokeWidth = 1.5f
+            canvas.drawLine(pointerX, pointerY - dpLocal(34f), p.x, p.y, paint)
+            canvas.drawCircle(pointerX, pointerY - dpLocal(42f), 8f, paint)
             paint.style = Paint.Style.FILL
         }
         if (mode == Mode.PASTE && pasteAnchor != null) {
@@ -2127,12 +2130,26 @@ class PlotView(context: Context) : View(context) {
             val n = p.n.toDoubleOrNull() ?: return@forEach
             candidates.add(Vertex(e, n, p.elev()))
         }
-        (finishedLines + listOf(currentLine)).forEach { line ->
+        val allLines = finishedLines + listOf(currentLine)
+        allLines.forEach { line ->
             line.forEach { candidates.add(it) }
             for (i in 0 until line.size - 1) {
                 val a = line[i]; val b = line[i + 1]
                 candidates.add(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0))
             }
+        }
+        fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
+            val rx=b.e-a.e; val ry=b.n-a.n; val sx=d.e-c.e; val sy=d.n-c.n
+            val den=rx*sy-ry*sx
+            if (abs(den)<1e-10) return null
+            val t=((c.e-a.e)*sy-(c.n-a.n)*sx)/den
+            val u=((c.e-a.e)*ry-(c.n-a.n)*rx)/den
+            if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
+            return Vertex(a.e+t*rx,a.n+t*ry,a.h+t*(b.h-a.h))
+        }
+        val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
+        for (i in segments.indices) for (j in i+1 until segments.size) {
+            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)?.let { candidates.add(it) }
         }
         return candidates.mapNotNull { v ->
             val p = screen(v)
@@ -2143,6 +2160,7 @@ class PlotView(context: Context) : View(context) {
 
     private fun handleTap(x: Float, y: Float) {
         // Snap to the nearest surveyed point within 36 screen pixels.
+        val snappedVertex = if (snapEnabled) findSnapVertex(x, y) else null
         val snapped = if (snapEnabled) {
             surveyPoints.mapNotNull { point ->
                 val e = point.e.toDoubleOrNull() ?: return@mapNotNull null
@@ -2172,7 +2190,8 @@ class PlotView(context: Context) : View(context) {
                     val d = hypot(pt.x - x, pt.y - y)
                     if (d <= 48f) p to d else null
                 }.minByOrNull { it.second }?.first
-                if (point != null) onPolylineTap?.invoke(Vertex(point.east(), point.north(), point.elev()))
+                if (snappedVertex != null) onPolylineTap?.invoke(snappedVertex)
+                else if (point != null) onPolylineTap?.invoke(Vertex(point.east(), point.north(), point.elev()))
                 else onPolylineTap?.invoke(world(x, y))
             }
             Mode.SELECT_GROUP -> Unit
@@ -2188,7 +2207,9 @@ class PlotView(context: Context) : View(context) {
                 point?.let { onAlignPointTap?.invoke(it) }
             }
             Mode.FREE -> {
-                if (snapped != null) {
+                if (snappedVertex != null) {
+                    onFreeTap?.invoke(snappedVertex)
+                } else if (snapped != null) {
                     onFreeTap?.invoke(Vertex(snapped.east(), snapped.north(), snapped.elev()))
                 } else {
                     onFreeTap?.invoke(world(x, y))
