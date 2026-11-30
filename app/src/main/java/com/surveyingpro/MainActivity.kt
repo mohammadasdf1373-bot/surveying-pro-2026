@@ -73,6 +73,9 @@ class MainActivity : Activity() {
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
     private var alignmentGroupIncludesActiveLine = false
     private val alignPicked = mutableListOf<SurveyPoint>()
+    private var clipboardPoints: List<SurveyPoint> = emptyList()
+    private var clipboardLines: List<List<Vertex>> = emptyList()
+    private var clipboardAnchor: Vertex? = null
     private var activeLine = mutableListOf<Vertex>()
     private val buffer = StringBuilder()
     private val pendingGsiRecord = StringBuilder()
@@ -273,6 +276,9 @@ class MainActivity : Activity() {
             "قطع اتصال" to { disconnectUsb() }
         ))
         category("فایل", Color.rgb(133, 91, 42), listOf(
+            "Copy گروه" to { copyDrawingSelection() },
+            "Paste" to { startPaste(false) },
+            "Paste to Original Coordinates" to { startPaste(true) },
             "باز کردن GSI" to { openGsi() },
             "ورود DXF" to { openDxf() },
             "خروجی DXF" to { requestDxf() },
@@ -299,6 +305,7 @@ class MainActivity : Activity() {
 
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
+        plot.onPasteTap = { target -> pasteClipboardAt(target) }
         plot.onAlignPointTap = { point -> handleAlignPointPicked(point) }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
@@ -1009,6 +1016,66 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun copyDrawingSelection() {
+        val selectedPoints = alignmentGroupIndices.filter { it in points.indices }.map { points[it] }
+        val selectedLines = alignmentGroupLineIndices.filter { it in lines.indices }.map { lines[it].toList() }
+        val selectedActive = if (alignmentGroupIncludesActiveLine && activeLine.size >= 2) listOf(activeLine.toList()) else emptyList()
+        if (selectedPoints.isEmpty() && selectedLines.isEmpty() && selectedActive.isEmpty()) {
+            status.text = "ابتدا با ابزار انتخاب گروه، نقاط و خطوط موردنظر را انتخاب کن."
+            return
+        }
+        clipboardPoints = selectedPoints
+        clipboardLines = selectedLines + selectedActive
+        clipboardAnchor = selectedPoints.firstOrNull()?.let { Vertex(it.east(), it.north(), it.elev()) }
+            ?: clipboardLines.firstOrNull()?.firstOrNull()
+        status.text = "گروه کپی شد: ${clipboardPoints.size} نقطه و ${clipboardLines.size} خط/پلی‌لاین."
+    }
+
+    private fun startPaste(originalCoordinates: Boolean) {
+        val anchor = clipboardAnchor
+        if (anchor == null || (clipboardPoints.isEmpty() && clipboardLines.isEmpty())) {
+            status.text = "ابتدا یک گروه را Copy کن."
+            return
+        }
+        if (originalCoordinates) {
+            pasteClipboardAt(anchor)
+            status.text = "Paste to Original Coordinates انجام شد؛ مختصات اصلی حفظ شدند."
+        } else {
+            plot.setPastePreview(
+                clipboardPoints.map { Vertex(it.east(), it.north(), it.elev()) },
+                clipboardLines,
+                anchor
+            )
+            plot.mode = PlotView.Mode.PASTE
+            status.text = "Paste فعال است؛ پیش‌نمایش را حرکت بده و محل قرارگیری را روی صفحه لمس کن."
+        }
+    }
+
+    private fun pasteClipboardAt(target: Vertex) {
+        val anchor = clipboardAnchor ?: return
+        val de = target.e - anchor.e
+        val dn = target.n - anchor.n
+        val usedIds = points.map { it.id }.toMutableSet()
+        clipboardPoints.forEachIndexed { index, p ->
+            var id = p.id
+            if (id in usedIds) {
+                var suffix = 1
+                while ("\${p.id}_COPY\${suffix}" in usedIds) suffix++
+                id = "\${p.id}_COPY\${suffix}"
+            }
+            usedIds.add(id)
+            points.add(p.copy(id = id, e = (p.east()+de).toString(), n = (p.north()+dn).toString()))
+        }
+        clipboardLines.forEach { line ->
+            lines.add(line.map { it.copy(e = it.e+de, n = it.n+dn) }.toMutableList())
+        }
+        plot.clearPastePreview()
+        plot.mode = PlotView.Mode.POINTS
+        persistPoints()
+        refresh()
+        status.text = "Paste انجام شد: \${clipboardPoints.size} نقطه و \${clipboardLines.size} خط/پلی‌لاین."
+    }
+
     private fun alignSelectedGroup() {
         val group = alignmentGroupIndices.filter { it in points.indices }.sorted()
         if (group.size < 2) {
@@ -1483,7 +1550,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, ALIGN_PICK }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, ALIGN_PICK, PASTE }
     var mode = Mode.POINTS
     var snapEnabled = true
     var onPointTap: ((SurveyPoint) -> Unit)? = null
@@ -1492,6 +1559,10 @@ class PlotView(context: Context) : View(context) {
     var onGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
     var onAlignPointTap: ((SurveyPoint) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
+    var pastePreviewPoints: List<Vertex> = emptyList()
+    var pastePreviewLines: List<List<Vertex>> = emptyList()
+    var pasteAnchor: Vertex? = null
+    var onPasteTap: ((Vertex) -> Unit)? = null
     private var pointerX = 0f
     private var pointerY = 0f
     private var snapPreview: Vertex? = null
@@ -1558,6 +1629,20 @@ class PlotView(context: Context) : View(context) {
         if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
             fitToData()
         }
+        invalidate()
+    }
+
+    fun setPastePreview(points: List<Vertex>, lines: List<List<Vertex>>, anchor: Vertex) {
+        pastePreviewPoints = points
+        pastePreviewLines = lines
+        pasteAnchor = anchor
+        invalidate()
+    }
+
+    fun clearPastePreview() {
+        pastePreviewPoints = emptyList()
+        pastePreviewLines = emptyList()
+        pasteAnchor = null
         invalidate()
     }
 
@@ -1733,6 +1818,22 @@ class PlotView(context: Context) : View(context) {
             canvas.drawLine(p.x, p.y - 15f, p.x, p.y + 15f, paint)
             paint.style = Paint.Style.FILL
         }
+        if (mode == Mode.PASTE && pasteAnchor != null) {
+            val target = world(pointerX, pointerY)
+            val anchor = pasteAnchor!!
+            val de = target.e-anchor.e; val dn = target.n-anchor.n
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.2f
+            paint.color = Color.rgb(80, 225, 180)
+            pastePreviewLines.forEach { line ->
+                if (line.isNotEmpty()) {
+                    val path = Path()
+                    line.forEachIndexed { i, v -> val p = screen(Vertex(v.e+de,v.n+dn,v.h)); if (i==0) path.moveTo(p.x,p.y) else path.lineTo(p.x,p.y) }
+                    canvas.drawPath(path, paint)
+                }
+            }
+            pastePreviewPoints.forEach { v -> val p=screen(Vertex(v.e+de,v.n+dn,v.h)); canvas.drawCircle(p.x,p.y,7f,paint) }
+        }
         if (mode == Mode.ALIGN_PICK && alignRubberAnchor != null) {
             val anchor = screen(alignRubberAnchor!!)
             paint.style = Paint.Style.STROKE
@@ -1850,7 +1951,7 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
-                if (mode == Mode.ALIGN_PICK || snapPreview != null) invalidate()
+                if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || snapPreview != null) invalidate()
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
@@ -1978,6 +2079,7 @@ class PlotView(context: Context) : View(context) {
                 else onPolylineTap?.invoke(world(x, y))
             }
             Mode.SELECT_GROUP -> Unit
+            Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
                 val point = surveyPoints.mapNotNull { p ->
                     val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
