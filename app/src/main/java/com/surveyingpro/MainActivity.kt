@@ -199,101 +199,148 @@ class MainActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun configureDesignSurface() {
-        val fields = listOf(
+        // صفحه اول: مختصات محور و عرض‌های سطح
+        val baseFields = listOf(
             "E نقطه اول (متر)", "N نقطه اول (متر)", "Z نقطه اول (متر)",
             "E نقطه دوم (متر)", "N نقطه دوم (متر)", "Z نقطه دوم (متر)",
-            "عرض سطح به سمت چپ محور (متر)", "عرض سطح به سمت راست محور (متر)",
-            "درصد شیب عرضی سمت چپ (%)", "درصد شیب عرضی سمت راست (%)"
+            "عرض سطح به سمت چپ محور (متر)", "عرض سطح به سمت راست محور (متر)"
         )
-        val layout = LinearLayout(this).apply {
+        fun makePageLayout(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(6), dp(18), dp(6))
         }
-        val editors = fields.map { label ->
-            val caption = TextView(this).apply {
+        fun addCaption(parent: LinearLayout, label: String) {
+            parent.addView(TextView(this).apply {
                 text = label
-                setTextColor(Color.LTGRAY)
-                textSize = 12f
+                setTextColor(Color.DKGRAY)
+                textSize = 13f
                 setPadding(0, dp(7), 0, dp(2))
-            }
-            val edit = makeNumberField(label)
-            layout.addView(caption)
-            layout.addView(edit, LinearLayout.LayoutParams(-1, dp(46)))
-            edit
-        }
-        fun directionPicker(label: String): Spinner {
-            layout.addView(TextView(this).apply {
-                text = label
-                setTextColor(Color.LTGRAY)
-                textSize = 12f
-                setPadding(0, dp(9), 0, dp(2))
             })
-            val spinner = Spinner(this)
-            val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item,
-                listOf("نزولی از محور به بیرون", "صعودی از محور به بیرون"))
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            spinner.adapter = adapter
-            layout.addView(spinner, LinearLayout.LayoutParams(-1, dp(46)))
-            return spinner
         }
-        val leftDirection = directionPicker("جهت شیب عرضی سمت چپ")
-        val rightDirection = directionPicker("جهت شیب عرضی سمت راست")
-
-        // محدود کردن ارتفاع بخش ورودی تا دکمه‌های پایین پنجره از صفحه بیرون نروند.
-        val surfaceScroll = ScrollView(this).apply {
+        val baseLayout = makePageLayout()
+        val baseEditors = baseFields.map { label ->
+            addCaption(baseLayout, label)
+            makeNumberField(label).also {
+                baseLayout.addView(it, LinearLayout.LayoutParams(-1, dp(46)))
+            }
+        }
+        val baseScroll = ScrollView(this).apply {
             isFillViewport = false
-            addView(layout)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels * 0.48f).toInt()
-            )
+            addView(baseLayout)
         }
 
-        val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("تعریف سطح طراحی سه‌بعدی")
-            .setMessage("درصد و جهت شیب عرضی هر طرف را جداگانه انتخاب کن. جهت صعودی یا نزولی از محور به سمت بیرون تعریف می‌شود.")
-            .setView(surfaceScroll)
+        val pageOne = android.app.AlertDialog.Builder(this)
+            .setTitle("تعریف سطح طراحی سه‌بعدی | صفحه ۱ از ۲")
+            .setMessage("ابتدا مختصات دو نقطه محور و عرض سطح در سمت چپ و راست را وارد کن.")
+            .setView(baseScroll)
             .setNegativeButton("انصراف", null)
-            .setPositiveButton("تأیید و ساخت سطح", null)
+            .setPositiveButton("بعدی", null)
             .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val values = editors.map { it.text.toString().trim().replace(',', '.').toDoubleOrNull() }
-                val bad = values.indexOfFirst { it == null || !it.isFinite() }
+
+        pageOne.setOnShowListener {
+            pageOne.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val baseValues = baseEditors.map {
+                    it.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                }
+                val bad = baseValues.indexOfFirst { it == null || !it.isFinite() }
                 if (bad >= 0) {
-                    editors[bad].error = "عدد معتبر وارد کن"
+                    baseEditors[bad].error = "عدد معتبر وارد کن"
                     return@setOnClickListener
                 }
-                val v = values.map { it!! }
+                val v = baseValues.map { it!! }
                 val length = hypot(v[3] - v[0], v[4] - v[1])
                 if (length < 0.001) {
-                    editors[3].error = "دو نقطه نباید مختصات افقی یکسان داشته باشند"
+                    baseEditors[3].error = "دو نقطه نباید مختصات افقی یکسان داشته باشند"
                     return@setOnClickListener
                 }
                 if (v[6] < 0.0 || v[7] < 0.0 || v[6] + v[7] <= 0.0) {
-                    editors[6].error = "عرض‌ها باید مثبت یا صفر باشند و مجموعشان بیشتر از صفر باشد"
+                    baseEditors[6].error = "عرض‌ها باید مثبت یا صفر باشند و مجموعشان بیشتر از صفر باشد"
                     return@setOnClickListener
                 }
-                if (v[8] < 0.0 || v[9] < 0.0) {
-                    editors[8].error = "درصد شیب را مثبت وارد کن و جهت را از فهرست انتخاب کن"
-                    return@setOnClickListener
+
+                // صفحه دوم: شیب عرضی چپ و راست و جهت هرکدام
+                val slopeLayout = makePageLayout()
+                val slopeEditors = listOf(
+                    "درصد شیب عرضی سمت چپ (%)",
+                    "درصد شیب عرضی سمت راست (%)"
+                ).map { label ->
+                    addCaption(slopeLayout, label)
+                    makeNumberField(label).also {
+                        slopeLayout.addView(it, LinearLayout.LayoutParams(-1, dp(46)))
+                    }
                 }
-                val leftSign = if (leftDirection.selectedItemPosition == 1) 1.0 else -1.0
-                val rightSign = if (rightDirection.selectedItemPosition == 1) 1.0 else -1.0
-                designSurface = DesignSurface(
-                    Vertex(v[0], v[1], v[2]), Vertex(v[3], v[4], v[5]),
-                    v[6], v[7], v[8] * leftSign, v[9] * rightSign
-                )
-                surfaceControlActive = false
-                plot.setData(points, lines, activeLine, designSurface)
-                plot.resetView()
-                dialog.dismiss()
-                val leftText = if (leftSign > 0) "صعودی" else "نزولی"
-                val rightText = if (rightSign > 0) "صعودی" else "نزولی"
-                status.text = "سطح ذخیره شد | طول محور: ${formatMeters(length)} متر | چپ: ${formatMeters(v[8])}% $leftText | راست: ${formatMeters(v[9])}% $rightText"
+                fun directionPicker(label: String): Spinner {
+                    addCaption(slopeLayout, label)
+                    return Spinner(this).also { spinner ->
+                        val adapter = ArrayAdapter(
+                            this,
+                            android.R.layout.simple_spinner_item,
+                            listOf("نزولی از محور به بیرون", "صعودی از محور به بیرون")
+                        )
+                        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                        spinner.adapter = adapter
+                        slopeLayout.addView(spinner, LinearLayout.LayoutParams(-1, dp(48)))
+                    }
+                }
+                val leftDirection = directionPicker("جهت شیب عرضی سمت چپ")
+                val rightDirection = directionPicker("جهت شیب عرضی سمت راست")
+                val slopeScroll = ScrollView(this).apply {
+                    isFillViewport = false
+                    addView(slopeLayout)
+                }
+
+                val pageTwo = android.app.AlertDialog.Builder(this)
+                    .setTitle("تعریف شیب عرضی | صفحه ۲ از ۲")
+                    .setMessage("درصد شیب و جهت صعودی یا نزولی هر طرف را جداگانه مشخص کن.")
+                    .setView(slopeScroll)
+                    .setNegativeButton("بازگشت", null)
+                    .setPositiveButton("تأیید و ذخیره سطح", null)
+                    .create()
+
+                pageTwo.setOnShowListener {
+                    pageTwo.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                        pageTwo.dismiss()
+                    }
+                    pageTwo.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val slopes = slopeEditors.map {
+                            it.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                        }
+                        val badSlope = slopes.indexOfFirst { it == null || !it.isFinite() }
+                        if (badSlope >= 0) {
+                            slopeEditors[badSlope].error = "عدد معتبر وارد کن"
+                            return@setOnClickListener
+                        }
+                        val leftPercent = slopes[0]!!
+                        val rightPercent = slopes[1]!!
+                        if (leftPercent < 0.0 || rightPercent < 0.0) {
+                            val badEditor = if (leftPercent < 0.0) slopeEditors[0] else slopeEditors[1]
+                            badEditor.error = "درصد شیب را مثبت وارد کن و جهت را از فهرست انتخاب کن"
+                            return@setOnClickListener
+                        }
+                        val leftSign = if (leftDirection.selectedItemPosition == 1) 1.0 else -1.0
+                        val rightSign = if (rightDirection.selectedItemPosition == 1) 1.0 else -1.0
+
+                        designSurface = DesignSurface(
+                            Vertex(v[0], v[1], v[2]),
+                            Vertex(v[3], v[4], v[5]),
+                            v[6], v[7],
+                            leftPercent * leftSign,
+                            rightPercent * rightSign
+                        )
+                        surfaceControlActive = false
+                        plot.setData(points, lines, activeLine, designSurface)
+                        plot.resetView()
+                        pageTwo.dismiss()
+                        pageOne.dismiss()
+                        val leftText = if (leftSign > 0) "صعودی" else "نزولی"
+                        val rightText = if (rightSign > 0) "صعودی" else "نزولی"
+                        status.text = "سطح ذخیره شد | طول محور: ${formatMeters(length)} متر | چپ: ${formatMeters(leftPercent)}% $leftText | راست: ${formatMeters(rightPercent)}% $rightText"
+                    }
+                }
+                pageTwo.show()
             }
         }
-        dialog.show()
+        pageOne.show()
     }
 
     private fun startSurfaceControl() {
