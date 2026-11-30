@@ -1060,8 +1060,8 @@ class MainActivity : Activity() {
             var id = p.id
             if (id in usedIds) {
                 var suffix = 1
-                while ("\${p.id}_COPY\${suffix}" in usedIds) suffix++
-                id = "\${p.id}_COPY\${suffix}"
+                while ("${p.id}_COPY${suffix}" in usedIds) suffix++
+                id = "${p.id}_COPY${suffix}"
             }
             usedIds.add(id)
             points.add(p.copy(id = id, e = (p.east()+de).toString(), n = (p.north()+dn).toString()))
@@ -1073,7 +1073,7 @@ class MainActivity : Activity() {
         plot.mode = PlotView.Mode.POINTS
         persistPoints()
         refresh()
-        status.text = "Paste انجام شد: \${clipboardPoints.size} نقطه و \${clipboardLines.size} خط/پلی‌لاین."
+        status.text = "Paste انجام شد: ${clipboardPoints.size} نقطه و ${clipboardLines.size} خط/پلی‌لاین."
     }
 
     private fun alignSelectedGroup() {
@@ -1159,7 +1159,7 @@ class MainActivity : Activity() {
         cancelGraphicalAlignment()
         persistPoints()
         refresh()
-        status.text = "ALIGN انجام شد؛ \${group.size} نقطه و عوارض گروه منتقل و چرخانده شدند. زاویه \${String.format(Locale.US, "%.4f", degrees)}° | اختلاف جفت دوم \${formatMeters(residual)} متر. مقیاس و Z حفظ شدند."
+        status.text = "ALIGN انجام شد؛ ${group.size} نقطه و عوارض گروه منتقل و چرخانده شدند. زاویه ${String.format(Locale.US, "%.4f", degrees)}° | اختلاف جفت دوم ${formatMeters(residual)} متر. مقیاس و Z حفظ شدند."
     }
 
     private fun cancelGraphicalAlignment() {
@@ -2013,7 +2013,8 @@ class PlotView(context: Context) : View(context) {
                     boxSelecting = false
                     invalidate()
                     onGroupBoxSelected?.invoke(AlignGroupSelection(selectedPoints, selectedLines, includeActive))
-                } else if (!moved && !scaleDetector.isInProgress) handleTap(event.x, event.y)
+                } else if (mode == Mode.PASTE) handleTap(event.x, event.y)
+                else if (!moved && !scaleDetector.isInProgress) handleTap(event.x, event.y)
                 snapPreview = null
                 invalidate()
                 performClick()
