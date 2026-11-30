@@ -2512,7 +2512,7 @@ class PlotView(context: Context) : View(context) {
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
                     if (mode == Mode.ALIGN_PICK) {
                         val point = findAlignPoint(cx, cy)
-                        snapPreview = point?.let { Vertex(it.east(), it.north(), it.elev()) }
+                        snapPreview = point
                         snapKind = if (point != null) "NODE" else ""
                     } else {
                         snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
