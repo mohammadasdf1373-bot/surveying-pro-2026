@@ -1200,7 +1200,9 @@ class MainActivity : Activity() {
         val previous = activeLine.lastOrNull()
         if (previous == null || previous.e != vertex.e || previous.n != vertex.n) {
             activeLine.add(vertex)
-            plot.invalidate()
+            // PlotView keeps its own immutable drawing snapshot; refresh it now
+            // so every confirmed segment appears immediately, not only on Finish.
+            plot.setData(points, lines, activeLine, designSurface)
         }
         persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
@@ -1919,6 +1921,11 @@ class PlotView(context: Context) : View(context) {
     private var pointerX = 0f
     private var pointerY = 0f
     private var snapPreview: Vertex? = null
+    // Live rubber-band preview while drawing a polyline.
+    private var polylinePreview: Vertex? = null
+    // Keep the last picked location visibly highlighted after finger release.
+    private var selectedVertex: Vertex? = null
+    private var selectedPointId: String? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var surveyPoints: List<SurveyPoint> = emptyList()
@@ -2170,6 +2177,29 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
+        // Live polyline segment: visible before pressing Break/Finish.
+        val polylineStart = currentLine.lastOrNull()
+        val liveTarget = polylinePreview
+        if (mode == Mode.POLYLINE && liveTarget != null) {
+            val targetScreen = screen(liveTarget)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 205, 75)
+            paint.strokeWidth = 3.2f
+            paint.pathEffect = DashPathEffect(floatArrayOf(12f, 7f), 0f)
+            if (polylineStart != null) {
+                val startScreen = screen(polylineStart)
+                canvas.drawLine(startScreen.x, startScreen.y, targetScreen.x, targetScreen.y, paint)
+            }
+            paint.pathEffect = null
+            paint.strokeWidth = 2.5f
+            canvas.drawCircle(targetScreen.x, targetScreen.y, 11f, paint)
+            canvas.drawLine(targetScreen.x - 16f, targetScreen.y, targetScreen.x + 16f, targetScreen.y, paint)
+            canvas.drawLine(targetScreen.x, targetScreen.y - 16f, targetScreen.x, targetScreen.y + 16f, paint)
+            paint.style = Paint.Style.FILL
+            val previewText = selectedPointId?.let { "انتخاب: $it" } ?: "نقطه بعدی"
+            drawMapLabel(canvas, previewText, targetScreen.x + 16f, targetScreen.y - 18f)
+        }
+
         if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && snapPreview != null) {
             val p = screen(snapPreview!!)
             paint.style = Paint.Style.STROKE
@@ -2266,6 +2296,19 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
+        // Persistent highlight shows exactly which point/vertex was last selected.
+        selectedVertex?.let { picked ->
+            val p = screen(picked)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 235, 70)
+            paint.strokeWidth = 3.5f
+            canvas.drawCircle(p.x, p.y, 16f, paint)
+            canvas.drawLine(p.x - 21f, p.y, p.x + 21f, p.y, paint)
+            canvas.drawLine(p.x, p.y - 21f, p.x, p.y + 21f, paint)
+            paint.style = Paint.Style.FILL
+            drawMapLabel(canvas, selectedPointId?.let { "انتخاب شد: $it" } ?: "رأس انتخاب‌شده", p.x + 18f, p.y - 20f)
+        }
+
         paint.color = Color.rgb(75, 220, 160)
         currentLine.forEach { v ->
             val pt = screen(v)
@@ -2323,7 +2366,11 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
-                if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || snapPreview != null) invalidate()
+                if (mode == Mode.POLYLINE) {
+                    polylinePreview = snapPreview ?: world(event.x, event.y)
+                    invalidate()
+                }
+                if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.POLYLINE || snapPreview != null) invalidate()
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
@@ -2395,6 +2442,7 @@ class PlotView(context: Context) : View(context) {
                     handleTap(event.x, event.y)
                 }
                 snapPreview = null
+                polylinePreview = null
                 invalidate()
                 performClick()
                 return true
@@ -2470,9 +2518,17 @@ class PlotView(context: Context) : View(context) {
                     val d = hypot(pt.x - x, pt.y - y)
                     if (d <= 48f) p to d else null
                 }.minByOrNull { it.second }?.first
-                if (snappedVertex != null) onPolylineTap?.invoke(snappedVertex)
-                else if (point != null) onPolylineTap?.invoke(Vertex(point.east(), point.north(), point.elev()))
-                else onPolylineTap?.invoke(world(x, y))
+                val picked = snappedVertex
+                    ?: point?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    ?: world(x, y)
+                selectedVertex = picked
+                selectedPointId = point?.id ?: surveyPoints.firstOrNull { p ->
+                    val e = p.e.toDoubleOrNull() ?: return@firstOrNull false
+                    val n = p.n.toDoubleOrNull() ?: return@firstOrNull false
+                    abs(e - picked.e) <= 0.001 && abs(n - picked.n) <= 0.001
+                }?.id
+                onPolylineTap?.invoke(picked)
+                invalidate()
             }
             Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
