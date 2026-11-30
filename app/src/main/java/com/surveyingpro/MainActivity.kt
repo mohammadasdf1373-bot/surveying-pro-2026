@@ -2201,7 +2201,7 @@ class PlotView(context: Context) : View(context) {
                 val dn = liveTarget.n - polylineStart.n
                 val length = hypot(de, dn)
                 val angle = ((Math.toDegrees(kotlin.math.atan2(dn, de)) + 360.0) % 360.0)
-                "L=${fmt(length)} m   زاویه=${String.format(Locale.US, \"%.2f\", angle)}°"
+                "L=${fmt(length)} m   زاویه=${String.format(Locale.US, "%.2f", angle)}°"
             } else {
                 val snappedId = snapPreview?.let { snap -> surveyPoints.firstOrNull { p ->
                     val e = p.e.toDoubleOrNull() ?: return@firstOrNull false
