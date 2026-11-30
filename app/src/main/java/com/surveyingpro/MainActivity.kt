@@ -242,7 +242,7 @@ class MainActivity : Activity() {
                 autoLineEnabled = false
                 drawMode = DrawMode.POINTS
                 plot.mode = PlotView.Mode.POLYLINE
-                status.text = "ترسیم پلی‌لاین دستی فعال است؛ روی نقاط نقشه بزن تا به‌ترتیب وصل شوند."
+                status.text = "ترسیم آزاد فعال است؛ هر جای صفحه لمس کنی رأس ساخته می‌شود و اسنپ به نقاط و رأس‌های خطوط اولویت دارد."
             },
             "قطع پلی‌لاین" to {
                 if (plot.mode == PlotView.Mode.POLYLINE) finishLine()
@@ -1494,6 +1494,7 @@ class PlotView(context: Context) : View(context) {
     var alignRubberAnchor: Vertex? = null
     private var pointerX = 0f
     private var pointerY = 0f
+    private var snapPreview: Vertex? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var surveyPoints: List<SurveyPoint> = emptyList()
@@ -1722,6 +1723,16 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
+        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && snapPreview != null) {
+            val p = screen(snapPreview!!)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.5f
+            paint.color = Color.rgb(80, 245, 190)
+            canvas.drawCircle(p.x, p.y, 10f, paint)
+            canvas.drawLine(p.x - 15f, p.y, p.x + 15f, p.y, paint)
+            canvas.drawLine(p.x, p.y - 15f, p.x, p.y + 15f, paint)
+            paint.style = Paint.Style.FILL
+        }
         if (mode == Mode.ALIGN_PICK && alignRubberAnchor != null) {
             val anchor = screen(alignRubberAnchor!!)
             paint.style = Paint.Style.STROKE
@@ -1838,7 +1849,8 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 pointerX = event.x
                 pointerY = event.y
-                if (mode == Mode.ALIGN_PICK) invalidate()
+                snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
+                if (mode == Mode.ALIGN_PICK || snapPreview != null) invalidate()
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
@@ -1901,11 +1913,34 @@ class PlotView(context: Context) : View(context) {
                     invalidate()
                     onGroupBoxSelected?.invoke(AlignGroupSelection(selectedPoints, selectedLines, includeActive))
                 } else if (!moved && !scaleDetector.isInProgress) handleTap(event.x, event.y)
+                snapPreview = null
+                invalidate()
                 performClick()
                 return true
             }
         }
         return true
+    }
+
+    private fun findSnapVertex(x: Float, y: Float): Vertex? {
+        val candidates = mutableListOf<Vertex>()
+        surveyPoints.forEach { p ->
+            val e = p.e.toDoubleOrNull() ?: return@forEach
+            val n = p.n.toDoubleOrNull() ?: return@forEach
+            candidates.add(Vertex(e, n, p.elev()))
+        }
+        (finishedLines + listOf(currentLine)).forEach { line ->
+            line.forEach { candidates.add(it) }
+            for (i in 0 until line.size - 1) {
+                val a = line[i]; val b = line[i + 1]
+                candidates.add(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0))
+            }
+        }
+        return candidates.mapNotNull { v ->
+            val p = screen(v)
+            val d = hypot(p.x-x, p.y-y)
+            if (d <= 44f) v to d else null
+        }.minByOrNull { it.second }?.first
     }
 
     private fun handleTap(x: Float, y: Float) {
@@ -1939,7 +1974,8 @@ class PlotView(context: Context) : View(context) {
                     val d = hypot(pt.x - x, pt.y - y)
                     if (d <= 48f) p to d else null
                 }.minByOrNull { it.second }?.first
-                point?.let { onPolylineTap?.invoke(Vertex(it.east(), it.north(), it.elev())) }
+                if (point != null) onPolylineTap?.invoke(Vertex(point.east(), point.north(), point.elev()))
+                else onPolylineTap?.invoke(world(x, y))
             }
             Mode.SELECT_GROUP -> Unit
             Mode.ALIGN_PICK -> {
