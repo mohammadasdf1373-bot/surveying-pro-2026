@@ -2533,7 +2533,7 @@ class PlotView(context: Context) : View(context) {
                 val cx = cursorX(event.x)
                 val cy = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
                 snapPreview = when (mode) {
-                    Mode.ALIGN_PICK -> findAlignPoint(cx, cy)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    Mode.ALIGN_PICK -> findAlignPoint(cx, cy)
                     else -> if (snapEnabled) findSnapVertex(cx, cy) else null
                 }
                 if (mode == Mode.ALIGN_PICK) snapKind = if (snapPreview != null) "NODE" else ""
@@ -2569,7 +2569,7 @@ class PlotView(context: Context) : View(context) {
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
                 snapPreview = when (mode) {
-                    Mode.ALIGN_PICK -> findAlignPoint(releaseX, releaseY)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    Mode.ALIGN_PICK -> findAlignPoint(releaseX, releaseY)
                     else -> if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
                 }
                 if (mode == Mode.ALIGN_PICK) snapKind = if (snapPreview != null) "NODE" else ""
