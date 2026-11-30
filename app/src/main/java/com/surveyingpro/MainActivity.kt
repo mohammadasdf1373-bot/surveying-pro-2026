@@ -2387,7 +2387,7 @@ class PlotView(context: Context) : View(context) {
                 else if (mode == Mode.MOVE_GROUP) {
                     val dx = event.x - boxStartX
                     val dy = event.y - boxStartY
-                    onMoveGroup?.invoke(dx / (baseScale * zoom), -dy / (baseScale * zoom))
+                    onMoveGroup?.invoke((dx / (baseScale * zoom)).toDouble(), (-dy / (baseScale * zoom)).toDouble())
                 } else if (mode == Mode.ALIGN_PICK) {
                     // ALIGN follows the finger while aiming; release selects the point.
                     handleTap(event.x, event.y - dpLocal(48f))
