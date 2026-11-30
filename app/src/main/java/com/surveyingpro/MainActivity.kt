@@ -279,6 +279,11 @@ class MainActivity : Activity() {
             "Copy گروه" to { copyDrawingSelection() },
             "Paste" to { startPaste(false) },
             "Paste to Original Coordinates" to { startPaste(true) },
+            "نمایش طول قطعات" to {
+                plot.showSegmentLengths = !plot.showSegmentLengths
+                plot.invalidate()
+                status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+            },
             "باز کردن GSI" to { openGsi() },
             "ورود DXF" to { openDxf() },
             "خروجی DXF" to { requestDxf() },
@@ -1647,6 +1652,7 @@ class PlotView(context: Context) : View(context) {
     enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, ALIGN_PICK, PASTE }
     var mode = Mode.POINTS
     var snapEnabled = true
+    var showSegmentLengths = false
     var onPointTap: ((SurveyPoint) -> Unit)? = null
     var onFreeTap: ((Vertex) -> Unit)? = null
     var onPolylineTap: ((Vertex) -> Unit)? = null
@@ -1879,6 +1885,12 @@ class PlotView(context: Context) : View(context) {
         paint.style = Paint.Style.STROKE
         (finishedLines + listOf(currentLine)).forEach { line ->
             if (line.size >= 2) {
+                // Always render imported lines and polylines as outlines.
+                // Labels use FILL, so restore STROKE before each new path.
+                paint.style = Paint.Style.STROKE
+                paint.color = Color.rgb(52, 164, 255)
+                paint.strokeWidth = 3f
+                paint.pathEffect = null
                 val path = Path()
                 line.forEachIndexed { i, v ->
                     val pt = screen(v)
@@ -1892,12 +1904,14 @@ class PlotView(context: Context) : View(context) {
                     val s1 = screen(p1)
                     val s2 = screen(p2)
                     val segmentLength = hypot(p2.e - p1.e, p2.n - p1.n)
-                    drawMapLabel(
-                        canvas,
-                        "${fmt(segmentLength)} m",
-                        (s1.x + s2.x) / 2f + 5f,
-                        (s1.y + s2.y) / 2f - 8f
-                    )
+                    if (showSegmentLengths) {
+                        drawMapLabel(
+                            canvas,
+                            "${fmt(segmentLength)} m",
+                            (s1.x + s2.x) / 2f + 5f,
+                            (s1.y + s2.y) / 2f - 8f
+                        )
+                    }
                 }
             }
         }
