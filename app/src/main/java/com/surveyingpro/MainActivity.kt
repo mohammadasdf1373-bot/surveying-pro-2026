@@ -2334,7 +2334,7 @@ class PlotView(context: Context) : View(context) {
             canvas.drawText("⌖", pointerX-dpLocal(9f), cursorY+dpLocal(8f), paint)
         }
 
-        if (boxSelecting || ((mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) && moved)) {
+        if (boxSelecting || ((mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) && moved)) {
             val left = min(boxStartX, boxEndX)
             val top = min(boxStartY, boxEndY)
             val right = max(boxStartX, boxEndX)
@@ -2492,7 +2492,7 @@ class PlotView(context: Context) : View(context) {
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
                 snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
-                if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
+                if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
