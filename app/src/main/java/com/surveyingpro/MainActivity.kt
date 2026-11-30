@@ -85,6 +85,10 @@ class MainActivity : Activity() {
     private val alignmentGroupIndices = mutableSetOf<Int>()
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
     private var alignmentGroupIncludesActiveLine = false
+    // Separate storage: changing colors must never replace the ALIGN selection.
+    private val colorGroupPointIndices = mutableSetOf<Int>()
+    private val colorGroupLineIndices = mutableSetOf<Int>()
+    private var colorGroupIncludesActiveLine = false
     private val alignPicked = mutableListOf<SurveyPoint>()
     private var clipboardPoints: List<SurveyPoint> = emptyList()
     private var clipboardLines: List<List<Vertex>> = emptyList()
@@ -344,9 +348,9 @@ class MainActivity : Activity() {
         plot.onPolylineTap = { vertex ->
             if (plot.mode == PlotView.Mode.POLYLINE) addVertex(vertex)
         }
+        // Keep the original ALIGN/COPY group-selection path unchanged.
         plot.onGroupBoxSelected = { selection ->
             val wasCopySelection = plot.mode == PlotView.Mode.COPY_SELECT
-            val wasColorSelection = plot.mode == PlotView.Mode.COLOR_SELECT
             alignmentGroupIndices.clear()
             alignmentGroupIndices.addAll(selection.pointIndices)
             alignmentGroupLineIndices.clear()
@@ -356,8 +360,17 @@ class MainActivity : Activity() {
             plot.mode = PlotView.Mode.POINTS
             val lineCount = alignmentGroupLineIndices.size + if (alignmentGroupIncludesActiveLine) 1 else 0
             if (wasCopySelection) captureDrawingSelection()
-            else if (wasColorSelection) chooseGroupColor()
             else status.text = "گروه انتخاب شد: ${alignmentGroupIndices.size} نقطه و ${lineCount} پلی‌لاین. برای جابه‌جایی «Move گروه» را بزن."
+        }
+        // COLOR selection is isolated and does not alter the stored ALIGN group.
+        plot.onColorGroupBoxSelected = { selection ->
+            colorGroupPointIndices.clear()
+            colorGroupPointIndices.addAll(selection.pointIndices)
+            colorGroupLineIndices.clear()
+            colorGroupLineIndices.addAll(selection.lineIndices)
+            colorGroupIncludesActiveLine = selection.includesActiveLine
+            plot.mode = PlotView.Mode.POINTS
+            chooseGroupColor()
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
         mapContainer = FrameLayout(this)
@@ -410,19 +423,19 @@ class MainActivity : Activity() {
     }
 
     private fun applyColorToSelectedGroup(color: Int, colorName: String) {
-        alignmentGroupIndices.forEach { index ->
+        colorGroupPointIndices.forEach { index ->
             if (index in points.indices) points[index] = points[index].copy(color = color)
         }
-        alignmentGroupLineIndices.forEach { index ->
+        colorGroupLineIndices.forEach { index ->
             if (index in lines.indices) lines[index] = lines[index].map { it.copy(color = color) }.toMutableList()
         }
-        if (alignmentGroupIncludesActiveLine) {
+        if (colorGroupIncludesActiveLine) {
             activeLine.indices.forEach { index -> activeLine[index] = activeLine[index].copy(color = color) }
         }
         persistDrawings()
         plot.setData(points, lines, activeLine, designSurface)
-        val selectedLineCount = alignmentGroupLineIndices.size + if (alignmentGroupIncludesActiveLine) 1 else 0
-        status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${alignmentGroupIndices.size} نقطه و $selectedLineCount پلی‌لاین."
+        val selectedLineCount = colorGroupLineIndices.size + if (colorGroupIncludesActiveLine) 1 else 0
+        status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${colorGroupPointIndices.size} نقطه و $selectedLineCount پلی‌لاین."
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -1949,6 +1962,7 @@ class PlotView(context: Context) : View(context) {
     var onFreeTap: ((Vertex) -> Unit)? = null
     var onPolylineTap: ((Vertex) -> Unit)? = null
     var onGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
+    var onColorGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
     var onAlignPointTap: ((SurveyPoint) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
     var pastePreviewPoints: List<Vertex> = emptyList()
@@ -2533,7 +2547,9 @@ class PlotView(context: Context) : View(context) {
                     }
                     boxSelecting = false
                     invalidate()
-                    onGroupBoxSelected?.invoke(AlignGroupSelection(selectedPoints, selectedLines, includeActive))
+                    val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
+                    if (mode == Mode.COLOR_SELECT) onColorGroupBoxSelected?.invoke(selection)
+                    else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
                 else if (mode == Mode.MOVE_GROUP) {
                     val dx = event.x - boxStartX
