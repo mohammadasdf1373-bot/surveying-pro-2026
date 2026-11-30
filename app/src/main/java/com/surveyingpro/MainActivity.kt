@@ -1200,7 +1200,9 @@ class MainActivity : Activity() {
         val previous = activeLine.lastOrNull()
         if (previous == null || previous.e != vertex.e || previous.n != vertex.n) {
             activeLine.add(vertex)
-            plot.invalidate()
+            // PlotView keeps its own immutable drawing snapshot; refresh it now
+            // so every confirmed segment appears immediately, not only on Finish.
+            plot.setData(points, lines, activeLine, designSurface)
         }
         persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
@@ -1918,7 +1920,17 @@ class PlotView(context: Context) : View(context) {
     var onMoveGroup: ((Double, Double) -> Unit)? = null
     private var pointerX = 0f
     private var pointerY = 0f
+    // Cursor is deliberately offset above the finger, like CAD touch drafting.
+    private val cursorOffsetY get() = dpLocal(58f)
+    private fun cursorX(x: Float) = x
+    private fun cursorY(y: Float) = (y - cursorOffsetY).coerceIn(dpLocal(8f), height - dpLocal(8f))
     private var snapPreview: Vertex? = null
+    private var snapKind: String = ""
+    // Live rubber-band preview while drawing a polyline.
+    private var polylinePreview: Vertex? = null
+    // Keep the last picked location visibly highlighted after finger release.
+    private var selectedVertex: Vertex? = null
+    private var selectedPointId: String? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var surveyPoints: List<SurveyPoint> = emptyList()
@@ -2170,18 +2182,84 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && snapPreview != null) {
+        // Live polyline segment: visible before pressing Break/Finish.
+        val polylineStart = currentLine.lastOrNull()
+        val liveTarget = polylinePreview
+        if (mode == Mode.POLYLINE && liveTarget != null) {
+            // Cursor is rendered at the actual finger coordinates, independently
+            // from any snapped world coordinate, preventing visual jumps.
+            val fingerX = pointerX
+            val fingerY = pointerY
+            val targetScreen = PointF(cursorX(fingerX), cursorY(fingerY))
+            val snapScreen = snapPreview?.let { screen(it) }
+            val lineTargetScreen = snapScreen ?: targetScreen
+            val startScreen = polylineStart?.let { screen(it) }
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 196, 55)
+            paint.strokeWidth = 3.4f
+            paint.pathEffect = null
+            if (startScreen != null) {
+                // CAD rubber-band: always visible, solid while the finger moves.
+                canvas.drawLine(startScreen.x, startScreen.y, lineTargetScreen.x, lineTargetScreen.y, paint)
+                val lineTarget = snapPreview ?: liveTarget
+                val de = lineTarget.e - polylineStart!!.e
+                val dn = lineTarget.n - polylineStart.n
+                val length = hypot(de, dn)
+                val angle = (Math.toDegrees(kotlin.math.atan2(dn, de)) + 360.0) % 360.0
+                val midX = (startScreen.x + lineTargetScreen.x) / 2f
+                val midY = (startScreen.y + lineTargetScreen.y) / 2f
+                val label = "L ${fmt(length)} m   ∠ ${String.format(Locale.US, "%.2f", angle)}°"
+                drawMapLabel(canvas, label, midX + 12f, midY - 16f)
+            } else {
+                drawMapLabel(canvas, "نقطه شروع را انتخاب کنید", targetScreen.x + 18f, targetScreen.y - 22f)
+            }
+            // Large, clear CAD cursor, offset from the fingertip by a fixed distance.
+            // Its screen position changes only by the same delta as the finger.
+            paint.color = Color.WHITE
+            paint.strokeWidth = 3.2f
+            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(19f), paint)
+            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(5f), paint)
+            canvas.drawLine(targetScreen.x - dpLocal(29f), targetScreen.y, targetScreen.x + dpLocal(29f), targetScreen.y, paint)
+            canvas.drawLine(targetScreen.x, targetScreen.y - dpLocal(29f), targetScreen.x, targetScreen.y + dpLocal(29f), paint)
+            // Small tether makes the fixed offset from the finger obvious.
+            paint.color = Color.LTGRAY
+            paint.strokeWidth = dpLocal(1.5f)
+            canvas.drawLine(fingerX, fingerY - dpLocal(5f), targetScreen.x, targetScreen.y + dpLocal(22f), paint)
+            canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
+            // If snapping is active, show a separate larger cyan target at the true snap location.
+            snapScreen?.let { sp ->
+                paint.color = Color.rgb(65, 245, 205)
+                paint.strokeWidth = 3f
+                canvas.drawCircle(sp.x, sp.y, dpLocal(13f), paint)
+                canvas.drawLine(sp.x-dpLocal(19f),sp.y,sp.x+dpLocal(19f),sp.y,paint)
+                canvas.drawLine(sp.x,sp.y-dpLocal(19f),sp.x,sp.y+dpLocal(19f),paint)
+            }
+        }
+
+        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && mode != Mode.POLYLINE && snapPreview != null) {
             val p = screen(snapPreview!!)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.5f
-            paint.color = Color.rgb(80, 245, 190)
-            canvas.drawCircle(p.x, p.y, 10f, paint)
-            canvas.drawLine(p.x - 15f, p.y, p.x + 15f, p.y, paint)
-            canvas.drawLine(p.x, p.y - 15f, p.x, p.y + 15f, paint)
+            paint.strokeWidth = 2.8f
+            paint.color = Color.rgb(65, 245, 205)
+            when (snapKind) {
+                "END", "NODE" -> canvas.drawRect(p.x-9f,p.y-9f,p.x+9f,p.y+9f,paint)
+                "MID" -> {
+                    val glyph=Path().apply { moveTo(p.x,p.y-11f); lineTo(p.x+11f,p.y); lineTo(p.x,p.y+11f); lineTo(p.x-11f,p.y); close() }
+                    canvas.drawPath(glyph,paint)
+                }
+                "INT" -> {
+                    canvas.drawCircle(p.x,p.y,11f,paint)
+                    canvas.drawLine(p.x-15f,p.y-15f,p.x+15f,p.y+15f,paint)
+                    canvas.drawLine(p.x-15f,p.y+15f,p.x+15f,p.y-15f,paint)
+                }
+                else -> canvas.drawCircle(p.x,p.y,10f,paint)
+            }
             paint.strokeWidth = 1.5f
-            canvas.drawLine(pointerX, pointerY - dpLocal(34f), p.x, p.y, paint)
-            canvas.drawCircle(pointerX, pointerY - dpLocal(42f), 8f, paint)
+            canvas.drawLine(p.x-17f,p.y,p.x+17f,p.y,paint)
+            canvas.drawLine(p.x,p.y-17f,p.x,p.y+17f,paint)
             paint.style = Paint.Style.FILL
+            val snapLabel = when(snapKind) { "END" -> "END"; "NODE" -> "NODE"; "MID" -> "MID"; "INT" -> "INT"; else -> "NEAREST" }
+            drawMapLabel(canvas,snapLabel,p.x+13f,p.y-15f)
         }
         if (mode == Mode.PASTE && pasteAnchor != null) {
             val target = world(pointerX, pointerY)
@@ -2266,6 +2344,19 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
+        // Persistent highlight shows exactly which point/vertex was last selected.
+        selectedVertex?.let { picked ->
+            val p = screen(picked)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 235, 70)
+            paint.strokeWidth = 3.5f
+            canvas.drawCircle(p.x, p.y, 16f, paint)
+            canvas.drawLine(p.x - 21f, p.y, p.x + 21f, p.y, paint)
+            canvas.drawLine(p.x, p.y - 21f, p.x, p.y + 21f, paint)
+            paint.style = Paint.Style.FILL
+            drawMapLabel(canvas, selectedPointId?.let { "انتخاب شد: $it" } ?: "رأس انتخاب‌شده", p.x + 18f, p.y - 20f)
+        }
+
         paint.color = Color.rgb(75, 220, 160)
         currentLine.forEach { v ->
             val pt = screen(v)
@@ -2312,6 +2403,13 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
+                if (mode == Mode.POLYLINE) {
+                    // Show the cursor immediately on entering a drawing gesture.
+                    val cx = cursorX(event.x); val cy = cursorY(event.y)
+                    snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
+                    polylinePreview = snapPreview ?: world(cx, cy)
+                    invalidate()
+                }
                 boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT
                 return true
             }
@@ -2322,8 +2420,17 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 pointerX = event.x
                 pointerY = event.y
-                snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
-                if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || snapPreview != null) invalidate()
+                val cx = cursorX(event.x)
+                val cy = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
+                snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
+                if (!snapEnabled) snapKind = ""
+                if (mode == Mode.POLYLINE) {
+                    // Fixed finger-to-cursor offset: cursor follows every finger movement
+                    // one-for-one; snapping is accepted only inside the small capture radius.
+                    polylinePreview = snapPreview ?: world(cx, cy)
+                    invalidate()
+                }
+                if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.POLYLINE || snapPreview != null) invalidate()
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
@@ -2342,6 +2449,12 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                pointerX = event.x
+                pointerY = event.y
+                // Re-evaluate at the actual release coordinate, not the last MOVE event.
+                val releaseX = cursorX(event.x)
+                val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
+                snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
                 if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -2391,10 +2504,15 @@ class PlotView(context: Context) : View(context) {
                 } else if (mode == Mode.ALIGN_PICK) {
                     // ALIGN follows the finger while aiming; release selects the point.
                     handleTap(event.x, event.y - dpLocal(48f))
+                } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
+                    // Commit exactly at the offset CAD cursor, not at the fingertip.
+                    handleTap(releaseX, releaseY)
                 } else if (!moved && !scaleDetector.isInProgress) {
                     handleTap(event.x, event.y)
                 }
                 snapPreview = null
+                snapKind = ""
+                polylinePreview = null
                 invalidate()
                 performClick()
                 return true
@@ -2404,18 +2522,27 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
-        val candidates = mutableListOf<Vertex>()
+        data class Candidate(val vertex: Vertex, val kind: String)
+        val candidates = mutableListOf<Candidate>()
         surveyPoints.forEach { p ->
             val e = p.e.toDoubleOrNull() ?: return@forEach
             val n = p.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Vertex(e, n, p.elev()))
+            candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
         }
         val allLines = finishedLines + listOf(currentLine)
         allLines.forEach { line ->
-            line.forEach { candidates.add(it) }
+            line.forEach { candidates.add(Candidate(it, "END")) }
             for (i in 0 until line.size - 1) {
                 val a = line[i]; val b = line[i + 1]
-                candidates.add(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0))
+                candidates.add(Candidate(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0), "MID"))
+                // Nearest point on each segment (orthogonal projection, clamped to segment).
+                val dx=b.e-a.e; val dy=b.n-a.n
+                val len2=dx*dx+dy*dy
+                if (len2 > 1e-18) {
+                    val raw=((world(x,y).e-a.e)*dx+(world(x,y).n-a.n)*dy)/len2
+                    val t=raw.coerceIn(0.0,1.0)
+                    candidates.add(Candidate(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)), "NEAR"))
+                }
             }
         }
         fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
@@ -2429,13 +2556,16 @@ class PlotView(context: Context) : View(context) {
         }
         val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
         for (i in segments.indices) for (j in i+1 until segments.size) {
-            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)?.let { candidates.add(it) }
+            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)
+                ?.let { candidates.add(Candidate(it, "INT")) }
         }
-        return candidates.mapNotNull { v ->
-            val p = screen(v)
+        val best = candidates.mapNotNull { candidate ->
+            val p = screen(candidate.vertex)
             val d = hypot(p.x-x, p.y-y)
-            if (d <= 44f) v to d else null
-        }.minByOrNull { it.second }?.first
+            if (d <= dpLocal(22f)) Triple(candidate.vertex, d, candidate.kind) else null
+        }.minByOrNull { it.second }
+        snapKind = best?.third ?: ""
+        return best?.first
     }
 
     private fun handleTap(x: Float, y: Float) {
@@ -2463,16 +2593,18 @@ class PlotView(context: Context) : View(context) {
                 point?.let { onPointTap?.invoke(it) }
             }
             Mode.POLYLINE -> {
-                val point = snapped ?: surveyPoints.mapNotNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
-                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
-                    val pt = screen(Vertex(e, n))
-                    val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= 48f) p to d else null
-                }.minByOrNull { it.second }?.first
-                if (snappedVertex != null) onPolylineTap?.invoke(snappedVertex)
-                else if (point != null) onPolylineTap?.invoke(Vertex(point.east(), point.north(), point.elev()))
-                else onPolylineTap?.invoke(world(x, y))
+                // In polyline mode, accept only the explicit snap resolver result.
+                // Never use the wider generic tap radius here: that caused cursor jumps
+                // to unrelated DXF points when the user was aiming elsewhere.
+                val picked = snappedVertex ?: world(x, y)
+                selectedVertex = picked
+                selectedPointId = surveyPoints.firstOrNull { p ->
+                    val e = p.e.toDoubleOrNull() ?: return@firstOrNull false
+                    val n = p.n.toDoubleOrNull() ?: return@firstOrNull false
+                    abs(e - picked.e) <= 0.001 && abs(n - picked.n) <= 0.001
+                }?.id
+                onPolylineTap?.invoke(picked)
+                invalidate()
             }
             Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
