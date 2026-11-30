@@ -626,9 +626,23 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
+        status.text = "در حال خواندن و پردازش DXF در پس‌زمینه..."
+        thread(name = "dxf-import") {
+            try {
+                importDxfWorker(uri)
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "خطا در ورود DXF: ${e.message ?: "فایل نامعتبر است"}"
+                }
+            }
+        }
+    }
+
+    private fun importDxfWorker(uri: Uri) {
         val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw Exception("فایل DXF خوانده نشد.")
         if (bytes.size < 10) throw Exception("فایل DXF خالی یا ناقص است.")
+        if (bytes.size > 80L * 1024L * 1024L) throw Exception("حجم فایل بیشتر از ۸۰ مگابایت است؛ لطفاً نقشه را در چند بخش وارد کن.")
         val utf = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
         val source = if (utf.count { it == '\uFFFD' } > 3) String(bytes, java.nio.charset.Charset.forName("windows-1256")) else utf
         val rows = source.replace("\r", "").lines()
@@ -795,12 +809,14 @@ class MainActivity : Activity() {
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
-        points.addAll(importedPoints)
-        lines.addAll(importedLines)
-        persistPoints()
-        refresh()
-        plot.resetView()
-        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        runOnUiThread {
+            points.addAll(importedPoints)
+            lines.addAll(importedLines)
+            persistPoints()
+            refresh()
+            plot.resetView()
+            status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        }
     }
 
     private var gpsWebView: WebView? = null
@@ -2236,7 +2252,7 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && mode != Mode.POLYLINE && snapPreview != null) {
+        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.POLYLINE && snapPreview != null) {
             val p = screen(snapPreview!!)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.8f
@@ -2277,24 +2293,30 @@ class PlotView(context: Context) : View(context) {
             }
             pastePreviewPoints.forEach { v -> val p=screen(Vertex(v.e+de,v.n+dn,v.h)); canvas.drawCircle(p.x,p.y,7f,paint) }
         }
-        if (mode == Mode.ALIGN_PICK && alignRubberAnchor != null) {
-            val anchor = screen(alignRubberAnchor!!)
+        if (mode == Mode.ALIGN_PICK) {
+            val cursorScreenX = cursorX(pointerX)
+            val cursorScreenY = cursorY(pointerY)
+            val anchor = alignRubberAnchor?.let { screen(it) }
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.5f
+            paint.strokeWidth = 2.8f
             paint.color = Color.rgb(255, 220, 70)
             paint.pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
-            val cursorY = pointerY - dpLocal(48f)
-            canvas.drawLine(anchor.x, anchor.y, pointerX, cursorY, paint)
+            if (anchor != null) canvas.drawLine(anchor.x, anchor.y, cursorScreenX, cursorScreenY, paint)
             paint.pathEffect = null
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 3f
-            canvas.drawCircle(pointerX, cursorY, dpLocal(13f), paint)
-            canvas.drawLine(pointerX-dpLocal(19f),cursorY,pointerX+dpLocal(19f),cursorY,paint)
-            canvas.drawLine(pointerX,cursorY-dpLocal(19f),pointerX,cursorY+dpLocal(19f),paint)
+            paint.strokeWidth = 3.2f
+            paint.color = Color.WHITE
+            canvas.drawCircle(cursorScreenX, cursorScreenY, dpLocal(19f), paint)
+            canvas.drawCircle(cursorScreenX, cursorScreenY, dpLocal(5f), paint)
+            canvas.drawLine(cursorScreenX-dpLocal(29f),cursorScreenY,cursorScreenX+dpLocal(29f),cursorScreenY,paint)
+            canvas.drawLine(cursorScreenX,cursorScreenY-dpLocal(29f),cursorScreenX,cursorScreenY+dpLocal(29f),paint)
+            paint.color = Color.LTGRAY
+            paint.strokeWidth = 1.8f
+            canvas.drawLine(pointerX, pointerY, cursorScreenX, cursorScreenY + dpLocal(19f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.WHITE
-            paint.textSize = dpLocal(25f)
-            canvas.drawText("⌖", pointerX-dpLocal(9f), cursorY+dpLocal(8f), paint)
+            paint.textSize = dpLocal(22f)
+            canvas.drawText("⌖", cursorScreenX-dpLocal(8f), cursorScreenY+dpLocal(8f), paint)
         }
 
         if (boxSelecting || ((mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) && moved)) {
@@ -2403,11 +2425,16 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
-                if (mode == Mode.POLYLINE) {
-                    // Show the cursor immediately on entering a drawing gesture.
+                if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) {
+                    // Initialize the offset cursor and point capture as soon as the gesture starts.
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
-                    snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
-                    polylinePreview = snapPreview ?: world(cx, cy)
+                    if (mode == Mode.ALIGN_PICK) {
+                        val point = findAlignPoint(cx, cy)
+                        snapPreview = point?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    } else {
+                        snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
+                        polylinePreview = snapPreview ?: world(cx, cy)
+                    }
                     invalidate()
                 }
                 boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT
@@ -2421,9 +2448,12 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 val cx = cursorX(event.x)
-                val cy = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
-                snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
-                if (!snapEnabled) snapKind = ""
+                val cy = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
+                snapPreview = when (mode) {
+                    Mode.ALIGN_PICK -> findAlignPoint(cx, cy)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    else -> if (snapEnabled) findSnapVertex(cx, cy) else null
+                }
+                if (!snapEnabled && mode != Mode.ALIGN_PICK) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
@@ -2453,8 +2483,11 @@ class PlotView(context: Context) : View(context) {
                 pointerY = event.y
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
-                val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
-                snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
+                val releaseY = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
+                snapPreview = when (mode) {
+                    Mode.ALIGN_PICK -> findAlignPoint(releaseX, releaseY)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    else -> if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
+                }
                 if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -2502,8 +2535,8 @@ class PlotView(context: Context) : View(context) {
                     val dy = event.y - boxStartY
                     onMoveGroup?.invoke((dx / (baseScale * zoom)).toDouble(), (-dy / (baseScale * zoom)).toDouble())
                 } else if (mode == Mode.ALIGN_PICK) {
-                    // ALIGN follows the finger while aiming; release selects the point.
-                    handleTap(event.x, event.y - dpLocal(48f))
+                    // Same offset cursor and release coordinate as CAD polyline drafting.
+                    handleTap(releaseX, releaseY)
                 } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
                     // Commit exactly at the offset CAD cursor, not at the fingertip.
                     handleTap(releaseX, releaseY)
@@ -2568,6 +2601,16 @@ class PlotView(context: Context) : View(context) {
         return best?.first
     }
 
+    private fun findAlignPoint(x: Float, y: Float): SurveyPoint? {
+        return surveyPoints.mapNotNull { point ->
+            val e = point.e.toDoubleOrNull() ?: return@mapNotNull null
+            val n = point.n.toDoubleOrNull() ?: return@mapNotNull null
+            val screenPoint = screen(Vertex(e, n))
+            val distance = hypot(screenPoint.x - x, screenPoint.y - y)
+            if (distance <= dpLocal(28f)) point to distance else null
+        }.minByOrNull { it.second }?.first
+    }
+
     private fun handleTap(x: Float, y: Float) {
         // Snap to the nearest surveyed point within 36 screen pixels.
         val snappedVertex = if (snapEnabled) findSnapVertex(x, y) else null
@@ -2609,14 +2652,9 @@ class PlotView(context: Context) : View(context) {
             Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
-                val point = surveyPoints.mapNotNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
-                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
-                    val pt = screen(Vertex(e, n))
-                    val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= dpLocal(82f)) p to d else null
-                }.minByOrNull { it.second }?.first
-                point?.let { onAlignPointTap?.invoke(it) }
+                // ALIGN only captures actual survey points, never an arbitrary line vertex.
+                // Keep the capture radius tight so a distant point cannot be selected accidentally.
+                findAlignPoint(x, y)?.let { onAlignPointTap?.invoke(it) }
             }
             Mode.FREE -> {
                 if (snappedVertex != null) {
