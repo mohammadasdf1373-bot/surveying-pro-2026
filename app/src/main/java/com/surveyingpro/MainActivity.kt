@@ -239,12 +239,22 @@ class MainActivity : Activity() {
         val leftDirection = directionPicker("جهت شیب عرضی سمت چپ")
         val rightDirection = directionPicker("جهت شیب عرضی سمت راست")
 
+        // محدود کردن ارتفاع بخش ورودی تا دکمه‌های پایین پنجره از صفحه بیرون نروند.
+        val surfaceScroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(layout)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.48f).toInt()
+            )
+        }
+
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("تعریف سطح طراحی سه‌بعدی")
             .setMessage("درصد و جهت شیب عرضی هر طرف را جداگانه انتخاب کن. جهت صعودی یا نزولی از محور به سمت بیرون تعریف می‌شود.")
-            .setView(ScrollView(this).apply { addView(layout) })
+            .setView(surfaceScroll)
             .setNegativeButton("انصراف", null)
-            .setPositiveButton("ذخیره سطح", null)
+            .setPositiveButton("تأیید و ساخت سطح", null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
