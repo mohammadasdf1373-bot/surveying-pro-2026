@@ -1920,6 +1920,10 @@ class PlotView(context: Context) : View(context) {
     var onMoveGroup: ((Double, Double) -> Unit)? = null
     private var pointerX = 0f
     private var pointerY = 0f
+    // Cursor is deliberately offset above the finger, like CAD touch drafting.
+    private val cursorOffsetY get() = dpLocal(58f)
+    private fun cursorX(x: Float) = x
+    private fun cursorY(y: Float) = (y - cursorOffsetY).coerceIn(dpLocal(8f), height - dpLocal(8f))
     private var snapPreview: Vertex? = null
     private var snapKind: String = ""
     // Live rubber-band preview while drawing a polyline.
@@ -2186,7 +2190,7 @@ class PlotView(context: Context) : View(context) {
             // from any snapped world coordinate, preventing visual jumps.
             val fingerX = pointerX
             val fingerY = pointerY
-            val targetScreen = PointF(fingerX, fingerY)
+            val targetScreen = PointF(cursorX(fingerX), cursorY(fingerY))
             val snapScreen = snapPreview?.let { screen(it) }
             val lineTargetScreen = snapScreen ?: targetScreen
             val startScreen = polylineStart?.let { screen(it) }
@@ -2209,13 +2213,19 @@ class PlotView(context: Context) : View(context) {
             } else {
                 drawMapLabel(canvas, "نقطه شروع را انتخاب کنید", targetScreen.x + 18f, targetScreen.y - 22f)
             }
-            // Large, stable cursor centered exactly under the finger.
+            // Large, clear CAD cursor, offset from the fingertip by a fixed distance.
+            // Its screen position changes only by the same delta as the finger.
             paint.color = Color.WHITE
-            paint.strokeWidth = 2.8f
-            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(15f), paint)
-            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(4f), paint)
-            canvas.drawLine(targetScreen.x - dpLocal(23f), targetScreen.y, targetScreen.x + dpLocal(23f), targetScreen.y, paint)
-            canvas.drawLine(targetScreen.x, targetScreen.y - dpLocal(23f), targetScreen.x, targetScreen.y + dpLocal(23f), paint)
+            paint.strokeWidth = 3.2f
+            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(19f), paint)
+            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(5f), paint)
+            canvas.drawLine(targetScreen.x - dpLocal(29f), targetScreen.y, targetScreen.x + dpLocal(29f), targetScreen.y, paint)
+            canvas.drawLine(targetScreen.x, targetScreen.y - dpLocal(29f), targetScreen.x, targetScreen.y + dpLocal(29f), paint)
+            // Small tether makes the fixed offset from the finger obvious.
+            paint.color = Color.LTGRAY
+            paint.strokeWidth = dpLocal(1.5f)
+            canvas.drawLine(fingerX, fingerY - dpLocal(5f), targetScreen.x, targetScreen.y + dpLocal(22f), paint)
+            canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
             // If snapping is active, show a separate larger cyan target at the true snap location.
             snapScreen?.let { sp ->
                 paint.color = Color.rgb(65, 245, 205)
@@ -2395,8 +2405,9 @@ class PlotView(context: Context) : View(context) {
                 moved = false
                 if (mode == Mode.POLYLINE) {
                     // Show the cursor immediately on entering a drawing gesture.
-                    snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
-                    polylinePreview = snapPreview ?: world(event.x, event.y)
+                    val cx = cursorX(event.x); val cy = cursorY(event.y)
+                    snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
+                    polylinePreview = snapPreview ?: world(cx, cy)
                     invalidate()
                 }
                 boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT
@@ -2409,12 +2420,14 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 pointerX = event.x
                 pointerY = event.y
-                snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
+                val cx = cursorX(event.x)
+                val cy = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
+                snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
                 if (!snapEnabled) snapKind = ""
                 if (mode == Mode.POLYLINE) {
-                    // Keep the drawing cursor tied to the finger. Snapping is a separate,
-                    // small-radius target and must never pull the cursor across the canvas.
-                    polylinePreview = snapPreview ?: world(event.x, event.y)
+                    // Fixed finger-to-cursor offset: cursor follows every finger movement
+                    // one-for-one; snapping is accepted only inside the small capture radius.
+                    polylinePreview = snapPreview ?: world(cx, cy)
                     invalidate()
                 }
                 if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.POLYLINE || snapPreview != null) invalidate()
@@ -2439,7 +2452,9 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
-                snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
+                val releaseX = cursorX(event.x)
+                val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
+                snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
                 if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -2490,9 +2505,8 @@ class PlotView(context: Context) : View(context) {
                     // ALIGN follows the finger while aiming; release selects the point.
                     handleTap(event.x, event.y - dpLocal(48f))
                 } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
-                    // In polyline mode, dragging previews the next segment;
-                    // lifting the finger commits its endpoint (FastDWG-style).
-                    handleTap(event.x, event.y)
+                    // Commit exactly at the offset CAD cursor, not at the fingertip.
+                    handleTap(releaseX, releaseY)
                 } else if (!moved && !scaleDetector.isInProgress) {
                     handleTap(event.x, event.y)
                 }
@@ -2548,7 +2562,7 @@ class PlotView(context: Context) : View(context) {
         val best = candidates.mapNotNull { candidate ->
             val p = screen(candidate.vertex)
             val d = hypot(p.x-x, p.y-y)
-            if (d <= dpLocal(18f)) Triple(candidate.vertex, d, candidate.kind) else null
+            if (d <= dpLocal(22f)) Triple(candidate.vertex, d, candidate.kind) else null
         }.minByOrNull { it.second }
         snapKind = best?.third ?: ""
         return best?.first
