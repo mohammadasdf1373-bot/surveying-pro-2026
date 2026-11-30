@@ -208,6 +208,11 @@ class MainActivity : Activity() {
                 plot.mode = PlotView.Mode.POINTS
                 status.text = "حالت انتخاب نقاط فعال است."
             },
+            "حذف نقطه" to {
+                drawMode = DrawMode.POINTS
+                plot.mode = PlotView.Mode.DELETE_POINT
+                status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
+            },
             "نمایش همه" to { plot.fitToDataPublic() },
             "Snap روشن/خاموش" to {
                 snapEnabled = !snapEnabled
@@ -252,7 +257,11 @@ class MainActivity : Activity() {
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
         plot.onPointTap = { point ->
-            if (drawMode == DrawMode.POINTS) addVertex(Vertex(point.east(), point.north(), point.elev()))
+            if (plot.mode == PlotView.Mode.DELETE_POINT) {
+                confirmDeletePoint(point)
+            } else if (drawMode == DrawMode.POINTS) {
+                addVertex(Vertex(point.east(), point.north(), point.elev()))
+            }
         }
         plot.onFreeTap = { vertex ->
             if (drawMode == DrawMode.FREE) addVertex(vertex)
@@ -840,6 +849,38 @@ class MainActivity : Activity() {
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
     }
 
+    private fun confirmDeletePoint(point: SurveyPoint) {
+        val pointIndex = points.indexOfFirst { it === point }.let { index ->
+            if (index >= 0) index else points.indexOf(point)
+        }
+        if (pointIndex < 0) {
+            status.text = "نقطه موردنظر دیگر در فهرست وجود ندارد."
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("حذف نقطه")
+            .setMessage("آیا نقطه «${point.id}» حذف شود؟\nاین عملیات فقط همین نقطه را از فهرست و نقشه حذف می‌کند.")
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("حذف") { _, _ ->
+                val currentIndex = points.indexOfFirst { it === point }.let { index ->
+                    if (index >= 0) index else points.indexOf(point)
+                }
+                if (currentIndex >= 0) {
+                    points.removeAt(currentIndex)
+                    persistPoints()
+                    pointList.text = points.takeLast(80).joinToString("\\n") {
+                        "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" +
+                            if (it.description.isNotBlank()) " | ${it.description}" else ""
+                    }
+                    plot.setData(points, lines, activeLine, designSurface)
+                    status.text = "نقطه ${point.id} حذف شد؛ سایر نقاط و خطوط حفظ شدند."
+                }
+                plot.mode = PlotView.Mode.POINTS
+            }
+            .setOnCancelListener { plot.mode = PlotView.Mode.POINTS }
+            .show()
+    }
+
     private fun formatMeters(value: Double): String = String.format(Locale.US, "%.3f", value)
 
     private fun makeCsv(): String {
@@ -1179,7 +1220,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE }
+    enum class Mode { POINTS, FREE, DELETE_POINT }
     var mode = Mode.POINTS
     var snapEnabled = true
     var onPointTap: ((SurveyPoint) -> Unit)? = null
@@ -1512,6 +1553,16 @@ class PlotView(context: Context) : View(context) {
                 } else {
                     onFreeTap?.invoke(world(x, y))
                 }
+            }
+            Mode.DELETE_POINT -> {
+                val point = snapped ?: surveyPoints.mapNotNull { p ->
+                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
+                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
+                    val pt = screen(Vertex(e, n))
+                    val d = hypot(pt.x - x, pt.y - y)
+                    if (d <= 48f) p to d else null
+                }.minByOrNull { it.second }?.first
+                point?.let { onPointTap?.invoke(it) }
             }
         }
     }
