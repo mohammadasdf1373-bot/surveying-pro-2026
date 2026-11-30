@@ -1089,7 +1089,7 @@ class MainActivity : Activity() {
             .trim()
 
         val words = mutableMapOf<Int, String>()
-        val wordRegex = Regex("""(?:^|[\s*])\*?(11|21|22|31|71|81|82|83)[A-Z0-9.]*?([+\-])(\d+)""")
+        val wordRegex = Regex("""(?:^|[\s*])\*?(11|21|22|31|71|81|82|83)[A-Z0-9.]*?([+\-])([^\s*]+)""")
         wordRegex.findAll(recordText).forEach { match ->
             val code = match.groupValues[1].toIntOrNull() ?: return@forEach
             val sign = if (match.groupValues[2] == "-") "-" else ""
