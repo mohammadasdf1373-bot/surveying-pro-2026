@@ -1079,7 +1079,7 @@ class MainActivity : Activity() {
                 val sinA = sin(angle)
                 fun transform(v: Vertex): Vertex {
                     val dx = v.e - a.east()
-                    val dy = v.north() - a.north()
+                    val dy = v.n - a.north()
                     return Vertex(
                         ta.east() + dx * cosA - dy * sinA,
                         ta.north() + dx * sinA + dy * cosA,
