@@ -289,6 +289,7 @@ class MainActivity : Activity() {
         ))
         category("فایل", Color.rgb(133, 91, 42), listOf(
             "Copy گروه" to { copyDrawingSelection() },
+            "Move گروه" to { startMoveSelectedGroup() },
             "Paste" to { startPaste(false) },
             "Paste to Original Coordinates" to { startPaste(true) },
             "نمایش طول قطعات" to {
@@ -309,7 +310,7 @@ class MainActivity : Activity() {
             "ساخت گروه برداشت" to { selectAlignmentGroup() },
             "انتخاب گروه با کادر" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر سبز را دور نقاط و هر بخشی از پلی‌لاین‌های برداشت بکش؛ کل پلی‌لاین انتخاب‌شده یکجا جابه‌جا می‌شود."
+                status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
             },
             "اجرای ALIGN" to { alignSelectedGroup() },
             "لغو انتخاب گروه" to {
@@ -339,6 +340,7 @@ class MainActivity : Activity() {
             if (plot.mode == PlotView.Mode.POLYLINE) addVertex(vertex)
         }
         plot.onGroupBoxSelected = { selection ->
+            val wasCopySelection = plot.mode == PlotView.Mode.COPY_SELECT
             alignmentGroupIndices.clear()
             alignmentGroupIndices.addAll(selection.pointIndices)
             alignmentGroupLineIndices.clear()
@@ -347,9 +349,10 @@ class MainActivity : Activity() {
             persistAlignmentGroup()
             plot.mode = PlotView.Mode.POINTS
             val lineCount = alignmentGroupLineIndices.size + if (alignmentGroupIncludesActiveLine) 1 else 0
-            status.text = if (alignmentGroupIndices.size >= 2) "گروه ALIGN خودکار ساخته شد: ${alignmentGroupIndices.size} نقطه و ${lineCount} پلی‌لاین کامل."
-                else "کادر ${alignmentGroupIndices.size} نقطه و ${lineCount} پلی‌لاین را یافت؛ برای ALIGN حداقل دو نقطه برداشت لازم است."
+            if (wasCopySelection) captureDrawingSelection()
+            else status.text = "گروه انتخاب شد: ${alignmentGroupIndices.size} نقطه و ${lineCount} پلی‌لاین. برای جابه‌جایی «Move گروه» را بزن."
         }
+        plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1320,6 +1323,11 @@ class MainActivity : Activity() {
     }
 
     private fun copyDrawingSelection() {
+        plot.mode = PlotView.Mode.COPY_SELECT
+        status.text = "محدوده کپی را با کشیدن کادر روی نقشه مشخص کن؛ پس‌زمینه ثابت می‌ماند."
+    }
+
+    private fun captureDrawingSelection() {
         val selectedPoints = alignmentGroupIndices.filter { it in points.indices }.map { points[it] }
         val selectedLines = alignmentGroupLineIndices.filter { it in lines.indices }.map { lines[it].toList() }
         val selectedActive = if (alignmentGroupIncludesActiveLine && activeLine.size >= 2) listOf(activeLine.toList()) else emptyList()
@@ -1332,6 +1340,39 @@ class MainActivity : Activity() {
         clipboardAnchor = selectedPoints.firstOrNull()?.let { Vertex(it.east(), it.north(), it.elev()) }
             ?: clipboardLines.firstOrNull()?.firstOrNull()
         status.text = "گروه کپی شد: ${clipboardPoints.size} نقطه و ${clipboardLines.size} خط/پلی‌لاین."
+    }
+
+    private fun startMoveSelectedGroup() {
+        val hasPoints = alignmentGroupIndices.any { it in points.indices }
+        val hasLines = alignmentGroupLineIndices.any { it in lines.indices } ||
+            (alignmentGroupIncludesActiveLine && activeLine.isNotEmpty())
+        if (!hasPoints && !hasLines) {
+            status.text = "ابتدا با «انتخاب گروه با کادر» محدوده موردنظر را انتخاب کن."
+            return
+        }
+        plot.mode = PlotView.Mode.MOVE_GROUP
+        status.text = "MOVE فعال است؛ انگشت را روی نقشه بکش و در محل جدید رها کن. فقط گروه انتخاب‌شده حرکت می‌کند."
+    }
+
+    private fun moveSelectedGroupBy(de: Double, dn: Double) {
+        if (abs(de) < 1e-12 && abs(dn) < 1e-12) { plot.mode = PlotView.Mode.POINTS; return }
+        alignmentGroupIndices.filter { it in points.indices }.forEach { index ->
+            val p = points[index]
+            points[index] = p.copy(e = (p.east() + de).toString(), n = (p.north() + dn).toString())
+        }
+        alignmentGroupLineIndices.filter { it in lines.indices }.forEach { index ->
+            lines[index].indices.forEach { i ->
+                val v = lines[index][i]
+                lines[index][i] = v.copy(e = v.e + de, n = v.n + dn)
+            }
+        }
+        if (alignmentGroupIncludesActiveLine) activeLine.indices.forEach { i ->
+            val v = activeLine[i]
+            activeLine[i] = v.copy(e = v.e + de, n = v.n + dn)
+        }
+        plot.mode = PlotView.Mode.POINTS
+        persistPoints(); persistDrawings(); refresh()
+        status.text = "MOVE انجام شد؛ فقط گروه انتخاب‌شده جابه‌جا شد و پس‌زمینه ثابت ماند."
     }
 
     private fun startPaste(originalCoordinates: Boolean) {
@@ -1860,7 +1901,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, ALIGN_PICK, PASTE }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE }
     var mode = Mode.POINTS
     var snapEnabled = true
     var showSegmentLengths = false
@@ -1874,6 +1915,7 @@ class PlotView(context: Context) : View(context) {
     var pastePreviewLines: List<List<Vertex>> = emptyList()
     var pasteAnchor: Vertex? = null
     var onPasteTap: ((Vertex) -> Unit)? = null
+    var onMoveGroup: ((Double, Double) -> Unit)? = null
     private var pointerX = 0f
     private var pointerY = 0f
     private var snapPreview: Vertex? = null
@@ -1896,6 +1938,7 @@ class PlotView(context: Context) : View(context) {
     private var lastY = 0f
     private var moved = false
     private var downTime = 0L
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var boxSelecting = false
     private var boxStartX = 0f
     private var boxStartY = 0f
@@ -2162,16 +2205,21 @@ class PlotView(context: Context) : View(context) {
             paint.strokeWidth = 2.5f
             paint.color = Color.rgb(255, 220, 70)
             paint.pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
-            canvas.drawLine(anchor.x, anchor.y, pointerX, pointerY, paint)
+            val cursorY = pointerY - dpLocal(48f)
+            canvas.drawLine(anchor.x, anchor.y, pointerX, cursorY, paint)
             paint.pathEffect = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 3f
+            canvas.drawCircle(pointerX, cursorY, dpLocal(13f), paint)
+            canvas.drawLine(pointerX-dpLocal(19f),cursorY,pointerX+dpLocal(19f),cursorY,paint)
+            canvas.drawLine(pointerX,cursorY-dpLocal(19f),pointerX,cursorY+dpLocal(19f),paint)
             paint.style = Paint.Style.FILL
-            canvas.drawCircle(pointerX, pointerY - dpLocal(42f), 8f, paint)
             paint.color = Color.WHITE
-            paint.textSize = 25f
-            canvas.drawText("⌖", pointerX - 8f, pointerY - dpLocal(38f), paint)
+            paint.textSize = dpLocal(25f)
+            canvas.drawText("⌖", pointerX-dpLocal(9f), cursorY+dpLocal(8f), paint)
         }
 
-        if (boxSelecting || (mode == Mode.SELECT_GROUP && moved)) {
+        if (boxSelecting || ((mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) && moved)) {
             val left = min(boxStartX, boxEndX)
             val top = min(boxStartY, boxEndY)
             val right = max(boxStartX, boxEndX)
@@ -2264,7 +2312,7 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
-                boxSelecting = mode == Mode.SELECT_GROUP
+                boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -2279,24 +2327,22 @@ class PlotView(context: Context) : View(context) {
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
-                    if (abs(dx) > 2f || abs(dy) > 2f) moved = true
-                    if (mode == Mode.SELECT_GROUP) {
-                        boxEndX = event.x
-                        boxEndY = event.y
+                    if (abs(event.x - boxStartX) > touchSlop || abs(event.y - boxStartY) > touchSlop) moved = true
+                    if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
+                        boxEndX = event.x; boxEndY = event.y
                         boxSelecting = true
                         invalidate()
-                    } else if (moved) {
-                        panX += dx
-                        panY += dy
+                    } else if (mode == Mode.POINTS && moved) {
+                        panX += dx; panY += dy
                         invalidate()
-                    }
+                    } else if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.MOVE_GROUP) invalidate()
                     lastX = event.x
                     lastY = event.y
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (mode == Mode.SELECT_GROUP) {
+                if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
@@ -2337,8 +2383,15 @@ class PlotView(context: Context) : View(context) {
                     boxSelecting = false
                     invalidate()
                     onGroupBoxSelected?.invoke(AlignGroupSelection(selectedPoints, selectedLines, includeActive))
-                } else if (mode == Mode.PASTE) handleTap(event.x, event.y)
-                else if (!moved && !scaleDetector.isInProgress) handleTap(event.x, event.y)
+                } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
+                else if (mode == Mode.MOVE_GROUP) {
+                    val dx = event.x - boxStartX
+                    val dy = event.y - boxStartY
+                    onMoveGroup?.invoke(dx / (baseScale * zoom), -dy / (baseScale * zoom))
+                } else if (!moved && !scaleDetector.isInProgress) {
+                    val tapY = if (mode == Mode.ALIGN_PICK) event.y - dpLocal(48f) else event.y
+                    handleTap(event.x, tapY)
+                }
                 snapPreview = null
                 invalidate()
                 performClick()
@@ -2419,7 +2472,7 @@ class PlotView(context: Context) : View(context) {
                 else if (point != null) onPolylineTap?.invoke(Vertex(point.east(), point.north(), point.elev()))
                 else onPolylineTap?.invoke(world(x, y))
             }
-            Mode.SELECT_GROUP -> Unit
+            Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
                 val point = surveyPoints.mapNotNull { p ->
@@ -2427,7 +2480,7 @@ class PlotView(context: Context) : View(context) {
                     val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
                     val pt = screen(Vertex(e, n))
                     val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= 52f) p to d else null
+                    if (d <= dpLocal(82f)) p to d else null
                 }.minByOrNull { it.second }?.first
                 point?.let { onAlignPointTap?.invoke(it) }
             }
