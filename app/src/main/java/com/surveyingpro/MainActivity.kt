@@ -32,7 +32,8 @@ data class SurveyPoint(
     val n: String,
     val h: String,
     val raw: String,
-    val description: String = ""
+    val description: String = "",
+    val color: Int = Color.rgb(255, 171, 64)
 ) {
     // مقادیر Wordهای مختصات در این قالب GSI بر حسب میلی‌متر ذخیره شده‌اند.
     // برای محاسبات نقشه و DXF به متر تبدیل می‌شوند؛ رشته خام در e/n/h حفظ می‌شود.
@@ -41,7 +42,7 @@ data class SurveyPoint(
     fun elev() = h.toDoubleOrNull() ?: 0.0
 }
 
-data class Vertex(val e: Double, val n: Double, val h: Double = 0.0)
+data class Vertex(val e: Double, val n: Double, val h: Double = 0.0, val color: Int = Color.rgb(52, 164, 255))
 
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
@@ -312,6 +313,10 @@ class MainActivity : Activity() {
                 plot.mode = PlotView.Mode.SELECT_GROUP
                 status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
             },
+            "تغییر رنگ" to {
+                plot.mode = PlotView.Mode.COLOR_SELECT
+                status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
+            },
             "اجرای ALIGN" to { alignSelectedGroup() },
             "لغو انتخاب گروه" to {
                 alignmentGroupIndices.clear()
@@ -341,6 +346,7 @@ class MainActivity : Activity() {
         }
         plot.onGroupBoxSelected = { selection ->
             val wasCopySelection = plot.mode == PlotView.Mode.COPY_SELECT
+            val wasColorSelection = plot.mode == PlotView.Mode.COLOR_SELECT
             alignmentGroupIndices.clear()
             alignmentGroupIndices.addAll(selection.pointIndices)
             alignmentGroupLineIndices.clear()
@@ -350,6 +356,7 @@ class MainActivity : Activity() {
             plot.mode = PlotView.Mode.POINTS
             val lineCount = alignmentGroupLineIndices.size + if (alignmentGroupIncludesActiveLine) 1 else 0
             if (wasCopySelection) captureDrawingSelection()
+            else if (wasColorSelection) chooseGroupColor()
             else status.text = "گروه انتخاب شد: ${alignmentGroupIndices.size} نقطه و ${lineCount} پلی‌لاین. برای جابه‌جایی «Move گروه» را بزن."
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
@@ -385,6 +392,36 @@ class MainActivity : Activity() {
         }
         registerReceiver(usbDataReceiver, usbFilter)
         usbReceiverRegistered = true
+    }
+
+    private fun chooseGroupColor() {
+        val names = arrayOf("قرمز", "سبز", "آبی", "صورتی")
+        val colors = intArrayOf(
+            Color.rgb(229, 57, 53),
+            Color.rgb(67, 160, 71),
+            Color.rgb(30, 136, 229),
+            Color.rgb(236, 64, 122)
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("انتخاب رنگ گروه")
+            .setItems(names) { _, which -> applyColorToSelectedGroup(colors[which], names[which]) }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun applyColorToSelectedGroup(color: Int, colorName: String) {
+        alignmentGroupIndices.forEach { index ->
+            if (index in points.indices) points[index] = points[index].copy(color = color)
+        }
+        alignmentGroupLineIndices.forEach { index ->
+            if (index in lines.indices) lines[index] = lines[index].map { it.copy(color = color) }.toMutableList()
+        }
+        if (alignmentGroupIncludesActiveLine) {
+            activeLine.indices.forEach { index -> activeLine[index] = activeLine[index].copy(color = color) }
+        }
+        persistDrawings()
+        plot.setData(points, lines, activeLine, designSurface)
+        status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${alignmentGroupIndices.size} نقطه و ${alignmentGroupLineIndices.size + (alignmentGroupIncludesActiveLine ? 1 : 0)} پلی‌لاین."
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -1107,10 +1144,10 @@ class MainActivity : Activity() {
             val pa = JSONArray()
             doc.points.forEach { p -> pa.put(JSONObject().apply {
                 put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h)
-                put("raw", p.raw); put("description", p.description)
+                put("raw", p.raw); put("description", p.description); put("color", p.color)
             }) }
             obj.put("points", pa)
-            fun vertexJson(v: Vertex) = JSONObject().apply { put("e",v.e); put("n",v.n); put("h",v.h) }
+            fun vertexJson(v: Vertex) = JSONObject().apply { put("e",v.e); put("n",v.n); put("h",v.h); put("color",v.color) }
             val la = JSONArray()
             doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
             obj.put("lines", la)
@@ -1153,9 +1190,9 @@ class MainActivity : Activity() {
                 for (j in 0 until pa.length()) {
                     val p = pa.getJSONObject(j)
                     doc.points.add(SurveyPoint(p.optString("id"),p.optString("e"),p.optString("n"),
-                        p.optString("h"),p.optString("raw"),p.optString("description")))
+                        p.optString("h"),p.optString("raw"),p.optString("description"),p.optInt("color", Color.rgb(255,171,64))))
                 }
-                fun readVertex(v: JSONObject) = Vertex(v.optDouble("e"),v.optDouble("n"),v.optDouble("h"))
+                fun readVertex(v: JSONObject) = Vertex(v.optDouble("e"),v.optDouble("n"),v.optDouble("h"),v.optInt("color", Color.rgb(52,164,255)))
                 val la = obj.optJSONArray("lines") ?: JSONArray()
                 for (j in 0 until la.length()) {
                     val arr = la.optJSONArray(j) ?: JSONArray()
@@ -1903,7 +1940,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE }
     var mode = Mode.POINTS
     var snapEnabled = true
     var showSegmentLengths = false
@@ -2154,7 +2191,7 @@ class PlotView(context: Context) : View(context) {
                 // Always render imported lines and polylines as outlines.
                 // Labels use FILL, so restore STROKE before each new path.
                 paint.style = Paint.Style.STROKE
-                paint.color = Color.rgb(52, 164, 255)
+                paint.color = line.first().color
                 paint.strokeWidth = 3f
                 paint.pathEffect = null
                 val path = Path()
@@ -2321,12 +2358,12 @@ class PlotView(context: Context) : View(context) {
             // موقعیت دقیق از مختصات شرقی/شمالی همین نقطه محاسبه می‌شود.
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.5f
-            paint.color = Color.rgb(255, 171, 64)
+            paint.color = point.color
             canvas.drawCircle(pt.x, pt.y, 8f, paint)
             canvas.drawLine(pt.x - 13f, pt.y, pt.x + 13f, pt.y, paint)
             canvas.drawLine(pt.x, pt.y - 13f, pt.x, pt.y + 13f, paint)
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(255, 171, 64)
+            paint.color = point.color
             canvas.drawCircle(pt.x, pt.y, 2.8f, paint)
             drawMapLabel(canvas, point.id, pt.x + 15f, pt.y - 12f)
             val ds = designSurface
@@ -2357,7 +2394,7 @@ class PlotView(context: Context) : View(context) {
             drawMapLabel(canvas, selectedPointId?.let { "انتخاب شد: $it" } ?: "رأس انتخاب‌شده", p.x + 18f, p.y - 20f)
         }
 
-        paint.color = Color.rgb(75, 220, 160)
+        paint.color = currentLine.firstOrNull()?.color ?: Color.rgb(75, 220, 160)
         currentLine.forEach { v ->
             val pt = screen(v)
             canvas.drawCircle(pt.x, pt.y, 5f, paint)
@@ -2410,7 +2447,7 @@ class PlotView(context: Context) : View(context) {
                     polylinePreview = snapPreview ?: world(cx, cy)
                     invalidate()
                 }
-                boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT
+                boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -2435,7 +2472,7 @@ class PlotView(context: Context) : View(context) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     if (abs(event.x - boxStartX) > touchSlop || abs(event.y - boxStartY) > touchSlop) moved = true
-                    if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
+                    if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                         boxEndX = event.x; boxEndY = event.y
                         boxSelecting = true
                         invalidate()
