@@ -2294,29 +2294,50 @@ class PlotView(context: Context) : View(context) {
             pastePreviewPoints.forEach { v -> val p=screen(Vertex(v.e+de,v.n+dn,v.h)); canvas.drawCircle(p.x,p.y,7f,paint) }
         }
         if (mode == Mode.ALIGN_PICK) {
-            val cursorScreenX = cursorX(pointerX)
-            val cursorScreenY = cursorY(pointerY)
+            // ALIGN uses the exact same offset CAD cursor as polyline: the crosshair
+            // stays 58dp above the finger, follows it one-for-one, and never pans the drawing.
+            val fingerX = pointerX
+            val fingerY = pointerY
+            val cursorScreenX = cursorX(fingerX)
+            val cursorScreenY = cursorY(fingerY)
             val anchor = alignRubberAnchor?.let { screen(it) }
+            val snapScreen = snapPreview?.let { screen(it) }
+            val targetX = snapScreen?.x ?: cursorScreenX
+            val targetY = snapScreen?.y ?: cursorScreenY
+
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.8f
+            paint.strokeWidth = 3.0f
             paint.color = Color.rgb(255, 220, 70)
             paint.pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
-            if (anchor != null) canvas.drawLine(anchor.x, anchor.y, cursorScreenX, cursorScreenY, paint)
+            if (anchor != null) canvas.drawLine(anchor.x, anchor.y, targetX, targetY, paint)
             paint.pathEffect = null
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 3.2f
+
+            // Large, clear crosshair, tether, and finger marker match polyline drafting.
             paint.color = Color.WHITE
+            paint.strokeWidth = 3.2f
             canvas.drawCircle(cursorScreenX, cursorScreenY, dpLocal(19f), paint)
             canvas.drawCircle(cursorScreenX, cursorScreenY, dpLocal(5f), paint)
             canvas.drawLine(cursorScreenX-dpLocal(29f),cursorScreenY,cursorScreenX+dpLocal(29f),cursorScreenY,paint)
             canvas.drawLine(cursorScreenX,cursorScreenY-dpLocal(29f),cursorScreenX,cursorScreenY+dpLocal(29f),paint)
             paint.color = Color.LTGRAY
-            paint.strokeWidth = 1.8f
-            canvas.drawLine(pointerX, pointerY, cursorScreenX, cursorScreenY + dpLocal(19f), paint)
-            paint.style = Paint.Style.FILL
-            paint.color = Color.WHITE
-            paint.textSize = dpLocal(22f)
-            canvas.drawText("⌖", cursorScreenX-dpLocal(8f), cursorScreenY+dpLocal(8f), paint)
+            paint.strokeWidth = dpLocal(1.5f)
+            canvas.drawLine(fingerX, fingerY-dpLocal(5f), cursorScreenX, cursorScreenY+dpLocal(22f), paint)
+            canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
+
+            // When a surveyed point is captured, show its exact position separately.
+            snapScreen?.let { sp ->
+                paint.color = Color.rgb(65, 245, 205)
+                paint.strokeWidth = 3f
+                canvas.drawCircle(sp.x, sp.y, dpLocal(13f), paint)
+                canvas.drawLine(sp.x-dpLocal(19f),sp.y,sp.x+dpLocal(19f),sp.y,paint)
+                canvas.drawLine(sp.x,sp.y-dpLocal(19f),sp.x,sp.y+dpLocal(19f),paint)
+                paint.style = Paint.Style.FILL
+                drawMapLabel(canvas, "NODE", sp.x+dpLocal(15f), sp.y-dpLocal(15f))
+            }
+            if (anchor == null) {
+                paint.style = Paint.Style.FILL
+                drawMapLabel(canvas, "نقطه اول گروه را انتخاب کن", cursorScreenX+dpLocal(20f), cursorScreenY-dpLocal(24f))
+            }
         }
 
         if (boxSelecting || ((mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) && moved)) {
@@ -2429,8 +2450,9 @@ class PlotView(context: Context) : View(context) {
                     // Initialize the offset cursor and point capture as soon as the gesture starts.
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
                     if (mode == Mode.ALIGN_PICK) {
-                        val point = findAlignPoint(cx, cy)
+                        val point = if (snapEnabled) findAlignPoint(cx, cy) else null
                         snapPreview = point?.let { Vertex(it.east(), it.north(), it.elev()) }
+                        snapKind = if (point != null) "NODE" else ""
                     } else {
                         snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
                         polylinePreview = snapPreview ?: world(cx, cy)
@@ -2450,9 +2472,10 @@ class PlotView(context: Context) : View(context) {
                 val cx = cursorX(event.x)
                 val cy = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
                 snapPreview = when (mode) {
-                    Mode.ALIGN_PICK -> findAlignPoint(cx, cy)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    Mode.ALIGN_PICK -> if (snapEnabled) findAlignPoint(cx, cy)?.let { Vertex(it.east(), it.north(), it.elev()) } else null
                     else -> if (snapEnabled) findSnapVertex(cx, cy) else null
                 }
+                if (mode == Mode.ALIGN_PICK) snapKind = if (snapPreview != null) "NODE" else ""
                 if (!snapEnabled && mode != Mode.ALIGN_PICK) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
@@ -2485,9 +2508,10 @@ class PlotView(context: Context) : View(context) {
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
                 snapPreview = when (mode) {
-                    Mode.ALIGN_PICK -> findAlignPoint(releaseX, releaseY)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    Mode.ALIGN_PICK -> if (snapEnabled) findAlignPoint(releaseX, releaseY)?.let { Vertex(it.east(), it.north(), it.elev()) } else null
                     else -> if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
                 }
+                if (mode == Mode.ALIGN_PICK) snapKind = if (snapPreview != null) "NODE" else ""
                 if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -2607,7 +2631,7 @@ class PlotView(context: Context) : View(context) {
             val n = point.n.toDoubleOrNull() ?: return@mapNotNull null
             val screenPoint = screen(Vertex(e, n))
             val distance = hypot(screenPoint.x - x, screenPoint.y - y)
-            if (distance <= dpLocal(28f)) point to distance else null
+            if (distance <= dpLocal(22f)) point to distance else null
         }.minByOrNull { it.second }?.first
     }
 
