@@ -606,8 +606,9 @@ class MainActivity : Activity() {
     private fun importDxf(uri: Uri) {
         val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw Exception("فایل DXF خوانده نشد.")
-        if (bytes.any { it == 0.toByte() }) throw Exception("این فایل احتمالاً DXF باینری است؛ فعلاً فقط DXF متنی ASCII پشتیبانی می‌شود.")
-        val source = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+        if (bytes.size < 10) throw Exception("فایل DXF خالی یا ناقص است.")
+        val utf = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+        val source = if (utf.count { it == '\uFFFD' } > 3) String(bytes, java.nio.charset.Charset.forName("windows-1256")) else utf
         val rows = source.replace("\r", "").lines()
         val pairs = mutableListOf<Pair<Int, String>>()
         var i = 0
@@ -616,77 +617,170 @@ class MainActivity : Activity() {
             if (code != null) pairs.add(code to rows[i + 1].trim())
             i += 2
         }
-        if (pairs.isEmpty()) throw Exception("ساختار فایل DXF معتبر نیست یا فایل متنی ASCII نیست.")
+        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
+        data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
+        data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
+            fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
+            fun then(child: Affine): Affine = Affine(
+                a*child.a + c*child.b, b*child.a + d*child.b,
+                a*child.c + c*child.d, b*child.c + d*child.d,
+                a*child.tx + c*child.ty + tx, b*child.tx + d*child.ty + ty
+            )
+        }
+        val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
+        var sectionName = ""
+        var inSection = false
+        i = 0
+        while (i < pairs.size) {
+            val p = pairs[i]
+            if (p.first == 0 && p.second.equals("SECTION", true)) {
+                sectionName = if (i + 1 < pairs.size && pairs[i+1].first == 2) pairs[i+1].second.uppercase(Locale.US) else ""
+                sections.getOrPut(sectionName) { mutableListOf() }
+                inSection = true; i += 2; continue
+            }
+            if (p.first == 0 && p.second.equals("ENDSEC", true)) { inSection = false; sectionName = ""; i++; continue }
+            if (inSection) sections.getOrPut(sectionName) { mutableListOf() }.add(p)
+            i++
+        }
+        fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
+            val result = mutableListOf<DxfEntity>()
+            var at = 0
+            while (at < data.size) {
+                if (data[at].first != 0) { at++; continue }
+                val type = data[at].second.uppercase(Locale.US); at++
+                val body = mutableListOf<Pair<Int, String>>()
+                while (at < data.size && data[at].first != 0) body.add(data[at++])
+                val children = mutableListOf<DxfEntity>()
+                if (type == "POLYLINE") {
+                    while (at < data.size && data[at].first == 0 && data[at].second.equals("VERTEX", true)) {
+                        at++
+                        val vd = mutableListOf<Pair<Int, String>>()
+                        while (at < data.size && data[at].first != 0) vd.add(data[at++])
+                        children.add(DxfEntity("VERTEX", vd))
+                    }
+                    if (at < data.size && data[at].first == 0 && data[at].second.equals("SEQEND", true)) {
+                        at++; while (at < data.size && data[at].first != 0) at++
+                    }
+                }
+                result.add(DxfEntity(type, body, children))
+            }
+            return result
+        }
+        val blocks = mutableMapOf<String, List<DxfEntity>>()
+        val blockData = sections["BLOCKS"] ?: emptyList()
+        var bi = 0
+        while (bi < blockData.size) {
+            if (blockData[bi].first == 0 && blockData[bi].second.equals("BLOCK", true)) {
+                bi++
+                val header = mutableListOf<Pair<Int, String>>()
+                while (bi < blockData.size && blockData[bi].first != 0) header.add(blockData[bi++])
+                val name = header.firstOrNull { it.first == 2 }?.second ?: header.firstOrNull { it.first == 3 }?.second
+                val contents = mutableListOf<Pair<Int, String>>()
+                while (bi < blockData.size && !(blockData[bi].first == 0 && blockData[bi].second.equals("ENDBLK", true))) contents.add(blockData[bi++])
+                if (bi < blockData.size) { bi++; while (bi < blockData.size && blockData[bi].first != 0) bi++ }
+                if (!name.isNullOrBlank()) blocks[name.uppercase(Locale.US)] = parseEntities(contents)
+            } else bi++
+        }
         val importedPoints = mutableListOf<SurveyPoint>()
         val importedLines = mutableListOf<MutableList<Vertex>>()
-        var index = 0
         var pointNumber = 1
-        while (index < pairs.size) {
-            if (pairs[index].first != 0) { index++; continue }
-            val entity = pairs[index].second.uppercase(Locale.US)
-            index++
-            val data = mutableListOf<Pair<Int, String>>()
-            while (index < pairs.size && pairs[index].first != 0) { data.add(pairs[index]); index++ }
-            fun value(code: Int): Double? = data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
-            when (entity) {
+        var expandedCount = 0
+        fun emit(entity: DxfEntity, transform: Affine, depth: Int) {
+            if (depth > 8 || expandedCount > 50000) return
+            expandedCount++
+            fun value(code: Int): Double? = entity.data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
+            fun all(code: Int): List<Double> = entity.data.filter { it.first == code }.mapNotNull { it.second.toDoubleOrNull() }
+            fun vertex(x: Double, y: Double, z: Double = 0.0): Vertex {
+                val q = transform.apply(x, y); return Vertex(q.first, q.second, z)
+            }
+            when (entity.type) {
                 "POINT" -> {
-                    val e = value(10); val n = value(20); val z = value(30) ?: 0.0
-                    if (e != null && n != null) importedPoints.add(SurveyPoint("DXF${pointNumber++}", e.toString(), n.toString(), z.toString(), "DXF"))
+                    val x=value(10); val y=value(20)
+                    if (x != null && y != null) {
+                        val v=vertex(x,y,value(30) ?: 0.0)
+                        importedPoints.add(SurveyPoint("DXF${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF"))
+                    }
                 }
                 "LINE" -> {
-                    val x1 = value(10); val y1 = value(20); val z1 = value(30) ?: 0.0
-                    val x2 = value(11); val y2 = value(21); val z2 = value(31) ?: 0.0
-                    if (x1 != null && y1 != null && x2 != null && y2 != null) importedLines.add(mutableListOf(Vertex(x1,y1,z1), Vertex(x2,y2,z2)))
+                    val x1=value(10); val y1=value(20); val x2=value(11); val y2=value(21)
+                    if (x1!=null && y1!=null && x2!=null && y2!=null)
+                        importedLines.add(mutableListOf(vertex(x1,y1,value(30) ?: 0.0),vertex(x2,y2,value(31) ?: 0.0)))
                 }
-                "LWPOLYLINE" -> {
-                    val xs = data.filter { it.first == 10 }.mapNotNull { it.second.toDoubleOrNull() }
-                    val ys = data.filter { it.first == 20 }.mapNotNull { it.second.toDoubleOrNull() }
-                    val z = value(38) ?: 0.0
-                    val vertices = xs.zip(ys).map { Vertex(it.first,it.second,z) }.toMutableList()
-                    if (vertices.size >= 2) {
-                        val closed = ((data.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1) != 0
-                        if (closed && vertices.first() != vertices.last()) vertices.add(vertices.first())
-                        importedLines.add(vertices)
+                "LWPOLYLINE", "POLYLINE" -> {
+                    val verts = if (entity.type == "LWPOLYLINE") {
+                        val xs=all(10); val ys=all(20); val z=value(38) ?: 0.0
+                        xs.zip(ys).map { vertex(it.first,it.second,z) }
+                    } else entity.children.filter { it.type=="VERTEX" }.mapNotNull { child ->
+                        val x=child.data.firstOrNull { it.first==10 }?.second?.toDoubleOrNull()
+                        val y=child.data.firstOrNull { it.first==20 }?.second?.toDoubleOrNull()
+                        val z=child.data.firstOrNull { it.first==30 }?.second?.toDoubleOrNull() ?: value(30) ?: 0.0
+                        if (x!=null && y!=null) vertex(x,y,z) else null
                     }
-                }
-                "POLYLINE" -> {
-                    val vertices = mutableListOf<Vertex>()
-                    val elevation = value(30) ?: 0.0
-                    while (index < pairs.size && pairs[index].first == 0 && pairs[index].second.equals("VERTEX", true)) {
-                        index++
-                        val vd = mutableListOf<Pair<Int, String>>()
-                        while (index < pairs.size && pairs[index].first != 0) { vd.add(pairs[index]); index++ }
-                        val x = vd.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull()
-                        val y = vd.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull()
-                        val z = vd.firstOrNull { it.first == 30 }?.second?.toDoubleOrNull() ?: elevation
-                        if (x != null && y != null) vertices.add(Vertex(x, y, z))
-                    }
-                    if (index < pairs.size && pairs[index].first == 0 && pairs[index].second.equals("SEQEND", true)) {
-                        index++
-                        while (index < pairs.size && pairs[index].first != 0) index++
-                    }
-                    if (vertices.size >= 2) {
-                        val closed = ((data.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1) != 0
-                        if (closed && vertices.first() != vertices.last()) vertices.add(vertices.first())
-                        importedLines.add(vertices)
+                    if (verts.size>=2) {
+                        val closed=((entity.data.firstOrNull { it.first==70 }?.second?.toIntOrNull() ?: 0) and 1)!=0
+                        val line=verts.toMutableList()
+                        if (closed && line.first()!=line.last()) line.add(line.first())
+                        importedLines.add(line)
                     }
                 }
-                "CIRCLE" -> {
-                    val cx = value(10); val cy = value(20); val radius = value(40)
-                    if (cx != null && cy != null && radius != null && radius > 0) {
-                        importedLines.add((0..72).map { k -> val a = 2.0 * Math.PI * k / 72.0; Vertex(cx + radius*cos(a), cy + radius*sin(a), value(30) ?: 0.0) }.toMutableList())
+                "CIRCLE", "ARC" -> {
+                    val x=value(10); val y=value(20); val radius=value(40)
+                    if (x!=null && y!=null && radius!=null && radius>0) {
+                        val startAngle=if(entity.type=="ARC") Math.toRadians(value(50) ?: 0.0) else 0.0
+                        var endAngle=if(entity.type=="ARC") Math.toRadians(value(51) ?: 360.0) else 2.0*Math.PI
+                        while(endAngle<=startAngle) endAngle+=2.0*Math.PI
+                        val steps=max(12,ceil((endAngle-startAngle)/(Math.PI/36.0)).toInt())
+                        importedLines.add((0..steps).map { k ->
+                            val ang=startAngle+(endAngle-startAngle)*k/steps
+                            vertex(x+radius*cos(ang),y+radius*sin(ang),value(30) ?: 0.0)
+                        }.toMutableList())
                     }
+                }
+                "INSERT" -> {
+                    val name=entity.data.firstOrNull { it.first==2 }?.second?.uppercase(Locale.US)
+                    val block=blocks[name]
+                    val x=value(10) ?: 0.0; val y=value(20) ?: 0.0
+                    val sx=value(41) ?: 1.0; val sy=value(42) ?: sx
+                    val angle=Math.toRadians(value(50) ?: 0.0)
+                    val c=cos(angle); val sn=sin(angle)
+                    if(block!=null) {
+                        val cols=(value(70)?.toInt() ?: 1).coerceIn(1,100)
+                        val rowsCount=(value(71)?.toInt() ?: 1).coerceIn(1,100)
+                        val colSpace=value(44) ?: 0.0; val rowSpace=value(45) ?: 0.0
+                        for(row in 0 until rowsCount) for(col in 0 until cols) {
+                            val ox=x+c*(col*colSpace*sx-row*rowSpace*sy)
+                            val oy=y+sn*(col*colSpace*sx-row*rowSpace*sy)
+                            val local=Affine(c*sx,sn*sx,-sn*sy,c*sy,ox,oy)
+                            val combined=transform.then(local)
+                            block.forEach { emit(it,combined,depth+1) }
+                        }
+                    }
+                }
+                "SOLID", "TRACE", "3DFACE" -> {
+                    val verts=listOf(10 to 20,11 to 21,12 to 22,13 to 23).mapNotNull { (cx,cy) ->
+                        val x=value(cx); val y=value(cy); if(x!=null&&y!=null) vertex(x,y,value(30) ?: 0.0) else null
+                    }
+                    if(verts.size>=2) importedLines.add((verts+if(verts.size>=3) listOf(verts.first()) else emptyList()).toMutableList())
+                }
+                "HATCH" -> {
+                    val xs=all(10); val ys=all(20)
+                    val verts=xs.zip(ys).map { vertex(it.first,it.second,value(30) ?: 0.0) }
+                    if(verts.size>=2) importedLines.add(verts.toMutableList())
                 }
             }
         }
-        if (importedPoints.isEmpty() && importedLines.isEmpty()) throw Exception("عارضه قابل‌خواندنی پیدا نشد. POINT، LINE، LWPOLYLINE، POLYLINE و CIRCLE پشتیبانی می‌شوند؛ BLOCK/INSERT و DXF باینری هنوز پشتیبانی کامل ندارند.")
+        parseEntities(sections["ENTITIES"] ?: emptyList()).forEach { emit(it, Affine(), 0) }
+        if (importedPoints.isEmpty() && importedLines.isEmpty()) {
+            throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
+        }
         points.addAll(importedPoints)
         lines.addAll(importedLines)
         persistPoints()
         refresh()
         plot.resetView()
-        status.text = "DXF متنی وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره: ${importedLines.size}"
+        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
     }
+
     private var gpsWebView: WebView? = null
     private var latestGpsLocation: Location? = null
     private var gpsLocationListener: LocationListener? = null
