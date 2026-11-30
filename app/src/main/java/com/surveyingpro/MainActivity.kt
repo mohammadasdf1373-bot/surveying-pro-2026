@@ -2593,18 +2593,12 @@ class PlotView(context: Context) : View(context) {
                 point?.let { onPointTap?.invoke(it) }
             }
             Mode.POLYLINE -> {
-                val point = snapped ?: surveyPoints.mapNotNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
-                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
-                    val pt = screen(Vertex(e, n))
-                    val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= 48f) p to d else null
-                }.minByOrNull { it.second }?.first
-                val picked = snappedVertex
-                    ?: point?.let { Vertex(it.east(), it.north(), it.elev()) }
-                    ?: world(x, y)
+                // In polyline mode, accept only the explicit snap resolver result.
+                // Never use the wider generic tap radius here: that caused cursor jumps
+                // to unrelated DXF points when the user was aiming elsewhere.
+                val picked = snappedVertex ?: world(x, y)
                 selectedVertex = picked
-                selectedPointId = point?.id ?: surveyPoints.firstOrNull { p ->
+                selectedPointId = surveyPoints.firstOrNull { p ->
                     val e = p.e.toDoubleOrNull() ?: return@firstOrNull false
                     val n = p.n.toDoubleOrNull() ?: return@firstOrNull false
                     abs(e - picked.e) <= 0.001 && abs(n - picked.n) <= 0.001
