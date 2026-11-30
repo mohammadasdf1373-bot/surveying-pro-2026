@@ -225,6 +225,10 @@ class MainActivity : Activity() {
                 autoLineEnabled = true
                 status.text = "ترسیم خودکار فعال شد؛ برداشت‌ها به خط جاری وصل می‌شوند."
             },
+            "قطع ترسیم خودکار" to {
+                autoLineEnabled = false
+                status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند. برای ادامه، «ترسیم خودکار» را بزن."
+            },
             "پایان خط" to { finishLine() },
             "بستن محدوده" to { closeLine() },
             "Undo" to { undo() },
