@@ -56,8 +56,9 @@ data class DesignSurface(
 class MainActivity : Activity() {
 
     private lateinit var usb: UsbManager
-    private var port: UsbSerialPort? = null
-    private var readThread: Thread? = null
+    private var usbReceiverRegistered = false
+    private lateinit var usbDataReceiver: android.content.BroadcastReceiver
+    private lateinit var toolsPanel: LinearLayout
 
     private val points = mutableListOf<SurveyPoint>()
     private val lines = mutableListOf<MutableList<Vertex>>()
@@ -99,65 +100,154 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(10, 16, 29))
         }
 
-        status = TextView(this).apply {
-            text = "Surveying Pro آماده است"
-            textSize = 14f
+        val header = TextView(this).apply {
+            text = "SURVEYING PRO  |  نقشه‌برداری"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            setPadding(12, 14, 12, 14)
-            setBackgroundColor(Color.rgb(25, 38, 58))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(0, 145, 190), Color.rgb(24, 64, 105))
+            ).apply { cornerRadius = dp(12).toFloat() }
         }
-        root.addView(status)
+        root.addView(header, LinearLayout.LayoutParams(-1, -2))
 
-        addRow(root,
-            "باز کردن فایل GSI" to { openGsi() },
-            "اتصال توتال‌استیشن" to { connectUsb() },
-            "قطع اتصال" to { disconnectUsb() }
-        )
-        addRow(root,
-            "تعریف سطح طراحی" to { configureDesignSurface() },
-            "شروع کنترل سطح" to { startSurfaceControl() },
-            "توقف کنترل" to { stopSurfaceControl() }
-        )
-        addRow(root,
+        status = TextView(this).apply {
+            text = "آماده | برای نمایش ابزارها یکی از گروه‌ها را انتخاب کن"
+            textSize = 12f
+            setTextColor(Color.rgb(190, 225, 238))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(21, 34, 52))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.rgb(38, 83, 112))
+            }
+        }
+        val statusParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) }
+        root.addView(status, statusParams)
+
+        val categoryScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, dp(7), 0, dp(5))
+        }
+        val categoryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        categoryScroll.addView(categoryRow)
+        root.addView(categoryScroll, LinearLayout.LayoutParams(-1, -2))
+
+        toolsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(19, 30, 46))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(39, 72, 99))
+            }
+            visibility = View.GONE
+        }
+        root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
+
+        fun toolGroup(title: String, actions: List<Pair<String, () -> Unit>>) {
+            val active = toolsPanel.tag == title
+            toolsPanel.removeAllViews()
+            if (active) {
+                toolsPanel.visibility = View.GONE
+                toolsPanel.tag = null
+                return
+            }
+            toolsPanel.tag = title
+            toolsPanel.visibility = View.VISIBLE
+            val heading = TextView(this).apply {
+                text = "ابزارهای $title"
+                setTextColor(Color.rgb(0, 210, 190))
+                textSize = 12f
+                setPadding(dp(5), dp(2), dp(5), dp(6))
+            }
+            toolsPanel.addView(heading)
+            actions.chunked(3).forEach { group ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                group.forEach { item ->
+                    row.addView(Button(this).apply {
+                        text = item.first
+                        textSize = 11f
+                        isAllCaps = false
+                        minHeight = dp(42)
+                        setTextColor(Color.WHITE)
+                        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(34, 91, 126))
+                        setOnClickListener { item.second.invoke() }
+                    }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                        setMargins(dp(3), dp(2), dp(3), dp(2))
+                    })
+                }
+                repeat(3 - group.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(44), 1f))
+                }
+                toolsPanel.addView(row)
+            }
+        }
+        fun category(title: String, color: Int, actions: List<Pair<String, () -> Unit>>) {
+            categoryRow.addView(Button(this).apply {
+                text = title
+                textSize = 12f
+                isAllCaps = false
+                minHeight = dp(44)
+                setTextColor(Color.WHITE)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(color)
+                setOnClickListener { toolGroup(title, actions) }
+            }, LinearLayout.LayoutParams(dp(92), dp(44)).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+
+        category("نقاط", Color.rgb(26, 116, 132), listOf(
             "انتخاب نقاط" to {
                 drawMode = DrawMode.POINTS
                 plot.mode = PlotView.Mode.POINTS
-                status.text = "حالت انتخاب نقاط: نقاط برداشت‌شده را لمس کن."
+                status.text = "حالت انتخاب نقاط فعال است."
             },
-            "شروع ترسیم خودکار" to {
-                autoLineEnabled = true
-                status.text = "ترسیم خودکار فعال شد؛ برداشت‌های توتال‌استیشن به‌ترتیب به هم وصل می‌شوند."
-            }
-        )
-        addRow(root,
-            "پایان خط" to { finishLine() },
-            "بستن محدوده" to { closeLine() },
-            "Undo" to { undo() }
-        )
-        addRow(root,
-            "پاک‌کردن خطوط" to {
-                lines.clear()
-                activeLine.clear()
-                plot.setData(points, lines, activeLine, designSurface)
-                status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
-            },
-            "نقشه جدید" to { newDrawing() },
+            "نمایش همه" to { plot.fitToDataPublic() },
             "Snap روشن/خاموش" to {
                 snapEnabled = !snapEnabled
                 plot.snapEnabled = snapEnabled
                 status.text = if (snapEnabled) "اسنپ به نقاط روشن است." else "اسنپ خاموش است."
             }
-        )
-        addRow(root,
+        ))
+        category("خطوط", Color.rgb(44, 105, 151), listOf(
+            "ترسیم خودکار" to {
+                autoLineEnabled = true
+                status.text = "ترسیم خودکار فعال شد؛ برداشت‌ها به خط جاری وصل می‌شوند."
+            },
+            "پایان خط" to { finishLine() },
+            "بستن محدوده" to { closeLine() },
+            "Undo" to { undo() },
+            "پاک‌کردن خطوط" to {
+                lines.clear()
+                activeLine.clear()
+                plot.setData(points, lines, activeLine, designSurface)
+                status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
+            }
+        ))
+        category("سطح", Color.rgb(105, 83, 155), listOf(
+            "تعریف سطح طراحی" to { configureDesignSurface() },
+            "شروع کنترل سطح" to { startSurfaceControl() },
+            "توقف کنترل" to { stopSurfaceControl() }
+        ))
+        category("توتال", Color.rgb(26, 130, 102), listOf(
+            "اتصال توتال‌استیشن" to { connectUsb() },
+            "قطع اتصال" to { disconnectUsb() }
+        ))
+        category("فایل", Color.rgb(133, 91, 42), listOf(
+            "باز کردن GSI" to { openGsi() },
             "ورود DXF" to { openDxf() },
-            "موقعیت من (GPS)" to { openGpsMap() },
-            "بازگشت به نقشه CAD" to { showCadView() },
-            "خروجی DXF" to { requestDxf() }
-        )
-        addRow(root,
+            "خروجی DXF" to { requestDxf() },
             "خروجی CSV" to { requestCsv() },
-            "نمایش همه" to { plot.fitToDataPublic() }
-        )
+            "نقشه جدید" to { newDrawing() },
+            "GPS" to { openGpsMap() },
+            "بازگشت به CAD" to { showCadView() }
+        ))
 
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
@@ -173,27 +263,31 @@ class MainActivity : Activity() {
 
         pointList = TextView(this).apply { textSize = 11f; setTextColor(Color.LTGRAY); setPadding(8, 8, 8, 8) }
         val scroll = ScrollView(this).apply { addView(pointList) }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, dp(115)))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
 
         setContentView(root)
         restorePoints()
         refresh()
-    }
-
-    private fun addRow(root: LinearLayout, vararg items: Pair<String, () -> Unit>) {
-        val row = LinearLayout(this)
-        items.forEach { item ->
-            row.addView(Button(this).apply {
-                text = item.first
-                textSize = 10f
-                isAllCaps = false
-                setTextColor(Color.WHITE)
-                backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(35, 75, 112))
-                setPadding(2, 4, 2, 4)
-                setOnClickListener { item.second.invoke() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+        usbDataReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    UsbSerialService.ACTION_DATA -> {
+                        val data = intent.getStringExtra(UsbSerialService.EXTRA_DATA) ?: return
+                        consume(data)
+                    }
+                    UsbSerialService.ACTION_STATE -> {
+                        val message = intent.getStringExtra(UsbSerialService.EXTRA_MESSAGE) ?: return
+                        status.text = message
+                    }
+                }
+            }
         }
-        root.addView(row)
+        val usbFilter = android.content.IntentFilter().apply {
+            addAction(UsbSerialService.ACTION_DATA)
+            addAction(UsbSerialService.ACTION_STATE)
+        }
+        registerReceiver(usbDataReceiver, usbFilter)
+        usbReceiverRegistered = true
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -807,7 +901,7 @@ class MainActivity : Activity() {
         return out.toString()
     }
 
-    // USB SERIAL: دریافت زنده و تبدیل Wordهای مختصات GSI به متر با حفظ رکورد خام
+    // USB serial connection is owned by a foreground service so it survives app switching.
     private fun connectUsb() {
         val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usb)
         if (drivers.isEmpty()) {
@@ -819,8 +913,7 @@ class MainActivity : Activity() {
         val usbInfo = "USB VID=%04X PID=%04X | %s".format(
             dev.vendorId, dev.productId, driver.javaClass.simpleName
         )
-        status.text = "مبدل شناسایی شد: $usbInfo"
-        if (!usb.hasPermission(driver.device)) {
+        if (!usb.hasPermission(dev)) {
             val pi = android.app.PendingIntent.getBroadcast(
                 this, 0, Intent(action),
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
@@ -829,74 +922,28 @@ class MainActivity : Activity() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     unregisterReceiver(this)
                     if (intent?.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) == true) {
-                        openDriver(driver)
+                        startUsbSerialService(dev)
                     } else status.text = "مجوز USB داده نشد."
                 }
             }
             registerReceiver(receiver, android.content.IntentFilter(action))
-            usb.requestPermission(driver.device, pi)
-        } else openDriver(driver)
+            usb.requestPermission(dev, pi)
+        } else startUsbSerialService(dev)
+        status.text = "در حال راه‌اندازی ارتباط پایدار: $usbInfo"
+    }
+
+    private fun startUsbSerialService(device: android.hardware.usb.UsbDevice) {
+        val serviceIntent = Intent(this, UsbSerialService::class.java).apply {
+            action = UsbSerialService.ACTION_START
+            putExtra(UsbSerialService.EXTRA_DEVICE, device)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
+        else startService(serviceIntent)
     }
 
     private fun disconnectUsb() {
-        readThread?.interrupt()
-        readThread = null
-        try { port?.close() } catch (_: Exception) {}
-        port = null
-        status.text = "اتصال توتال‌استیشن قطع شد."
-    }
-
-    private fun openDriver(driver: com.hoho.android.usbserial.driver.UsbSerialDriver) {
-        var connection: android.hardware.usb.UsbDeviceConnection? = null
-        var openedPort: UsbSerialPort? = null
-        val dev = driver.device
-        val usbInfo = "VID=%04X PID=%04X | %s".format(
-            dev.vendorId, dev.productId, driver.javaClass.simpleName
-        )
-        try {
-            connection = usb.openDevice(dev)
-                ?: throw Exception("باز کردن USB ناموفق بود. $usbInfo")
-            val p = driver.ports[0]
-            openedPort = p
-            p.open(connection)
-            p.setParameters(9600, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            port = p
-            status.text = "اتصال برقرار شد؛ 9600 / 8-N-1 | $usbInfo"
-            startReading(p)
-        } catch (e: Exception) {
-            // Release partially opened USB resources so repeated connection attempts
-            // do not leave the adapter locked or destabilize the activity.
-            try { openedPort?.close() } catch (_: Exception) {}
-            try { connection?.close() } catch (_: Exception) {}
-            port = null
-            readThread?.interrupt()
-            readThread = null
-            status.text = "اتصال USB ناموفق | $usbInfo\nمرحله خطا: ${e.javaClass.simpleName}\n${e.message ?: "بدون شرح"}"
-        }
-    }
-
-    private fun startReading(p: UsbSerialPort) {
-        readThread?.interrupt()
-        readThread = thread(start = true) {
-            val bytes = ByteArray(512)
-            while (!Thread.currentThread().isInterrupted) {
-                try {
-                    val count = p.read(bytes, 300)
-                    if (count > 0) {
-                        // Preserve incoming bytes as a one-byte character mapping for diagnostics.
-                        val received = String(bytes, 0, count, Charsets.ISO_8859_1)
-                        runOnUiThread { consume(received) }
-                    } else {
-                        // Some total stations send a complete measurement without CR/LF.
-                        // Flush the pending record after the serial read timeout.
-                        runOnUiThread { flushPendingRecord() }
-                    }
-                } catch (e: Exception) {
-                    runOnUiThread { status.text = "ارتباط قطع شد: ${e.message}" }
-                    break
-                }
-            }
-        }
+        stopService(Intent(this, UsbSerialService::class.java))
+        status.text = "درخواست قطع ارتباط ارسال شد."
     }
 
     // داده سریال ممکن است با CR، LF یا CRLF تمام شود؛ هر سه حالت پشتیبانی می‌شوند.
@@ -1118,11 +1165,15 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (usbReceiverRegistered) {
+            try { unregisterReceiver(usbDataReceiver) } catch (_: Exception) {}
+            usbReceiverRegistered = false
+        }
         super.onDestroy()
         stopGpsUpdates()
         gpsWebView?.destroy()
-        readThread?.interrupt()
-        try { port?.close() } catch (_: Exception) {}
+        // Do not stop the USB foreground service here: it must remain connected
+        // while the user temporarily switches to another app.
     }
 }
 
