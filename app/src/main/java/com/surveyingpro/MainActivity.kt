@@ -2182,7 +2182,13 @@ class PlotView(context: Context) : View(context) {
         val polylineStart = currentLine.lastOrNull()
         val liveTarget = polylinePreview
         if (mode == Mode.POLYLINE && liveTarget != null) {
-            val targetScreen = screen(liveTarget)
+            // Cursor is rendered at the actual finger coordinates, independently
+            // from any snapped world coordinate, preventing visual jumps.
+            val fingerX = pointerX
+            val fingerY = pointerY
+            val targetScreen = PointF(fingerX, fingerY)
+            val snapScreen = snapPreview?.let { screen(it) }
+            val lineTargetScreen = snapScreen ?: targetScreen
             val startScreen = polylineStart?.let { screen(it) }
             paint.style = Paint.Style.STROKE
             paint.color = Color.rgb(255, 196, 55)
@@ -2190,26 +2196,37 @@ class PlotView(context: Context) : View(context) {
             paint.pathEffect = null
             if (startScreen != null) {
                 // CAD rubber-band: always visible, solid while the finger moves.
-                canvas.drawLine(startScreen.x, startScreen.y, targetScreen.x, targetScreen.y, paint)
-                val de = liveTarget.e - polylineStart!!.e
-                val dn = liveTarget.n - polylineStart.n
+                canvas.drawLine(startScreen.x, startScreen.y, lineTargetScreen.x, lineTargetScreen.y, paint)
+                val lineTarget = snapPreview ?: liveTarget
+                val de = lineTarget.e - polylineStart!!.e
+                val dn = lineTarget.n - polylineStart.n
                 val length = hypot(de, dn)
                 val angle = (Math.toDegrees(kotlin.math.atan2(dn, de)) + 360.0) % 360.0
-                val midX = (startScreen.x + targetScreen.x) / 2f
-                val midY = (startScreen.y + targetScreen.y) / 2f
+                val midX = (startScreen.x + lineTargetScreen.x) / 2f
+                val midY = (startScreen.y + lineTargetScreen.y) / 2f
                 val label = "L ${fmt(length)} m   ∠ ${String.format(Locale.US, "%.2f", angle)}°"
                 drawMapLabel(canvas, label, midX + 12f, midY - 16f)
             } else {
                 drawMapLabel(canvas, "نقطه شروع را انتخاب کنید", targetScreen.x + 18f, targetScreen.y - 22f)
             }
-            // Crosshair follows the finger; snap glyph is drawn separately below.
-            paint.strokeWidth = 2f
-            canvas.drawCircle(targetScreen.x, targetScreen.y, 7f, paint)
-            canvas.drawLine(targetScreen.x - 18f, targetScreen.y, targetScreen.x + 18f, targetScreen.y, paint)
-            canvas.drawLine(targetScreen.x, targetScreen.y - 18f, targetScreen.x, targetScreen.y + 18f, paint)
+            // Large, stable cursor centered exactly under the finger.
+            paint.color = Color.WHITE
+            paint.strokeWidth = 2.8f
+            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(15f), paint)
+            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(4f), paint)
+            canvas.drawLine(targetScreen.x - dpLocal(23f), targetScreen.y, targetScreen.x + dpLocal(23f), targetScreen.y, paint)
+            canvas.drawLine(targetScreen.x, targetScreen.y - dpLocal(23f), targetScreen.x, targetScreen.y + dpLocal(23f), paint)
+            // If snapping is active, show a separate larger cyan target at the true snap location.
+            snapScreen?.let { sp ->
+                paint.color = Color.rgb(65, 245, 205)
+                paint.strokeWidth = 3f
+                canvas.drawCircle(sp.x, sp.y, dpLocal(13f), paint)
+                canvas.drawLine(sp.x-dpLocal(19f),sp.y,sp.x+dpLocal(19f),sp.y,paint)
+                canvas.drawLine(sp.x,sp.y-dpLocal(19f),sp.x,sp.y+dpLocal(19f),paint)
+            }
         }
 
-        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && snapPreview != null) {
+        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && mode != Mode.POLYLINE && snapPreview != null) {
             val p = screen(snapPreview!!)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.8f
@@ -2376,6 +2393,12 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
+                if (mode == Mode.POLYLINE) {
+                    // Show the cursor immediately on entering a drawing gesture.
+                    snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
+                    polylinePreview = snapPreview ?: world(event.x, event.y)
+                    invalidate()
+                }
                 boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT
                 return true
             }
@@ -2389,7 +2412,8 @@ class PlotView(context: Context) : View(context) {
                 snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y) else null
                 if (!snapEnabled) snapKind = ""
                 if (mode == Mode.POLYLINE) {
-                    // Preview coordinate is snapped when a target is found, otherwise exact finger world position.
+                    // Keep the drawing cursor tied to the finger. Snapping is a separate,
+                    // small-radius target and must never pull the cursor across the canvas.
                     polylinePreview = snapPreview ?: world(event.x, event.y)
                     invalidate()
                 }
@@ -2524,7 +2548,7 @@ class PlotView(context: Context) : View(context) {
         val best = candidates.mapNotNull { candidate ->
             val p = screen(candidate.vertex)
             val d = hypot(p.x-x, p.y-y)
-            if (d <= 44f) Triple(candidate.vertex, d, candidate.kind) else null
+            if (d <= dpLocal(18f)) Triple(candidate.vertex, d, candidate.kind) else null
         }.minByOrNull { it.second }
         snapKind = best?.third ?: ""
         return best?.first
