@@ -62,6 +62,8 @@ class MainActivity : Activity() {
 
     private val points = mutableListOf<SurveyPoint>()
     private val lines = mutableListOf<MutableList<Vertex>>()
+    // Point indices selected as the movable ALIGN group; the original point list remains intact.
+    private val alignmentGroupIndices = mutableSetOf<Int>()
     private var activeLine = mutableListOf<Vertex>()
     private val buffer = StringBuilder()
     private val pendingGsiRecord = StringBuilder()
@@ -257,6 +259,15 @@ class MainActivity : Activity() {
             "GPS" to { openGpsMap() },
             "بازگشت به CAD" to { showCadView() }
         ))
+        category("ALIGN", Color.rgb(116, 83, 150), listOf(
+            "ساخت گروه برداشت" to { selectAlignmentGroup() },
+            "اجرای ALIGN" to { alignSelectedGroup() },
+            "لغو انتخاب گروه" to {
+                alignmentGroupIndices.clear()
+                persistAlignmentGroup()
+                status.text = "گروه ALIGN لغو شد؛ مختصات هیچ نقطه‌ای تغییر نکرد."
+            }
+        ))
 
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
@@ -280,6 +291,7 @@ class MainActivity : Activity() {
 
         setContentView(root)
         restorePoints()
+        restoreAlignmentGroup()
         refresh()
         usbDataReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -786,6 +798,8 @@ class MainActivity : Activity() {
         points.clear()
         lines.clear()
         activeLine.clear()
+        alignmentGroupIndices.clear()
+        persistAlignmentGroup()
         designSurface = null
         surfaceControlActive = false
         buffer.clear()
@@ -853,6 +867,180 @@ class MainActivity : Activity() {
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
     }
 
+    private fun persistAlignmentGroup() {
+        val array = JSONArray()
+        alignmentGroupIndices.sorted().forEach { array.put(it) }
+        getSharedPreferences("surveying_points", MODE_PRIVATE)
+            .edit().putString("align_group_indices", array.toString()).apply()
+    }
+
+    private fun restoreAlignmentGroup() {
+        alignmentGroupIndices.clear()
+        val saved = getSharedPreferences("surveying_points", MODE_PRIVATE)
+            .getString("align_group_indices", null) ?: return
+        try {
+            val array = JSONArray(saved)
+            for (i in 0 until array.length()) {
+                val index = array.optInt(i, -1)
+                if (index in points.indices) alignmentGroupIndices.add(index)
+            }
+        } catch (_: Exception) {
+            alignmentGroupIndices.clear()
+        }
+    }
+
+    private fun alignPointLabel(index: Int): String {
+        val p = points[index]
+        return "\${p.id} | E=\${formatMeters(p.east())} | N=\${formatMeters(p.north())}"
+    }
+
+    private fun selectAlignmentGroup() {
+        if (points.size < 2) {
+            status.text = "برای ساخت گروه ALIGN حداقل دو نقطه لازم است."
+            return
+        }
+        val labels = points.indices.map { alignPointLabel(it) }.toTypedArray()
+        val checked = BooleanArray(points.size) { alignmentGroupIndices.contains(it) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("انتخاب نقاط گروه برداشت")
+            .setMessage("فقط نقاطی را انتخاب کن که باید جابه‌جا و چرخانده شوند. نقاط نقشه طراحی را انتخاب نکن.")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ذخیره گروه") { _, _ ->
+                alignmentGroupIndices.clear()
+                checked.forEachIndexed { index, selected ->
+                    if (selected) alignmentGroupIndices.add(index)
+                }
+                if (alignmentGroupIndices.size < 2) {
+                    alignmentGroupIndices.clear()
+                    persistAlignmentGroup()
+                    status.text = "گروه ذخیره نشد؛ حداقل دو نقطه برداشت انتخاب کن."
+                } else {
+                    persistAlignmentGroup()
+                    status.text = "گروه برداشت ذخیره شد: \${alignmentGroupIndices.size} نقطه. نقشه طراحی ثابت می‌ماند."
+                }
+            }
+            .show()
+    }
+
+    private fun alignSelectedGroup() {
+        val group = alignmentGroupIndices.filter { it in points.indices }.sorted()
+        if (group.size < 2) {
+            status.text = "ابتدا از ابزار ALIGN، گروه برداشت را با حداقل دو نقطه انتخاب کن."
+            return
+        }
+        val targets = points.indices.filterNot { alignmentGroupIndices.contains(it) }
+        if (targets.size < 2) {
+            status.text = "برای انطباق، حداقل دو نقطه مرجع روی نقشه لازم است. نقاط مرجع نباید عضو گروه برداشت باشند."
+            return
+        }
+
+        val groupLabels = group.map { alignPointLabel(it) }.toTypedArray()
+        val targetLabels = targets.map { alignPointLabel(it) }.toTypedArray()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(4), dp(18), dp(4))
+        }
+        fun addSpinner(title: String, values: Array<String>): Spinner {
+            layout.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.DKGRAY)
+                textSize = 13f
+                setPadding(0, dp(8), 0, dp(3))
+            })
+            val spinner = Spinner(this)
+            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, values)
+            layout.addView(spinner, LinearLayout.LayoutParams(-1, dp(46)))
+            return spinner
+        }
+        val sourceStart = addSpinner("۱) نقطه شروع در گروه برداشت", groupLabels)
+        val targetStart = addSpinner("۲) نقطه متناظر شروع روی نقشه", targetLabels)
+        val sourceSecond = addSpinner("۳) نقطه دوم در گروه برداشت (تعیین جهت)", groupLabels)
+        val targetSecond = addSpinner("۴) نقطه متناظر دوم روی نقشه", targetLabels)
+        val scroll = ScrollView(this).apply { addView(layout) }
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("ALIGN دوبعدی | بدون تغییر مقیاس")
+            .setMessage("دو جفت نقطه متناظر را معرفی کن. فقط گروه برداشت منتقل و چرخانده می‌شود؛ نقشه ثابت است.")
+            .setView(scroll)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("پیش‌نمایش") { _, _ ->
+                val si = group[sourceStart.selectedItemPosition]
+                val sj = group[sourceSecond.selectedItemPosition]
+                val ti = targets[targetStart.selectedItemPosition]
+                val tj = targets[targetSecond.selectedItemPosition]
+                if (si == sj || ti == tj) {
+                    status.text = "نقطه اول و دوم هر جفت باید متفاوت باشند."
+                    return@setPositiveButton
+                }
+                val a = points[si]
+                val b = points[sj]
+                val ta = points[ti]
+                val tb = points[tj]
+                val sx = b.east() - a.east()
+                val sy = b.north() - a.north()
+                val tx = tb.east() - ta.east()
+                val ty = tb.north() - ta.north()
+                val sourceLength = hypot(sx, sy)
+                val targetLength = hypot(tx, ty)
+                if (sourceLength < 0.000001 || targetLength < 0.000001) {
+                    status.text = "دو نقطه هر جفت نباید روی یک مختصات افقی باشند."
+                    return@setPositiveButton
+                }
+                val angle = atan2(ty, tx) - atan2(sy, sx)
+                val cosA = cos(angle)
+                val sinA = sin(angle)
+                fun moved(e: Double, n: Double): Pair<Double, Double> {
+                    val x = e - a.east()
+                    val y = n - a.north()
+                    return Pair(
+                        ta.east() + x * cosA - y * sinA,
+                        ta.north() + x * sinA + y * cosA
+                    )
+                }
+                val mappedSecond = moved(b.east(), b.north())
+                val residual = hypot(mappedSecond.first - tb.east(), mappedSecond.second - tb.north())
+                val angleDegrees = Math.toDegrees(angle)
+                val preview = "نقطه شروع گروه دقیقاً روی نقطه شروع نقشه قرار می‌گیرد.\n" +
+                    "زاویه چرخش: \${String.format(Locale.US, "%.6f", angleDegrees)} درجه\n" +
+                    "فاصله گروه: \${formatMeters(sourceLength)} متر (بدون تغییر)\n" +
+                    "فاصله مرجع نقشه: \${formatMeters(targetLength)} متر\n" +
+                    "اختلاف باقی‌مانده در نقطه دوم: \${formatMeters(residual)} متر\n\n" +
+                    "مقیاس و ارتفاع تغییر نمی‌کنند. اگر فاصله‌ها متفاوت باشند، نقطه دوم دقیقاً روی مرجع نمی‌افتد."
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("پیش‌نمایش ALIGN")
+                    .setMessage(preview)
+                    .setNegativeButton("لغو", null)
+                    .setPositiveButton("اعمال انتقال و چرخش") { _, _ ->
+                        val originalCoordinates = group.associate { index ->
+                            val p = points[index]
+                            Pair(p.east(), p.north()) to moved(p.east(), p.north())
+                        }
+                        group.forEach { index ->
+                            val p = points[index]
+                            val result = moved(p.east(), p.north())
+                            points[index] = p.copy(e = result.first.toString(), n = result.second.toString())
+                        }
+                        // Move line vertices only when they coincide with selected group points.
+                        fun transformVertex(v: Vertex): Vertex {
+                            val result = originalCoordinates[Pair(v.e, v.n)] ?: return v
+                            return Vertex(result.first, result.second, v.h)
+                        }
+                        lines.forEach { line ->
+                            for (i in line.indices) line[i] = transformVertex(line[i])
+                        }
+                        for (i in activeLine.indices) activeLine[i] = transformVertex(activeLine[i])
+                        persistPoints()
+                        refresh()
+                        status.text = "ALIGN انجام شد: \${group.size} نقطه منتقل و چرخانده شد؛ مقیاس، فاصله‌ها و ارتفاع‌ها حفظ شدند. اختلاف نقطه دوم: \${formatMeters(residual)} متر."
+                    }
+                    .show()
+            }
+            .show()
+    }
+
     private fun confirmDeletePoint(point: SurveyPoint) {
         val pointIndex = points.indexOfFirst { it === point }.let { index ->
             if (index >= 0) index else points.indexOf(point)
@@ -871,6 +1059,16 @@ class MainActivity : Activity() {
                 }
                 if (currentIndex >= 0) {
                     points.removeAt(currentIndex)
+                    val updatedGroup = alignmentGroupIndices.mapNotNull { index ->
+                        when {
+                            index == currentIndex -> null
+                            index > currentIndex -> index - 1
+                            else -> index
+                        }
+                    }.toSet()
+                    alignmentGroupIndices.clear()
+                    alignmentGroupIndices.addAll(updatedGroup)
+                    persistAlignmentGroup()
                     persistPoints()
                     pointList.text = points.takeLast(80).joinToString("\\n") {
                         "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" +
