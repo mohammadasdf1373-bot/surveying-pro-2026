@@ -738,7 +738,7 @@ class MainActivity : Activity() {
                 }
                 "INSERT" -> {
                     val name=entity.data.firstOrNull { it.first==2 }?.second?.uppercase(Locale.US)
-                    val block=blocks[name]
+                    val block=name?.let { blocks[it] }
                     val x=value(10) ?: 0.0; val y=value(20) ?: 0.0
                     val sx=value(41) ?: 1.0; val sy=value(42) ?: sx
                     val angle=Math.toRadians(value(50) ?: 0.0)
@@ -2026,6 +2026,8 @@ class PlotView(context: Context) : View(context) {
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                pointerX = event.x
+                pointerY = event.y
                 lastX = event.x
                 lastY = event.y
                 boxStartX = event.x
