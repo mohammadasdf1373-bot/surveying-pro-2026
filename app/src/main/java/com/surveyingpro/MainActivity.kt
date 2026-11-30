@@ -224,12 +224,25 @@ class MainActivity : Activity() {
         ))
         category("خطوط", Color.rgb(44, 105, 151), listOf(
             "ترسیم خودکار" to {
+                drawMode = DrawMode.POINTS
+                plot.mode = PlotView.Mode.POINTS
                 autoLineEnabled = true
-                status.text = "ترسیم خودکار فعال شد؛ برداشت‌ها به خط جاری وصل می‌شوند."
+                status.text = "ترسیم خودکار فعال شد؛ برداشت‌های توتال‌استیشن به خط جاری وصل می‌شوند."
+            },
+            "ترسیم پلی‌لاین" to {
+                autoLineEnabled = false
+                drawMode = DrawMode.POINTS
+                plot.mode = PlotView.Mode.POLYLINE
+                status.text = "ترسیم پلی‌لاین دستی فعال است؛ روی نقاط نقشه بزن تا به‌ترتیب وصل شوند."
+            },
+            "قطع پلی‌لاین" to {
+                if (plot.mode == PlotView.Mode.POLYLINE) finishLine()
+                plot.mode = PlotView.Mode.POINTS
+                status.text = "پلی‌لاین قطع و ذخیره شد. برای مسیر بعدی «ترسیم پلی‌لاین» را بزن."
             },
             "قطع ترسیم خودکار" to {
                 autoLineEnabled = false
-                status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند. برای ادامه، «ترسیم خودکار» را بزن."
+                status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
             "پایان خط" to { finishLine() },
             "بستن محدوده" to { closeLine() },
@@ -261,6 +274,10 @@ class MainActivity : Activity() {
         ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "ساخت گروه برداشت" to { selectAlignmentGroup() },
+            "انتخاب گروه با کادر" to {
+                plot.mode = PlotView.Mode.SELECT_GROUP
+                status.text = "برای انتخاب گروه، انگشت را روی نقشه بکش و کادر سبز را دور نقاط برداشت قرار بده."
+            },
             "اجرای ALIGN" to { alignSelectedGroup() },
             "لغو انتخاب گروه" to {
                 alignmentGroupIndices.clear()
@@ -280,6 +297,17 @@ class MainActivity : Activity() {
         }
         plot.onFreeTap = { vertex ->
             if (drawMode == DrawMode.FREE) addVertex(vertex)
+        }
+        plot.onPolylineTap = { vertex ->
+            if (plot.mode == PlotView.Mode.POLYLINE) addVertex(vertex)
+        }
+        plot.onGroupBoxSelected = { selected ->
+            alignmentGroupIndices.clear()
+            alignmentGroupIndices.addAll(selected)
+            persistAlignmentGroup()
+            plot.mode = PlotView.Mode.POINTS
+            status.text = if (selected.size >= 2) "گروه برداشت با کادر انتخاب شد: " + selected.size + " نقطه. نقشه طراحی را بیرون کادر نگه دار."
+                else "کادر کمتر از دو نقطه را انتخاب کرد؛ گروه ذخیره نشد."
         }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
@@ -553,8 +581,10 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
-        val source = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw Exception("فایل DXF خوانده نشد.")
+        if (bytes.any { it == 0.toByte() }) throw Exception("این فایل احتمالاً DXF باینری است؛ فعلاً فقط DXF متنی ASCII پشتیبانی می‌شود.")
+        val source = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
         val rows = source.replace("\r", "").lines()
         val pairs = mutableListOf<Pair<Int, String>>()
         var i = 0
@@ -563,6 +593,7 @@ class MainActivity : Activity() {
             if (code != null) pairs.add(code to rows[i + 1].trim())
             i += 2
         }
+        if (pairs.isEmpty()) throw Exception("ساختار فایل DXF معتبر نیست یا فایل متنی ASCII نیست.")
         val importedPoints = mutableListOf<SurveyPoint>()
         val importedLines = mutableListOf<MutableList<Vertex>>()
         var index = 0
@@ -572,9 +603,7 @@ class MainActivity : Activity() {
             val entity = pairs[index].second.uppercase(Locale.US)
             index++
             val data = mutableListOf<Pair<Int, String>>()
-            while (index < pairs.size && pairs[index].first != 0) {
-                data.add(pairs[index]); index++
-            }
+            while (index < pairs.size && pairs[index].first != 0) { data.add(pairs[index]); index++ }
             fun value(code: Int): Double? = data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
             when (entity) {
                 "POINT" -> {
@@ -597,16 +626,44 @@ class MainActivity : Activity() {
                         importedLines.add(vertices)
                     }
                 }
+                "POLYLINE" -> {
+                    val vertices = mutableListOf<Vertex>()
+                    val elevation = value(30) ?: 0.0
+                    while (index < pairs.size && pairs[index].first == 0 && pairs[index].second.equals("VERTEX", true)) {
+                        index++
+                        val vd = mutableListOf<Pair<Int, String>>()
+                        while (index < pairs.size && pairs[index].first != 0) { vd.add(pairs[index]); index++ }
+                        val x = vd.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull()
+                        val y = vd.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull()
+                        val z = vd.firstOrNull { it.first == 30 }?.second?.toDoubleOrNull() ?: elevation
+                        if (x != null && y != null) vertices.add(Vertex(x, y, z))
+                    }
+                    if (index < pairs.size && pairs[index].first == 0 && pairs[index].second.equals("SEQEND", true)) {
+                        index++
+                        while (index < pairs.size && pairs[index].first != 0) index++
+                    }
+                    if (vertices.size >= 2) {
+                        val closed = ((data.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1) != 0
+                        if (closed && vertices.first() != vertices.last()) vertices.add(vertices.first())
+                        importedLines.add(vertices)
+                    }
+                }
+                "CIRCLE" -> {
+                    val cx = value(10); val cy = value(20); val radius = value(40)
+                    if (cx != null && cy != null && radius != null && radius > 0) {
+                        importedLines.add((0..72).map { k -> val a = 2.0 * Math.PI * k / 72.0; Vertex(cx + radius*cos(a), cy + radius*sin(a), value(30) ?: 0.0) }.toMutableList())
+                    }
+                }
             }
         }
-        if (importedPoints.isEmpty() && importedLines.isEmpty()) throw Exception("موجودیت پشتیبانی‌شده‌ای پیدا نشد (POINT، LINE، LWPOLYLINE).")
+        if (importedPoints.isEmpty() && importedLines.isEmpty()) throw Exception("عارضه قابل‌خواندنی پیدا نشد. POINT، LINE، LWPOLYLINE، POLYLINE و CIRCLE پشتیبانی می‌شوند؛ BLOCK/INSERT و DXF باینری هنوز پشتیبانی کامل ندارند.")
         points.addAll(importedPoints)
         lines.addAll(importedLines)
+        persistPoints()
         refresh()
         plot.resetView()
-        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط: ${importedLines.size}"
+        status.text = "DXF متنی وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره: ${importedLines.size}"
     }
-
     private var gpsWebView: WebView? = null
     private var latestGpsLocation: Location? = null
     private var gpsLocationListener: LocationListener? = null
@@ -1422,11 +1479,13 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP }
     var mode = Mode.POINTS
     var snapEnabled = true
     var onPointTap: ((SurveyPoint) -> Unit)? = null
     var onFreeTap: ((Vertex) -> Unit)? = null
+    var onPolylineTap: ((Vertex) -> Unit)? = null
+    var onGroupBoxSelected: ((Set<Int>) -> Unit)? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var surveyPoints: List<SurveyPoint> = emptyList()
@@ -1445,6 +1504,12 @@ class PlotView(context: Context) : View(context) {
     private var lastX = 0f
     private var lastY = 0f
     private var moved = false
+    private var downTime = 0L
+    private var boxSelecting = false
+    private var boxStartX = 0f
+    private var boxStartY = 0f
+    private var boxEndX = 0f
+    private var boxEndY = 0f
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -1649,6 +1714,20 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
+        if (boxSelecting || (mode == Mode.SELECT_GROUP && moved)) {
+            val left = min(boxStartX, boxEndX)
+            val top = min(boxStartY, boxEndY)
+            val right = max(boxStartX, boxEndX)
+            val bottom = max(boxStartY, boxEndY)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(55, 35, 220, 130)
+            canvas.drawRect(left, top, right, bottom, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.5f
+            paint.color = Color.rgb(55, 230, 150)
+            canvas.drawRect(left, top, right, bottom, paint)
+        }
+
         // Red point markers with original point numbers
         paint.style = Paint.Style.FILL
         surveyPoints.forEach { point ->
@@ -1695,7 +1774,13 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = event.x
                 lastY = event.y
+                boxStartX = event.x
+                boxStartY = event.y
+                boxEndX = event.x
+                boxEndY = event.y
+                downTime = System.currentTimeMillis()
                 moved = false
+                boxSelecting = mode == Mode.SELECT_GROUP
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1707,7 +1792,12 @@ class PlotView(context: Context) : View(context) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     if (abs(dx) > 2f || abs(dy) > 2f) moved = true
-                    if (moved) {
+                    if (mode == Mode.SELECT_GROUP) {
+                        boxEndX = event.x
+                        boxEndY = event.y
+                        boxSelecting = true
+                        invalidate()
+                    } else if (moved) {
                         panX += dx
                         panY += dy
                         invalidate()
@@ -1718,7 +1808,23 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved && !scaleDetector.isInProgress) handleTap(event.x, event.y)
+                if (mode == Mode.SELECT_GROUP) {
+                    boxEndX = event.x
+                    boxEndY = event.y
+                    val left = min(boxStartX, boxEndX)
+                    val right = max(boxStartX, boxEndX)
+                    val top = min(boxStartY, boxEndY)
+                    val bottom = max(boxStartY, boxEndY)
+                    val selected = surveyPoints.mapIndexedNotNull { index, p ->
+                        val e = p.e.toDoubleOrNull() ?: return@mapIndexedNotNull null
+                        val n = p.n.toDoubleOrNull() ?: return@mapIndexedNotNull null
+                        val pt = screen(Vertex(e, n))
+                        if (pt.x >= left && pt.x <= right && pt.y >= top && pt.y <= bottom) index else null
+                    }.toSet()
+                    boxSelecting = false
+                    invalidate()
+                    onGroupBoxSelected?.invoke(selected)
+                } else if (!moved && !scaleDetector.isInProgress) handleTap(event.x, event.y)
                 performClick()
                 return true
             }
@@ -1749,6 +1855,17 @@ class PlotView(context: Context) : View(context) {
                 }.minByOrNull { it.second }?.first
                 point?.let { onPointTap?.invoke(it) }
             }
+            Mode.POLYLINE -> {
+                val point = snapped ?: surveyPoints.mapNotNull { p ->
+                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
+                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
+                    val pt = screen(Vertex(e, n))
+                    val d = hypot(pt.x - x, pt.y - y)
+                    if (d <= 48f) p to d else null
+                }.minByOrNull { it.second }?.first
+                point?.let { onPolylineTap?.invoke(Vertex(it.east(), it.north(), it.elev())) }
+            }
+            Mode.SELECT_GROUP -> Unit
             Mode.FREE -> {
                 if (snapped != null) {
                     onFreeTap?.invoke(Vertex(snapped.east(), snapped.north(), snapped.elev()))
