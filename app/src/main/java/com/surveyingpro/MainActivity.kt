@@ -2252,7 +2252,7 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && mode != Mode.POLYLINE && snapPreview != null) {
+        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.POLYLINE && snapPreview != null) {
             val p = screen(snapPreview!!)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.8f
@@ -2425,11 +2425,16 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
-                if (mode == Mode.POLYLINE) {
-                    // Show the cursor immediately on entering a drawing gesture.
+                if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) {
+                    // Initialize the offset cursor and point capture as soon as the gesture starts.
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
-                    snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
-                    polylinePreview = snapPreview ?: world(cx, cy)
+                    if (mode == Mode.ALIGN_PICK) {
+                        val point = findAlignPoint(cx, cy)
+                        snapPreview = point?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    } else {
+                        snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
+                        polylinePreview = snapPreview ?: world(cx, cy)
+                    }
                     invalidate()
                 }
                 boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT
@@ -2444,8 +2449,11 @@ class PlotView(context: Context) : View(context) {
                 pointerY = event.y
                 val cx = cursorX(event.x)
                 val cy = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
-                snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
-                if (!snapEnabled) snapKind = ""
+                snapPreview = when (mode) {
+                    Mode.ALIGN_PICK -> findAlignPoint(cx, cy)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    else -> if (snapEnabled) findSnapVertex(cx, cy) else null
+                }
+                if (!snapEnabled && mode != Mode.ALIGN_PICK) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
@@ -2476,7 +2484,10 @@ class PlotView(context: Context) : View(context) {
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK) cursorY(event.y) else event.y
-                snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
+                snapPreview = when (mode) {
+                    Mode.ALIGN_PICK -> findAlignPoint(releaseX, releaseY)?.let { Vertex(it.east(), it.north(), it.elev()) }
+                    else -> if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
+                }
                 if (mode == Mode.SELECT_GROUP || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -2590,6 +2601,16 @@ class PlotView(context: Context) : View(context) {
         return best?.first
     }
 
+    private fun findAlignPoint(x: Float, y: Float): SurveyPoint? {
+        return surveyPoints.mapNotNull { point ->
+            val e = point.e.toDoubleOrNull() ?: return@mapNotNull null
+            val n = point.n.toDoubleOrNull() ?: return@mapNotNull null
+            val screenPoint = screen(Vertex(e, n))
+            val distance = hypot(screenPoint.x - x, screenPoint.y - y)
+            if (distance <= dpLocal(28f)) point to distance else null
+        }.minByOrNull { it.second }?.first
+    }
+
     private fun handleTap(x: Float, y: Float) {
         // Snap to the nearest surveyed point within 36 screen pixels.
         val snappedVertex = if (snapEnabled) findSnapVertex(x, y) else null
@@ -2631,14 +2652,9 @@ class PlotView(context: Context) : View(context) {
             Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
-                val point = surveyPoints.mapNotNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
-                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
-                    val pt = screen(Vertex(e, n))
-                    val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= dpLocal(82f)) p to d else null
-                }.minByOrNull { it.second }?.first
-                point?.let { onAlignPointTap?.invoke(it) }
+                // ALIGN only captures actual survey points, never an arbitrary line vertex.
+                // Keep the capture radius tight so a distant point cannot be selected accidentally.
+                findAlignPoint(x, y)?.let { onAlignPointTap?.invoke(it) }
             }
             Mode.FREE -> {
                 if (snappedVertex != null) {
