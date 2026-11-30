@@ -2196,8 +2196,21 @@ class PlotView(context: Context) : View(context) {
             canvas.drawLine(targetScreen.x - 16f, targetScreen.y, targetScreen.x + 16f, targetScreen.y, paint)
             canvas.drawLine(targetScreen.x, targetScreen.y - 16f, targetScreen.x, targetScreen.y + 16f, paint)
             paint.style = Paint.Style.FILL
-            val previewText = selectedPointId?.let { "انتخاب: $it" } ?: "نقطه بعدی"
-            drawMapLabel(canvas, previewText, targetScreen.x + 16f, targetScreen.y - 18f)
+            val dynamicText = if (polylineStart != null) {
+                val de = liveTarget.e - polylineStart.e
+                val dn = liveTarget.n - polylineStart.n
+                val length = hypot(de, dn)
+                val angle = ((Math.toDegrees(kotlin.math.atan2(dn, de)) + 360.0) % 360.0)
+                "L=${fmt(length)} m   زاویه=${String.format(Locale.US, \"%.2f\", angle)}°"
+            } else {
+                val snappedId = snapPreview?.let { snap -> surveyPoints.firstOrNull { p ->
+                    val e = p.e.toDoubleOrNull() ?: return@firstOrNull false
+                    val n = p.n.toDoubleOrNull() ?: return@firstOrNull false
+                    abs(e - snap.e) < 0.001 && abs(n - snap.n) < 0.001
+                }?.id }
+                snappedId?.let { "شروع از نقطه $it" } ?: "انتخاب نقطه شروع"
+            }
+            drawMapLabel(canvas, dynamicText, targetScreen.x + 16f, targetScreen.y - 18f)
         }
 
         if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && snapPreview != null) {
@@ -2438,6 +2451,10 @@ class PlotView(context: Context) : View(context) {
                 } else if (mode == Mode.ALIGN_PICK) {
                     // ALIGN follows the finger while aiming; release selects the point.
                     handleTap(event.x, event.y - dpLocal(48f))
+                } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
+                    // In polyline mode, dragging previews the next segment;
+                    // lifting the finger commits its endpoint (FastDWG-style).
+                    handleTap(event.x, event.y)
                 } else if (!moved && !scaleDetector.isInProgress) {
                     handleTap(event.x, event.y)
                 }
