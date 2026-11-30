@@ -1873,7 +1873,7 @@ class PlotView(context: Context) : View(context) {
                         val e = p.e.toDoubleOrNull() ?: return@mapIndexedNotNull null
                         val n = p.n.toDoubleOrNull() ?: return@mapIndexedNotNull null
                         if (pointInsideRect(screen(Vertex(e, n)), left, top, right, bottom)) index else null
-                    }.toSet()
+                    }.toMutableSet()
                     fun lineTouchesBox(line: List<Vertex>): Boolean {
                         if (line.isEmpty()) return false
                         val screenPoints = line.map { screen(it) }
@@ -1886,6 +1886,20 @@ class PlotView(context: Context) : View(context) {
                         if (lineTouchesBox(line)) index else null
                     }.toSet()
                     val includeActive = lineTouchesBox(currentLine)
+
+                    // When a polyline is selected, include every surveyed point
+                    // that is one of its vertices, not only vertices inside the box.
+                    val selectedLineVertices = selectedLines.flatMap { finishedLines[it] } +
+                        if (includeActive) currentLine.toList() else emptyList()
+                    selectedLineVertices.forEach { vertex ->
+                        surveyPoints.forEachIndexed { index, point ->
+                            val e = point.e.toDoubleOrNull() ?: return@forEachIndexed
+                            val n = point.n.toDoubleOrNull() ?: return@forEachIndexed
+                            if (abs(e - vertex.e) <= 0.001 && abs(n - vertex.n) <= 0.001) {
+                                selectedPoints.add(index)
+                            }
+                        }
+                    }
                     boxSelecting = false
                     invalidate()
                     onGroupBoxSelected?.invoke(AlignGroupSelection(selectedPoints, selectedLines, includeActive))
