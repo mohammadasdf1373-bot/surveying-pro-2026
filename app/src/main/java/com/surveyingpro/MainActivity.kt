@@ -85,6 +85,7 @@ class MainActivity : Activity() {
     private var loadingDrawing = false
     private val lines = mutableListOf<MutableList<Vertex>>()
     private val dimensions = mutableListOf<DimensionAnnotation>()
+    private var directSelectedLineIndex = -1
     // Selected points and complete polylines that move together during ALIGN.
     private val alignmentGroupIndices = mutableSetOf<Int>()
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
@@ -339,6 +340,11 @@ class MainActivity : Activity() {
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
         plot.onPasteTap = { target -> pasteClipboardAt(target) }
+        plot.onLineTap = { index ->
+            directSelectedLineIndex = index
+            plot.setSelectedLine(index)
+            showSelectedLineActions(index)
+        }
         plot.onAlignPointTap = { vertex -> handleAlignPointPicked(vertex) }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
@@ -413,6 +419,50 @@ class MainActivity : Activity() {
         usbReceiverRegistered = true
     }
 
+    private fun showSelectedLineActions(index: Int) {
+        if (index !in lines.indices) return
+        val actions = arrayOf("Move", "تغییر رنگ", "حذف")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("پلی‌لاین انتخاب شد")
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> {
+                        alignmentGroupIndices.clear()
+                        alignmentGroupLineIndices.clear()
+                        alignmentGroupLineIndices.add(index)
+                        alignmentGroupIncludesActiveLine = false
+                        persistAlignmentGroup()
+                        startMoveSelectedGroup()
+                    }
+                    1 -> {
+                        colorGroupPointIndices.clear()
+                        colorGroupLineIndices.clear()
+                        colorGroupLineIndices.add(index)
+                        colorGroupIncludesActiveLine = false
+                        chooseGroupColor()
+                    }
+                    2 -> {
+                        if (index in lines.indices) lines.removeAt(index)
+                        alignmentGroupIndices.clear()
+                        alignmentGroupLineIndices.clear()
+                        alignmentGroupIncludesActiveLine = false
+                        persistAlignmentGroup()
+                        directSelectedLineIndex = -1
+                        plot.setSelectedLine(null)
+                        plot.mode = PlotView.Mode.POINTS
+                        persistDrawings()
+                        refresh()
+                        status.text = "پلی‌لاین انتخاب‌شده حذف شد."
+                    }
+                }
+            }
+            .setOnCancelListener {
+                directSelectedLineIndex = -1
+                plot.setSelectedLine(null)
+            }
+            .show()
+    }
+
     private fun chooseGroupColor() {
         val names = arrayOf("قرمز", "سبز", "آبی", "صورتی")
         val colors = intArrayOf(
@@ -440,6 +490,8 @@ class MainActivity : Activity() {
         }
         persistDrawings()
         plot.setData(points, lines, activeLine, designSurface, dimensions)
+        plot.setSelectedLine(null)
+        directSelectedLineIndex = -1
         val selectedLineCount = colorGroupLineIndices.size + if (colorGroupIncludesActiveLine) 1 else 0
         status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${colorGroupPointIndices.size} نقطه و $selectedLineCount پلی‌لاین."
     }
@@ -1420,9 +1472,11 @@ class MainActivity : Activity() {
         val selectedPointVertices = alignmentGroupIndices.mapNotNull { index -> points.getOrNull(index)?.let { Vertex(it.east(), it.north(), it.elev()) } }
         val selectedLines = alignmentGroupLineIndices.mapNotNull { index -> lines.getOrNull(index)?.toList() }.toMutableList()
         if (alignmentGroupIncludesActiveLine && activeLine.isNotEmpty()) selectedLines.add(activeLine.toList())
-        plot.setMovePreview(selectedPointVertices, selectedLines); plot.moveAnchor = null
+        plot.setMovePreview(selectedPointVertices, selectedLines)
+        plot.moveAnchor = selectedPointVertices.firstOrNull() ?: selectedLines.firstOrNull()?.firstOrNull()
+        if (plot.moveAnchor == null) { status.text = "نقطه مبنای گروه پیدا نشد."; return }
         plot.mode = PlotView.Mode.MOVE_GROUP
-        status.text = "MOVE | نقطه مبنا را با کروزر انتخاب کنید؛ سپس نشانگر را به مقصد ببرید و انتخاب کنید."
+        status.text = "MOVE | نقطه مبنا به‌صورت خودکار انتخاب شد؛ مقصد را با کروزر مشخص کنید."
     }
 
     private fun moveSelectedGroupBy(de: Double, dn: Double) {
@@ -1441,7 +1495,7 @@ class MainActivity : Activity() {
             val v = activeLine[i]
             activeLine[i] = v.copy(e = v.e + de, n = v.n + dn)
         }
-        plot.clearMovePreview(); plot.mode = PlotView.Mode.POINTS
+        plot.clearMovePreview(); plot.setSelectedLine(null); directSelectedLineIndex = -1; plot.mode = PlotView.Mode.POINTS
         persistPoints(); persistDrawings(); refresh()
         status.text = "MOVE انجام شد؛ فقط گروه انتخاب‌شده جابه‌جا شد و پس‌زمینه ثابت ماند."
     }
@@ -2061,6 +2115,9 @@ class PlotView(context: Context) : View(context) {
     var pasteAnchor: Vertex? = null
     var onPasteTap: ((Vertex) -> Unit)? = null
     var onMoveGroup: ((Double, Double) -> Unit)? = null
+    var onLineTap: ((Int) -> Unit)? = null
+    private var selectedLineIndex: Int = -1
+    fun setSelectedLine(index: Int?) { selectedLineIndex = index ?: -1; invalidate() }
     var onDimensionCreated: ((DimensionAnnotation) -> Unit)? = null
     var moveAnchor: Vertex? = null
     private var movePreviewPoints: List<Vertex> = emptyList()
@@ -2104,6 +2161,10 @@ class PlotView(context: Context) : View(context) {
     private var lastY = 0f
     private var moved = false
     private var downTime = 0L
+    private val longPressHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var longPressRunnable: Runnable? = null
+    private var longPressTriggered = false
+    private var multiTouchGesture = false
     private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var boxSelecting = false
     private var boxStartX = 0f
@@ -2310,20 +2371,22 @@ class PlotView(context: Context) : View(context) {
         paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
-        (finishedLines + listOf(currentLine)).forEach { line ->
+        (finishedLines + listOf(currentLine)).forEachIndexed { lineIndex, line ->
             if (line.size >= 2) {
                 // Always render imported lines and polylines as outlines.
                 // Labels use FILL, so restore STROKE before each new path.
                 paint.style = Paint.Style.STROKE
-                paint.color = line.first().color
-                paint.strokeWidth = 3f
-                paint.pathEffect = null
+                val baseLineColor = line.first().color
+                paint.color = if (lineIndex == selectedLineIndex) Color.argb(145, Color.red(baseLineColor), Color.green(baseLineColor), Color.blue(baseLineColor)) else baseLineColor
+                paint.strokeWidth = if (lineIndex == selectedLineIndex) dpLocal(5f) else 3f
+                paint.pathEffect = if (lineIndex == selectedLineIndex) DashPathEffect(floatArrayOf(dpLocal(12f), dpLocal(8f)), 0f) else null
                 val path = Path()
                 line.forEachIndexed { i, v ->
                     val pt = screen(v)
                     if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                 }
                 canvas.drawPath(path, paint)
+                paint.pathEffect = null
                 // Show the measured length of every consecutive segment.
                 for (i in 0 until line.size - 1) {
                     val p1 = line[i]
@@ -2569,6 +2632,27 @@ class PlotView(context: Context) : View(context) {
             intersects(a, b, br, bl) || intersects(a, b, bl, tl)
     }
 
+    private fun distanceToSegment(px: Float, py: Float, a: PointF, b: PointF): Float {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val len2 = dx * dx + dy * dy
+        if (len2 <= 1e-8f) return hypot(px - a.x, py - a.y)
+        val t = (((px - a.x) * dx + (py - a.y) * dy) / len2).coerceIn(0f, 1f)
+        return hypot(px - (a.x + t * dx), py - (a.y + t * dy))
+    }
+
+    private fun findLineAt(x: Float, y: Float): Int? {
+        var bestIndex: Int? = null
+        var bestDistance = dpLocal(19f)
+        finishedLines.forEachIndexed { index, line ->
+            for (i in 0 until line.size - 1) {
+                val d = distanceToSegment(x, y, screen(line[i]), screen(line[i + 1]))
+                if (d <= bestDistance) { bestDistance = d; bestIndex = index }
+            }
+        }
+        return bestIndex
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
@@ -2583,6 +2667,26 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
+                longPressTriggered = false
+                multiTouchGesture = false
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                longPressRunnable = null
+                if (mode != Mode.ALIGN_PICK && mode != Mode.POLYLINE &&
+                    mode != Mode.MOVE_GROUP && mode != Mode.DIMENSION && mode != Mode.PASTE) {
+                    val startX = event.x
+                    val startY = event.y
+                    val pending = Runnable {
+                        if (!moved && !multiTouchGesture) {
+                            longPressTriggered = true
+                            boxSelecting = true
+                            boxEndX = startX
+                            boxEndY = startY
+                            invalidate()
+                        }
+                    }
+                    longPressRunnable = pending
+                    longPressHandler.postDelayed(pending, 2000L)
+                }
                 if (mode == Mode.ALIGN_PICK) {
                     snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
                     invalidate()
@@ -2599,7 +2703,12 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                longPressRunnable = null
+                longPressTriggered = false
+                multiTouchGesture = true
                 moved = true
+                boxSelecting = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -2621,7 +2730,16 @@ class PlotView(context: Context) : View(context) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     if (abs(event.x - boxStartX) > touchSlop || abs(event.y - boxStartY) > touchSlop) moved = true
-                    if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                    if (!longPressTriggered && moved) {
+                        longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        longPressRunnable = null
+                    }
+                    if (longPressTriggered) {
+                        boxEndX = event.x
+                        boxEndY = event.y
+                        boxSelecting = true
+                        invalidate()
+                    } else if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                         boxEndX = event.x; boxEndY = event.y
                         boxSelecting = true
                         invalidate()
@@ -2635,13 +2753,23 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                longPressRunnable = null
                 pointerX = event.x
+                if (multiTouchGesture) {
+                    multiTouchGesture = false
+                    longPressTriggered = false
+                    boxSelecting = false
+                    snapPreview = null
+                    invalidate()
+                    return true
+                }
                 pointerY = event.y
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE || mode == Mode.MOVE_GROUP || mode == Mode.DIMENSION) cursorY(event.y) else event.y
                 snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
-                if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                if (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
@@ -2680,6 +2808,7 @@ class PlotView(context: Context) : View(context) {
                         }
                     }
                     boxSelecting = false
+                    longPressTriggered = false
                     invalidate()
                     val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
                     if (mode == Mode.COLOR_SELECT) onColorGroupBoxSelected?.invoke(selection)
@@ -2698,13 +2827,31 @@ class PlotView(context: Context) : View(context) {
                     // Commit exactly at the offset CAD cursor, not at the fingertip.
                     handleTap(releaseX, releaseY)
                 } else if (!moved && !scaleDetector.isInProgress) {
-                    handleTap(event.x, event.y)
+                    val canSelectLine = mode == Mode.POINTS || mode == Mode.FREE || mode == Mode.DELETE_POINT
+                    val lineIndex = if (canSelectLine) findLineAt(event.x, event.y) else null
+                    if (lineIndex != null) {
+                        selectedLineIndex = lineIndex
+                        invalidate()
+                        onLineTap?.invoke(lineIndex)
+                    } else {
+                        handleTap(event.x, event.y)
+                    }
                 }
                 snapPreview = null
                 snapKind = ""
                 polylinePreview = null
                 invalidate()
                 performClick()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                longPressRunnable = null
+                longPressTriggered = false
+                multiTouchGesture = false
+                boxSelecting = false
+                snapPreview = null
+                invalidate()
                 return true
             }
         }
