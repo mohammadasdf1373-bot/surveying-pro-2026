@@ -1528,7 +1528,9 @@ class MainActivity : Activity() {
         val active = drawings.firstOrNull { it.id == activeDrawingId }
         if (active != null) {
             active.points.clear(); active.points.addAll(points)
-            active.lines.clear(); lines.forEach { active.lines.add(it.toMutableList()) }
+            // Vertex is immutable; retain each existing line list instead of cloning
+            // every vertex on the UI thread (large DXFs can contain 100k+ segments).
+            active.lines.clear(); active.lines.addAll(lines)
             active.activeLine.clear(); active.activeLine.addAll(activeLine)
             active.surface = designSurface
             active.textLabels.clear(); active.textLabels.addAll(dxfTextLabels)
@@ -1537,7 +1539,10 @@ class MainActivity : Activity() {
         val snapshot = drawings.map { doc ->
             doc.copy(
                 points = doc.points.toMutableList(),
-                lines = doc.lines.map { it.toMutableList() }.toMutableList(),
+                // Shallow-copy the outer collection only. Inner vertex lists are
+                // immutable during serialization and are shared to avoid UI-thread
+                // allocations proportional to the entire DXF file.
+                lines = doc.lines.toMutableList(),
                 activeLine = doc.activeLine.toMutableList(),
                 textLabels = doc.textLabels.toMutableList(),
                 curves = doc.curves.toMutableList()
@@ -2610,6 +2615,7 @@ class PlotView(context: Context) : View(context) {
 
     private fun scheduleLinePathBuild() {
         val snapshot = finishedLines.toList()
+        val curvesSnapshot = dxfCurves.toList()
         val selected = highlightedLineIndices
         val originE = centerE
         val originN = centerN
@@ -2641,7 +2647,7 @@ class PlotView(context: Context) : View(context) {
                 }
                 // Build curve geometry in the same world-coordinate cache.
                 // Never tessellate hundreds of arcs/ellipses again during onDraw.
-                dxfCurves.forEach { curve ->
+                curvesSnapshot.forEach { curve ->
                     val path = curvePaths.getOrPut(curve.color) { Path() }
                     val span = curve.endAngle - curve.startAngle
                     val pieces = ceil(abs(span) / (Math.PI / 2.0)).toInt().coerceIn(1, 4096)
