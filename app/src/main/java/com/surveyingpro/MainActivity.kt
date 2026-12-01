@@ -2531,6 +2531,7 @@ class PlotView(context: Context) : View(context) {
     private val pathCacheLock = Any()
     @Volatile private var cachedLinePaths: Map<Int, Path> = emptyMap()
     @Volatile private var cachedSelectedPath: Path? = null
+    @Volatile private var cachedCurvePaths: Map<Int, Path> = emptyMap()
     @Volatile private var cachedOriginE = 0.0
     @Volatile private var cachedOriginN = 0.0
     private var pathBuildVersion = 0
@@ -2620,6 +2621,7 @@ class PlotView(context: Context) : View(context) {
             try {
                 val paths = HashMap<Int, Path>()
                 val selectedPath = Path()
+                val curvePaths = HashMap<Int, Path>()
                 snapshot.forEachIndexed { index, line ->
                     if (line.size < 2) return@forEachIndexed
                     val target = if (index in selected) selectedPath
@@ -2637,10 +2639,40 @@ class PlotView(context: Context) : View(context) {
                         }
                     }
                 }
+                // Build curve geometry in the same world-coordinate cache.
+                // Never tessellate hundreds of arcs/ellipses again during onDraw.
+                dxfCurves.forEach { curve ->
+                    val path = curvePaths.getOrPut(curve.color) { Path() }
+                    val span = curve.endAngle - curve.startAngle
+                    val pieces = ceil(abs(span) / (Math.PI / 2.0)).toInt().coerceIn(1, 4096)
+                    fun worldPoint(t: Double): Pair<Double, Double> =
+                        Pair(curve.centerE + curve.axisUE*cos(t) + curve.axisVE*sin(t) - originE,
+                             curve.centerN + curve.axisUN*cos(t) + curve.axisVN*sin(t) - originN)
+                    fun worldDerivative(t: Double): Pair<Double, Double> =
+                        Pair(-curve.axisUE*sin(t) + curve.axisVE*cos(t),
+                             -curve.axisUN*sin(t) + curve.axisVN*cos(t))
+                    var t0 = curve.startAngle
+                    val first = worldPoint(t0)
+                    path.moveTo(first.first.toFloat(), first.second.toFloat())
+                    for (part in 0 until pieces) {
+                        val t1 = curve.startAngle + span * (part + 1) / pieces
+                        val p0 = worldPoint(t0); val p1 = worldPoint(t1)
+                        val d0 = worldDerivative(t0); val d1 = worldDerivative(t1)
+                        val k = 4.0 / 3.0 * kotlin.math.tan((t1 - t0) / 4.0)
+                        path.cubicTo(
+                            (p0.first + k*d0.first).toFloat(), (p0.second + k*d0.second).toFloat(),
+                            (p1.first - k*d1.first).toFloat(), (p1.second - k*d1.second).toFloat(),
+                            p1.first.toFloat(), p1.second.toFloat()
+                        )
+                        t0 = t1
+                    }
+                    if (curve.closed) path.close()
+                }
                 synchronized(pathCacheLock) {
                     if (version == pathBuildVersion) {
                         cachedLinePaths = paths
                         cachedSelectedPath = if (selectedPath.isEmpty) null else selectedPath
+                        cachedCurvePaths = curvePaths
                         cachedOriginE = originE
                         cachedOriginN = originN
                     }
@@ -2927,24 +2959,12 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        // Curved entities are comparatively few and retain their native geometry.
-        val curvePathsByColor = HashMap<Int, Path>()
-        dxfCurves.forEach { curve ->
-            val samples = (0..8).map { step ->
-                val t = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 8.0
-                val e = curve.centerE + curve.axisUE*cos(t) + curve.axisVE*sin(t)
-                val n = curve.centerN + curve.axisUN*cos(t) + curve.axisVN*sin(t)
-                screen(Vertex(e,n))
-            }
-            if (samples.any { it.x >= -48f && it.x <= width + 48f && it.y >= -48f && it.y <= height + 48f }) {
-                val path = curvePathsByColor.getOrPut(curve.color) { Path() }
-                appendConicPath(path, curve)
-            }
-        }
+        // Curves/ellipses are cached with linework; drawing them is now constant-cost
+        // per color and does not rebuild cubic geometry on every touch frame.
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f
+        paint.strokeWidth = if (scale > 1e-8f) 3f / scale else 3f
         paint.pathEffect = null
-        curvePathsByColor.forEach { (color, path) ->
+        cachedCurvePaths.forEach { (color, path) ->
             paint.color = color
             canvas.drawPath(path, paint)
         }
@@ -3092,11 +3112,16 @@ class PlotView(context: Context) : View(context) {
             canvas.drawRect(left, top, right, bottom, paint)
         }
 
-        // DXF labels are annotations, never survey points; persist separately from measured POINT entities.
-        dxfTextLabels.forEach { label ->
-            val pt = screen(Vertex(label.e, label.n))
-            if (pt.x < -200f || pt.x > width + 200f || pt.y < -200f || pt.y > height + 200f) return@forEach
-            canvas.save()
+        // Dense CAD text is a level-of-detail layer: preserve every label in memory,
+        // but draw labels only when zoomed in and cap visible labels per frame.
+        if (dxfTextLabels.size <= 600 || zoom >= 1.5f) {
+            var renderedTextLabels = 0
+            dxfTextLabels.forEach { label ->
+                if (renderedTextLabels >= 1000) return@forEach
+                val pt = screen(Vertex(label.e, label.n))
+                if (pt.x < -200f || pt.x > width + 200f || pt.y < -200f || pt.y > height + 200f) return@forEach
+                renderedTextLabels++
+                canvas.save()
             canvas.rotate(-label.rotation.toFloat(), pt.x, pt.y)
             paint.style = Paint.Style.FILL
             paint.color = label.color
@@ -3105,10 +3130,14 @@ class PlotView(context: Context) : View(context) {
             label.text.split('\n').forEachIndexed { index, line ->
                 canvas.drawText(line, pt.x, pt.y + index * paint.textSize * 1.15f, paint)
             }
-            canvas.restore()
+                canvas.restore()
+            }
         }
-        // Red point markers with original point numbers
+        // Red point markers with original point numbers. Keep all markers available,
+        // while label rendering is density-aware to prevent thousands of text draws per frame.
         paint.style = Paint.Style.FILL
+        var renderedPointLabels = 0
+        val drawPointLabels = surveyPoints.size <= 1000 || zoom >= 2.0f
         surveyPoints.forEach { point ->
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
@@ -3143,9 +3172,12 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.FILL
             paint.color = point.color
             canvas.drawCircle(pt.x, pt.y, 2.8f, paint)
-            drawMapLabel(canvas, point.id, pt.x + 15f, pt.y - 12f)
+            if (drawPointLabels && renderedPointLabels < 800) {
+                drawMapLabel(canvas, point.id, pt.x + 15f, pt.y - 12f)
+                renderedPointLabels++
+            }
             val ds = designSurface
-            if (ds != null) {
+            if (ds != null && drawPointLabels && renderedPointLabels <= 800) {
                 val dx = ds.end.e - ds.start.e
                 val dy = ds.end.n - ds.start.n
                 val den = dx * dx + dy * dy
