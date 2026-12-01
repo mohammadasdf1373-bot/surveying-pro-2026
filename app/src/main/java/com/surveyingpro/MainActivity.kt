@@ -906,7 +906,7 @@ class MainActivity : Activity() {
                             val clean=rawText.replace("\\P","\\n").replace("{","").replace("}","")
                             val h=(value(40) ?: 2.5).coerceAtLeast(0.01); val rot=value(50) ?: 0.0
                             val v=vertex(x,y,value(30) ?: 0.0)
-                            importedPoints.add(SurveyPoint("TXT\${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF_TEXT\u001F$h\u001F$rot\u001F$clean",color=entityColor()))
+                            importedPoints.add(SurveyPoint("TXT${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF_TEXT\u001F$h\u001F$rot\u001F$clean",color=entityColor()))
                         }
                     }
                 }
@@ -1850,8 +1850,8 @@ class MainActivity : Activity() {
             val rotation = fields.getOrNull(2)?.toDoubleOrNull() ?: 0.0
             val label = fields.getOrNull(3).orEmpty().replace("\n", "\\P")
             out.append("0\nTEXT\n8\nTEXT\n")
-            out.append("10\n\${dxfNumber(p.east())}\n20\n\${dxfNumber(p.north())}\n30\n\${dxfNumber(p.elev())}\n")
-            out.append("40\n\${dxfNumber(h)}\n50\n\${dxfNumber(rotation)}\n1\n$label\n")
+            out.append("10\n${dxfNumber(p.east())}\n20\n${dxfNumber(p.north())}\n30\n${dxfNumber(p.elev())}\n")
+            out.append("40\n${dxfNumber(h)}\n50\n${dxfNumber(rotation)}\n1\n$label\n")
         }
 
         // هر پلی‌لاین یک موجودیت مستقل است؛ خطوط به هم وصل نمی‌شوند.
