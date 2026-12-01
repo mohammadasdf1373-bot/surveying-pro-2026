@@ -794,7 +794,8 @@ class MainActivity : Activity() {
             }
             return result
         }
-        val blocks = mutableMapOf<String, List<DxfEntity>>()
+        data class DxfBlock(val entities: List<DxfEntity>, val baseX: Double, val baseY: Double)
+        val blocks = mutableMapOf<String, DxfBlock>()
         val blockData = sections["BLOCKS"] ?: emptyList()
         var bi = 0
         while (bi < blockData.size) {
@@ -806,7 +807,11 @@ class MainActivity : Activity() {
                 val contents = mutableListOf<Pair<Int, String>>()
                 while (bi < blockData.size && !(blockData[bi].first == 0 && blockData[bi].second.equals("ENDBLK", true))) contents.add(blockData[bi++])
                 if (bi < blockData.size) { bi++; while (bi < blockData.size && blockData[bi].first != 0) bi++ }
-                if (!name.isNullOrBlank()) blocks[name.uppercase(Locale.US)] = parseEntities(contents)
+                if (!name.isNullOrBlank()) {
+                    val baseX = header.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull() ?: 0.0
+                    val baseY = header.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull() ?: 0.0
+                    blocks[name.uppercase(Locale.US)] = DxfBlock(parseEntities(contents), baseX, baseY)
+                }
             } else bi++
         }
         val importedPoints = mutableListOf<SurveyPoint>()
@@ -966,8 +971,11 @@ class MainActivity : Activity() {
                     val beforeBlockLines = importedLines.size
                     val blockName = entity.data.firstOrNull { it.first == 2 }?.second?.uppercase(Locale.US)
                     val dimensionBlock = blockName?.let { blocks[it] }
-                    if (!dimensionBlock.isNullOrEmpty()) {
-                        dimensionBlock.forEach { emit(it, transform, depth + 1) }
+                    if (dimensionBlock != null && dimensionBlock.entities.isNotEmpty()) {
+                        val defX=value(10) ?: 0.0
+                        val defY=value(20) ?: 0.0
+                        val dimensionTransform=Affine(tx=defX-dimensionBlock.baseX,ty=defY-dimensionBlock.baseY)
+                        dimensionBlock.entities.forEach { emit(it, transform.then(dimensionTransform), depth + 1) }
                     }
                     // Fallback for DXFs whose dimension block is absent or empty.
                     if (importedLines.size == beforeBlockLines) {
@@ -990,12 +998,17 @@ class MainActivity : Activity() {
                         val cols=(value(70)?.toInt() ?: 1).coerceIn(1,100)
                         val rowsCount=(value(71)?.toInt() ?: 1).coerceIn(1,100)
                         val colSpace=value(44) ?: 0.0; val rowSpace=value(45) ?: 0.0
+                        val baseOffsetX=c*sx*block.baseX-sn*sy*block.baseY
+                        val baseOffsetY=sn*sx*block.baseX+c*sy*block.baseY
                         for(row in 0 until rowsCount) for(col in 0 until cols) {
-                            val ox=x+c*(col*colSpace*sx-row*rowSpace*sy)
-                            val oy=y+sn*(col*colSpace*sx-row*rowSpace*sy)
-                            val local=Affine(c*sx,sn*sx,-sn*sy,c*sy,ox,oy)
+                            // Array columns and rows are offset along their own
+                            // rotated local axes; subtract the BLOCK base point.
+                            val arrayX=c*col*colSpace*sx-sn*row*rowSpace*sy
+                            val arrayY=sn*col*colSpace*sx+c*row*rowSpace*sy
+                            val local=Affine(c*sx,sn*sx,-sn*sy,c*sy,
+                                x+arrayX-baseOffsetX,y+arrayY-baseOffsetY)
                             val combined=transform.then(local)
-                            block.forEach { emit(it,combined,depth+1) }
+                            block.entities.forEach { emit(it,combined,depth+1) }
                         }
                     }
                 }
