@@ -720,7 +720,22 @@ class MainActivity : Activity() {
         startActivityForResult(intent, PICK_DXF)
     }
 
+    // Large DXF files are parsed away from the UI thread so opening them does not freeze
+    // touch handling, zooming, or the Android window.
     private fun importDxf(uri: Uri) {
+        status.text = "در حال خواندن و پردازش DXF؛ لطفاً صبر کن..."
+        thread(name = "DXF-import") {
+            try {
+                importDxfBlocking(uri)
+            } catch (e: OutOfMemoryError) {
+                runOnUiThread { status.text = "حافظه برای این فایل DXF کافی نیست. فایل را به چند بخش یا چند نقشه کوچک‌تر تقسیم کن." }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "خطا در ورود DXF: ${e.message ?: "ساختار فایل قابل‌خواندن نیست."}" }
+            }
+        }
+    }
+
+    private fun importDxfBlocking(uri: Uri) {
         // Read DXF as a stream: avoid keeping the full byte array, decoded
         // source string and split line array in memory at the same time.
         val pairs = mutableListOf<Pair<Int, String>>()
@@ -1129,14 +1144,17 @@ class MainActivity : Activity() {
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
-        points.addAll(importedPoints)
-        lines.addAll(importedLines)
-        persistPoints()
-        refresh()
-        plot.resetView()
-        val textCount = importedPoints.count { it.description.startsWith("DXF_TEXT") }
-        val pointCount = importedPoints.size - textCount
-        status.text = "DXF وارد شد | نقاط: $pointCount | متن: $textCount | عوارض خطی: ${importedLines.size}"
+        // Publish parsed geometry on the UI thread only after parsing is complete.
+        runOnUiThread {
+            points.addAll(importedPoints)
+            lines.addAll(importedLines)
+            persistPoints()
+            refresh()
+            plot.resetView()
+            val textCount = importedPoints.count { it.description.startsWith("DXF_TEXT") }
+            val pointCount = importedPoints.size - textCount
+            status.text = "DXF وارد شد | نقاط: $pointCount | متن: $textCount | عوارض خطی: ${importedLines.size}"
+        }
     }
 
     private var gpsWebView: WebView? = null
