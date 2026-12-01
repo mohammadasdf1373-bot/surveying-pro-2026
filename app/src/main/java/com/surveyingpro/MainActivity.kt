@@ -291,7 +291,7 @@ class MainActivity : Activity() {
             "پاک‌کردن خطوط" to {
                 lines.clear()
                 activeLine.clear()
-                plot.setData(points, lines, activeLine, designSurface)
+                plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
                 status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
             }
         ))
@@ -489,7 +489,7 @@ class MainActivity : Activity() {
             activeLine.indices.forEach { index -> activeLine[index] = activeLine[index].copy(color = color) }
         }
         persistDrawings()
-        plot.setData(points, lines, activeLine, designSurface)
+        plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
         val selectedLineCount = colorGroupLineIndices.size + if (colorGroupIncludesActiveLine) 1 else 0
         status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${colorGroupPointIndices.size} نقطه و $selectedLineCount پلی‌لاین."
     }
@@ -627,7 +627,7 @@ class MainActivity : Activity() {
                         )
                         surfaceControlActive = false
                         persistDrawings()
-                        plot.setData(points, lines, activeLine, designSurface)
+                        plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
                         plot.resetView()
                         pageTwo.dismiss()
                         pageOne.dismiss()
@@ -1689,7 +1689,7 @@ class MainActivity : Activity() {
             activeLine.add(vertex)
             // PlotView keeps its own immutable drawing snapshot; refresh it now
             // so every confirmed segment appears immediately, not only on Finish.
-            plot.setData(points, lines, activeLine, designSurface)
+            plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
         }
         persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
@@ -1700,7 +1700,7 @@ class MainActivity : Activity() {
         if (activeLine.size >= 2) lines.add(activeLine.toMutableList())
         val count = activeLine.size
         activeLine = mutableListOf()
-        plot.setData(points, lines, activeLine, designSurface)
+        plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
         persistDrawings()
         status.text = if (count >= 2) {
             "ترسیم خط متوقف شد؛ ${count} رأس و تمام نقاط برداشت‌شده حفظ شدند. برای مسیر بعدی «شروع ترسیم خودکار» را بزن."
@@ -1719,7 +1719,7 @@ class MainActivity : Activity() {
         if (first.e != last.e || first.n != last.n) activeLine.add(first)
         lines.add(activeLine.toMutableList())
         activeLine = mutableListOf()
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
         persistDrawings()
         status.text = "محدوده بسته شد."
     }
@@ -2114,7 +2114,7 @@ class MainActivity : Activity() {
                         "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" +
                             if (it.description.isNotBlank()) " | ${it.description}" else ""
                     }
-                    plot.setData(points, lines, activeLine, designSurface)
+                    plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
                     status.text = "نقطه ${point.id} حذف شد؛ سایر نقاط و خطوط حفظ شدند."
                 }
                 plot.mode = PlotView.Mode.POINTS
@@ -2452,7 +2452,7 @@ class MainActivity : Activity() {
             pointList.text = points.takeLast(80).joinToString("\n") {
                 "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
             }
-            plot.setData(points, lines, activeLine, designSurface)
+            plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
             status.text = surfaceMessage ?: if (autoLineEnabled) {
                 "نقطه ${measuredPoint.id} ثبت و به خط جاری وصل شد | رأس‌های خط: ${activeLine.size}"
             } else {
@@ -2636,7 +2636,7 @@ class PlotView(context: Context) : View(context) {
         val sampleE = ArrayList<Double>(12000)
         val sampleN = ArrayList<Double>(12000)
         var coordinateCount = 0
-        val totalVertices = surveyPoints.size + finishedLines.sumOf { it.size } + currentLine.size
+        val totalVertices = surveyPoints.size + finishedLines.sumOf { it.size } + currentLine.size + dxfCurves.size * 16
         val sampleStride = (totalVertices / 12000).coerceAtLeast(1)
         fun include(e: Double, n: Double) {
             if (!e.isFinite() || !n.isFinite()) return
@@ -2653,6 +2653,13 @@ class PlotView(context: Context) : View(context) {
         }
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
+        dxfCurves.forEach { curve ->
+            for (step in 0..16) {
+                val angle = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 16.0
+                include(curve.centerE + curve.axisUE * kotlin.math.cos(angle) + curve.axisVE * kotlin.math.sin(angle),
+                    curve.centerN + curve.axisUN * kotlin.math.cos(angle) + curve.axisVN * kotlin.math.sin(angle))
+            }
+        }
         surfaceCorners().forEach { include(it.e, it.n) }
         if (coordinateCount == 0) return
         sampleE.sort(); sampleN.sort()
@@ -2731,6 +2738,40 @@ class PlotView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!initialized) fitToData()
+    }
+
+    private fun appendConicPath(path: Path, curve: DxfCurveEntity) {
+        val scale = baseScale * zoom
+        fun point(t: Double): PointF {
+            val e = curve.centerE + curve.axisUE * cos(t) + curve.axisVE * sin(t)
+            val n = curve.centerN + curve.axisUN * cos(t) + curve.axisVN * sin(t)
+            return PointF(width / 2f + ((e-centerE)*scale).toFloat() + panX,
+                height / 2f - ((n-centerN)*scale).toFloat() + panY)
+        }
+        fun derivative(t: Double): PointF {
+            val de = -curve.axisUE * sin(t) + curve.axisVE * cos(t)
+            val dn = -curve.axisUN * sin(t) + curve.axisVN * cos(t)
+            return PointF((de*scale).toFloat(), (-dn*scale).toFloat())
+        }
+        val span = curve.endAngle - curve.startAngle
+        val pieces = ceil(abs(span) / (Math.PI / 2.0)).toInt().coerceIn(1, 4096)
+        var t0 = curve.startAngle
+        val first = point(t0)
+        path.moveTo(first.x, first.y)
+        for (i in 0 until pieces) {
+            val t1 = curve.startAngle + span * (i + 1) / pieces
+            val p0 = point(t0); val p1 = point(t1)
+            val d0 = derivative(t0); val d1 = derivative(t1)
+            val delta = t1 - t0
+            val k = (4.0 / 3.0 * kotlin.math.tan(delta / 4.0)).toFloat()
+            path.cubicTo(
+                p0.x + k*d0.x, p0.y + k*d0.y,
+                p1.x - k*d1.x, p1.y - k*d1.y,
+                p1.x, p1.y
+            )
+            t0 = t1
+        }
+        if (curve.closed) path.close()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -2822,6 +2863,18 @@ class PlotView(context: Context) : View(context) {
             appendVisibleLine(line, index in highlightedLineIndices)
         }
         appendVisibleLine(currentLine, false)
+        dxfCurves.forEach { curve ->
+            val samples = (0..8).map { step ->
+                val t = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 8.0
+                val e = curve.centerE + curve.axisUE*cos(t) + curve.axisVE*sin(t)
+                val n = curve.centerN + curve.axisUN*cos(t) + curve.axisVN*sin(t)
+                screen(Vertex(e,n))
+            }
+            if (samples.any { it.x >= leftEdge && it.x <= rightEdge && it.y >= topEdge && it.y <= bottomEdge }) {
+                val path = pathsByColor.getOrPut(curve.color) { Path() }
+                appendConicPath(path, curve)
+            }
+        }
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 3f
         paint.pathEffect = null
