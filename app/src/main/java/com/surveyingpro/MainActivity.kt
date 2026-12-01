@@ -803,7 +803,7 @@ class MainActivity : Activity() {
         var pointNumber = 1
         var expandedCount = 0
         fun emit(entity: DxfEntity, transform: Affine, depth: Int) {
-            if (depth > 8 || expandedCount > 50000) return
+            if (depth > 12 || expandedCount >= 250000) return
             expandedCount++
             fun value(code: Int): Double? = entity.data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
             fun all(code: Int): List<Double> = entity.data.filter { it.first == code }.mapNotNull { it.second.toDoubleOrNull() }
@@ -834,20 +834,59 @@ class MainActivity : Activity() {
                         importedLines.add(mutableListOf(vertex(x1,y1,value(30) ?: 0.0),vertex(x2,y2,value(31) ?: 0.0)))
                 }
                 "LWPOLYLINE", "POLYLINE" -> {
-                    val verts = if (entity.type == "LWPOLYLINE") {
-                        val xs=all(10); val ys=all(20); val z=value(38) ?: 0.0
-                        xs.zip(ys).map { vertex(it.first,it.second,z) }
-                    } else entity.children.filter { it.type=="VERTEX" }.mapNotNull { child ->
-                        val x=child.data.firstOrNull { it.first==10 }?.second?.toDoubleOrNull()
-                        val y=child.data.firstOrNull { it.first==20 }?.second?.toDoubleOrNull()
-                        val z=child.data.firstOrNull { it.first==30 }?.second?.toDoubleOrNull() ?: value(30) ?: 0.0
-                        if (x!=null && y!=null) vertex(x,y,z) else null
-                    }
-                    if (verts.size>=2) {
-                        val closed=((entity.data.firstOrNull { it.first==70 }?.second?.toIntOrNull() ?: 0) and 1)!=0
-                        val line=verts.toMutableList()
-                        if (closed && line.first()!=line.last()) line.add(line.first())
-                        importedLines.add(line)
+                    // Preserve bulge values (DXF group 42) so curved polyline
+                    // segments are tessellated as arcs instead of straight chords.
+                    val rawVertices: List<Triple<Double, Double, Double>> =
+                        if (entity.type == "LWPOLYLINE") {
+                            val xs = all(10)
+                            val ys = all(20)
+                            val bulges = all(42)
+                            val z = value(38) ?: 0.0
+                            xs.zip(ys).mapIndexed { index, pair ->
+                                Triple(pair.first, pair.second, bulges.getOrElse(index) { 0.0 })
+                            }
+                        } else {
+                            entity.children.filter { it.type == "VERTEX" }.mapNotNull { child ->
+                                val x = child.data.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull()
+                                val y = child.data.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull()
+                                val bulge = child.data.firstOrNull { it.first == 42 }?.second?.toDoubleOrNull() ?: 0.0
+                                if (x != null && y != null) Triple(x, y, bulge) else null
+                            }
+                        }
+                    if (rawVertices.size >= 2) {
+                        val closed = ((entity.data.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1) != 0
+                        val z = if (entity.type == "LWPOLYLINE") value(38) ?: 0.0 else value(30) ?: 0.0
+                        val line = mutableListOf<Vertex>()
+                        val segmentCount = if (closed) rawVertices.size else rawVertices.size - 1
+                        for (segment in 0 until segmentCount) {
+                            val a = rawVertices[segment]
+                            val b = rawVertices[(segment + 1) % rawVertices.size]
+                            line.add(vertex(a.first, a.second, z))
+                            val bulge = a.third
+                            val dx = b.first - a.first
+                            val dy = b.second - a.second
+                            val chord = hypot(dx, dy)
+                            if (abs(bulge) > 1e-8 && chord > 1e-9) {
+                                val sweep = 4.0 * atan(bulge)
+                                val centerOffset = chord * (1.0 - bulge * bulge) / (4.0 * bulge)
+                                val centerX = (a.first + b.first) / 2.0 - (dy / chord) * centerOffset
+                                val centerY = (a.second + b.second) / 2.0 + (dx / chord) * centerOffset
+                                val radius = hypot(a.first - centerX, a.second - centerY)
+                                val startAngle = atan2(a.second - centerY, a.first - centerX)
+                                val steps = ceil(abs(sweep) / (Math.PI / 36.0)).toInt().coerceIn(2, 180)
+                                for (step in 1 until steps) {
+                                    val angle = startAngle + sweep * step / steps
+                                    line.add(vertex(centerX + radius * cos(angle), centerY + radius * sin(angle), z))
+                                }
+                            }
+                        }
+                        if (!closed) {
+                            val last = rawVertices.last()
+                            line.add(vertex(last.first, last.second, z))
+                        } else if (line.isNotEmpty()) {
+                            line.add(line.first())
+                        }
+                        if (line.size >= 2) importedLines.add(line)
                     }
                 }
                 "CIRCLE", "ARC" -> {
