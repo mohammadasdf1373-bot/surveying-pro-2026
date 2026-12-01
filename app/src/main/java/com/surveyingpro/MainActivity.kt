@@ -2081,17 +2081,24 @@ class PlotView(context: Context) : View(context) {
     private var boxStartY = 0f
     private var boxEndX = 0f
     private var boxEndY = 0f
+    // A stationary 2-second press starts a rectangular selection gesture.
+    private val longPressHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var longPressRunnable: Runnable? = null
+    private var longPressTriggered = false
+    private var multiTouchGesture = false
 
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean = true
+
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
                 zoom = (zoom * detector.scaleFactor).coerceIn(0.15f, 100f)
                 val factor = zoom / oldZoom
                 panX = detector.focusX - (detector.focusX - panX) * factor
                 panY = detector.focusY - (detector.focusY - panY) * factor
-                invalidate()
+                postInvalidateOnAnimation()
                 return true
             }
         }
@@ -2542,6 +2549,24 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
+                longPressTriggered = false
+                multiTouchGesture = false
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                if (mode == Mode.POINTS) {
+                    val startX = event.x
+                    val startY = event.y
+                    val pending = Runnable {
+                        if (mode == Mode.POINTS && !moved && !multiTouchGesture) {
+                            longPressTriggered = true
+                            boxSelecting = true
+                            boxEndX = startX
+                            boxEndY = startY
+                            invalidate()
+                        }
+                    }
+                    longPressRunnable = pending
+                    longPressHandler.postDelayed(pending, 2000L)
+                }
                 if (mode == Mode.ALIGN_PICK) {
                     snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
                     invalidate()
@@ -2557,16 +2582,31 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                longPressRunnable = null
+                multiTouchGesture = true
+                moved = true
+                boxSelecting = false
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                multiTouchGesture = true
                 moved = true
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 pointerX = event.x
                 pointerY = event.y
+                if (event.pointerCount >= 2 || multiTouchGesture) {
+                    moved = true
+                    postInvalidateOnAnimation()
+                    return true
+                }
                 val cx = cursorX(event.x)
                 val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
-                snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
-                if (!snapEnabled) snapKind = ""
+                val needsSnapPreview = mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK || mode == Mode.FREE
+                snapPreview = if (snapEnabled && needsSnapPreview) findSnapVertex(cx, cy) else null
+                if (!snapEnabled || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
@@ -2578,7 +2618,12 @@ class PlotView(context: Context) : View(context) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     if (abs(event.x - boxStartX) > touchSlop || abs(event.y - boxStartY) > touchSlop) moved = true
-                    if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                    if (longPressTriggered) {
+                        boxEndX = event.x
+                        boxEndY = event.y
+                        boxSelecting = true
+                        postInvalidateOnAnimation()
+                    } else if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                         boxEndX = event.x; boxEndY = event.y
                         boxSelecting = true
                         invalidate()
@@ -2592,13 +2637,24 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                longPressRunnable = null
                 pointerX = event.x
                 pointerY = event.y
+                if (multiTouchGesture) {
+                    multiTouchGesture = false
+                    longPressTriggered = false
+                    boxSelecting = false
+                    snapPreview = null
+                    snapKind = ""
+                    postInvalidateOnAnimation()
+                    return true
+                }
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
                 snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
-                if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                if (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
@@ -2610,18 +2666,16 @@ class PlotView(context: Context) : View(context) {
                         val n = p.n.toDoubleOrNull() ?: return@mapIndexedNotNull null
                         if (pointInsideRect(screen(Vertex(e, n)), left, top, right, bottom)) index else null
                     }.toMutableSet()
-                    fun lineTouchesBox(line: List<Vertex>): Boolean {
+                    // Select a polyline only when every one of its vertices is
+                    // fully enclosed by the rectangle; crossing/touching is not enough.
+                    fun lineFullyInsideBox(line: List<Vertex>): Boolean {
                         if (line.isEmpty()) return false
-                        val screenPoints = line.map { screen(it) }
-                        if (screenPoints.any { pointInsideRect(it, left, top, right, bottom) }) return true
-                        return (0 until screenPoints.size - 1).any { i ->
-                            segmentIntersectsRect(screenPoints[i], screenPoints[i + 1], left, top, right, bottom)
-                        }
+                        return line.all { pointInsideRect(screen(it), left, top, right, bottom) }
                     }
                     val selectedLines = finishedLines.mapIndexedNotNull { index, line ->
-                        if (lineTouchesBox(line)) index else null
+                        if (lineFullyInsideBox(line)) index else null
                     }.toSet()
-                    val includeActive = lineTouchesBox(currentLine)
+                    val includeActive = lineFullyInsideBox(currentLine)
 
                     // When a polyline is selected, include every surveyed point
                     // that is one of its vertices, not only vertices inside the box.
@@ -2637,9 +2691,11 @@ class PlotView(context: Context) : View(context) {
                         }
                     }
                     boxSelecting = false
-                    invalidate()
+                    val wasColorSelection = mode == Mode.COLOR_SELECT
+                    longPressTriggered = false
+                    postInvalidateOnAnimation()
                     val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
-                    if (mode == Mode.COLOR_SELECT) onColorGroupBoxSelected?.invoke(selection)
+                    if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
                 else if (mode == Mode.MOVE_GROUP) {
@@ -2664,6 +2720,17 @@ class PlotView(context: Context) : View(context) {
                 polylinePreview = null
                 invalidate()
                 performClick()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                longPressRunnable = null
+                longPressTriggered = false
+                multiTouchGesture = false
+                boxSelecting = false
+                snapPreview = null
+                snapKind = ""
+                postInvalidateOnAnimation()
                 return true
             }
         }
