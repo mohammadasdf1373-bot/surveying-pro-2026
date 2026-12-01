@@ -2493,7 +2493,7 @@ class PlotView(context: Context) : View(context) {
     var onQuickSelection: ((AlignGroupSelection) -> Unit)? = null
     var onColorGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
     var highlightedLineIndices: Set<Int> = emptySet()
-        set(value) { field = value; invalidate() }
+        set(value) { field = value; scheduleLinePathBuild(); invalidate() }
     var onAlignPointTap: ((Vertex) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
     var alignInstruction: String = "برای شروع، نقطه اولِ گروه مبدأ را انتخاب کنید"
