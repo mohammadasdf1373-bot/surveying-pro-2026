@@ -288,6 +288,9 @@ class MainActivity : Activity() {
                 status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
             }
         ))
+        category("اندازه", Color.rgb(178, 126, 35), listOf(
+            "DIMENSION اندازه‌گذاری" to { startDimension() }
+        ))
         category("سطح", Color.rgb(105, 83, 155), listOf(
             "تعریف سطح طراحی" to { configureDesignSurface() },
             "شروع کنترل سطح" to { startSurfaceControl() },
