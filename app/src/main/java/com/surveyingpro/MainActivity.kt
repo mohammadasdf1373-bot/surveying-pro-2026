@@ -44,6 +44,13 @@ data class SurveyPoint(
 
 data class Vertex(val e: Double, val n: Double, val h: Double = 0.0, val color: Int = Color.rgb(52, 164, 255))
 data class DxfTextLabel(val e: Double, val n: Double, val height: Double, val rotation: Double, val text: String, val color: Int)
+data class DxfCurveEntity(
+    val centerE: Double, val centerN: Double,
+    val axisUE: Double, val axisUN: Double,
+    val axisVE: Double, val axisVN: Double,
+    val startAngle: Double, val endAngle: Double,
+    val color: Int, val closed: Boolean = false
+)
 
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
@@ -68,7 +75,8 @@ data class DrawingDocument(
     val lines: MutableList<MutableList<Vertex>> = mutableListOf(),
     val activeLine: MutableList<Vertex> = mutableListOf(),
     var surface: DesignSurface? = null,
-    val textLabels: MutableList<DxfTextLabel> = mutableListOf()
+    val textLabels: MutableList<DxfTextLabel> = mutableListOf(),
+    val curves: MutableList<DxfCurveEntity> = mutableListOf()
 )
 
 class MainActivity : Activity() {
@@ -84,6 +92,7 @@ class MainActivity : Activity() {
     private var loadingDrawing = false
     private val lines = mutableListOf<MutableList<Vertex>>()
     private val dxfTextLabels = mutableListOf<DxfTextLabel>()
+    private val dxfCurves = mutableListOf<DxfCurveEntity>()
     // Selected points and complete polylines that move together during ALIGN.
     private val alignmentGroupIndices = mutableSetOf<Int>()
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
@@ -839,6 +848,7 @@ class MainActivity : Activity() {
         val importedPoints = mutableListOf<SurveyPoint>()
         val importedLines = mutableListOf<MutableList<Vertex>>()
         val importedTextLabels = mutableListOf<DxfTextLabel>()
+        val importedCurves = mutableListOf<DxfCurveEntity>()
         var pointNumber = 1
         var expandedCount = 0
         fun emit(entity: DxfEntity, transform: Affine, depth: Int) {
@@ -1157,10 +1167,11 @@ class MainActivity : Activity() {
             points.addAll(importedPoints)
             lines.addAll(importedLines)
             dxfTextLabels.addAll(importedTextLabels)
+            dxfCurves.addAll(importedCurves)
             refresh(false)
             persistDrawingsAsync()
             plot.resetView()
-            status.text = "DXF وارد شد | نقاط واقعی: ${importedPoints.size} | متن‌ها: ${importedTextLabels.size} | عوارض خطی: ${importedLines.size}"
+            status.text = "DXF وارد شد | نقاط واقعی: ${importedPoints.size} | متن‌ها: ${importedTextLabels.size} | خطوط: ${importedLines.size} | قوس/دایره/بیضی: ${importedCurves.size}"
         }
     }
 
@@ -1416,6 +1427,7 @@ class MainActivity : Activity() {
         points.clear(); points.addAll(doc.points)
         lines.clear(); doc.lines.forEach { lines.add(it.toMutableList()) }
         dxfTextLabels.clear(); dxfTextLabels.addAll(doc.textLabels)
+        dxfCurves.clear(); dxfCurves.addAll(doc.curves)
         activeLine = doc.activeLine.toMutableList()
         designSurface = doc.surface
         alignmentGroupIndices.clear()
@@ -1448,6 +1460,7 @@ class MainActivity : Activity() {
         doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
         doc.surface = designSurface
         doc.textLabels.clear(); doc.textLabels.addAll(dxfTextLabels)
+        doc.curves.clear(); doc.curves.addAll(dxfCurves)
         persistDrawings()
     }
 
@@ -1461,6 +1474,7 @@ class MainActivity : Activity() {
                 doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
                 doc.surface = designSurface
                 doc.textLabels.clear(); doc.textLabels.addAll(dxfTextLabels)
+                doc.curves.clear(); doc.curves.addAll(dxfCurves)
             }
         }
         val array = JSONArray()
@@ -1509,13 +1523,15 @@ class MainActivity : Activity() {
             active.activeLine.clear(); active.activeLine.addAll(activeLine)
             active.surface = designSurface
             active.textLabels.clear(); active.textLabels.addAll(dxfTextLabels)
+            active.curves.clear(); active.curves.addAll(dxfCurves)
         }
         val snapshot = drawings.map { doc ->
             doc.copy(
                 points = doc.points.toMutableList(),
                 lines = doc.lines.map { it.toMutableList() }.toMutableList(),
                 activeLine = doc.activeLine.toMutableList(),
-                textLabels = doc.textLabels.toMutableList()
+                textLabels = doc.textLabels.toMutableList(),
+                curves = doc.curves.toMutableList()
             )
         }
         val activeId = activeDrawingId
@@ -1630,6 +1646,7 @@ class MainActivity : Activity() {
             lines.clear(); active.lines.forEach { lines.add(it.toMutableList()) }
             activeLine = active.activeLine.toMutableList()
             dxfTextLabels.clear(); dxfTextLabels.addAll(active.textLabels)
+            dxfCurves.clear(); dxfCurves.addAll(active.curves)
             designSurface = active.surface
         } catch (_: Exception) {
             drawings.clear()
@@ -1689,7 +1706,7 @@ class MainActivity : Activity() {
             activeLine.isNotEmpty() -> activeLine.removeAt(activeLine.lastIndex)
             lines.isNotEmpty() -> lines.removeAt(lines.lastIndex)
         }
-        plot.setData(points, lines, activeLine, designSurface, dxfTextLabels)
+        plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
         status.text = "آخرین رأس یا خط برگشت داده شد."
     }
 
@@ -2484,6 +2501,7 @@ class PlotView(context: Context) : View(context) {
     private var currentLine: List<Vertex> = emptyList()
     private var designSurface: DesignSurface? = null
     private var dxfTextLabels: List<DxfTextLabel> = emptyList()
+    private var dxfCurves: List<DxfCurveEntity> = emptyList()
 
     // World/screen transform. Coordinates stay raw; only screen rendering is scaled.
     private var centerE = 0.0
@@ -2526,7 +2544,7 @@ class PlotView(context: Context) : View(context) {
         }
     )
 
-    fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null, textLabels: List<DxfTextLabel> = emptyList()) {
+    fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null, textLabels: List<DxfTextLabel> = emptyList(), curves: List<DxfCurveEntity> = emptyList()) {
         // Keep read-only views of the live collections; copying every vertex
         // on each refresh doubles memory use for large imported DXF drawings.
         surveyPoints = points
@@ -2534,6 +2552,7 @@ class PlotView(context: Context) : View(context) {
         currentLine = active
         designSurface = surface
         dxfTextLabels = textLabels
+        dxfCurves = curves
 
         // Keep the current pan/zoom while incoming points remain visible.
         // If a newly received point falls outside the current CAD viewport,
