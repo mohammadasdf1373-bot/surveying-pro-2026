@@ -348,6 +348,7 @@ class MainActivity : Activity() {
         plot.onPolylineTap = { vertex ->
             if (plot.mode == PlotView.Mode.POLYLINE) addVertex(vertex)
         }
+        plot.onQuickSelection = { selection -> showSelectionActions(selection) }
         // Keep the original ALIGN/COPY group-selection path unchanged.
         plot.onGroupBoxSelected = { selection ->
             val wasCopySelection = plot.mode == PlotView.Mode.COPY_SELECT
@@ -405,6 +406,49 @@ class MainActivity : Activity() {
         }
         registerReceiver(usbDataReceiver, usbFilter)
         usbReceiverRegistered = true
+    }
+
+    private fun showSelectionActions(selection: AlignGroupSelection) {
+        alignmentGroupIndices.clear(); alignmentGroupIndices.addAll(selection.pointIndices)
+        alignmentGroupLineIndices.clear(); alignmentGroupLineIndices.addAll(selection.lineIndices)
+        alignmentGroupIncludesActiveLine = selection.includesActiveLine
+        colorGroupPointIndices.clear(); colorGroupPointIndices.addAll(selection.pointIndices)
+        colorGroupLineIndices.clear(); colorGroupLineIndices.addAll(selection.lineIndices)
+        colorGroupIncludesActiveLine = selection.includesActiveLine
+        persistAlignmentGroup()
+        val lineCount = selection.lineIndices.size + if (selection.includesActiveLine) 1 else 0
+        val options = arrayOf("گروه‌بندی و آماده‌سازی Copy", "تغییر رنگ", "حذف محدوده")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("محدوده انتخاب‌شده: " + selection.pointIndices.size + " نقطه و " + lineCount + " خط")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> { captureDrawingSelection(); status.text = "گروه‌بندی انجام شد؛ گروه برای Move و Copy آماده است." }
+                    1 -> chooseGroupColor()
+                    2 -> confirmDeleteSelectedGroup()
+                }
+            }
+            .setNegativeButton("انصراف", null).show()
+    }
+
+    private fun confirmDeleteSelectedGroup() {
+        val pointIndices = alignmentGroupIndices.filter { it in points.indices }.sortedDescending()
+        val lineIndices = alignmentGroupLineIndices.filter { it in lines.indices }.sortedDescending()
+        val includesActive = alignmentGroupIncludesActiveLine
+        android.app.AlertDialog.Builder(this)
+            .setTitle("حذف محدوده انتخاب‌شده")
+            .setMessage("نقاط و پلی‌لاین‌های انتخاب‌شده حذف شوند؟")
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("حذف") { _, _ ->
+                lineIndices.forEach { lines.removeAt(it) }
+                if (includesActive) activeLine.clear()
+                pointIndices.forEach { points.removeAt(it) }
+                alignmentGroupIndices.clear(); alignmentGroupLineIndices.clear()
+                alignmentGroupIncludesActiveLine = false
+                colorGroupPointIndices.clear(); colorGroupLineIndices.clear()
+                plot.highlightedLineIndices = emptySet()
+                persistAlignmentGroup(); persistPoints(); persistDrawings(); refresh()
+                status.text = "محدوده انتخاب‌شده حذف شد."
+            }.show()
     }
 
     private fun chooseGroupColor() {
@@ -1111,9 +1155,7 @@ class MainActivity : Activity() {
         alignmentGroupLineIndices.clear()
         alignmentGroupIncludesActiveLine = false
         alignPicked.clear()
-        clipboardPoints = emptyList()
-        clipboardLines = emptyList()
-        clipboardAnchor = null
+        // Clipboard is app-wide: keep it when switching drawing documents.
         buffer.clear()
         pendingGsiRecord.clear()
         surfaceControlActive = false
@@ -2032,7 +2074,10 @@ class PlotView(context: Context) : View(context) {
     var onFreeTap: ((Vertex) -> Unit)? = null
     var onPolylineTap: ((Vertex) -> Unit)? = null
     var onGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
+    var onQuickSelection: ((AlignGroupSelection) -> Unit)? = null
     var onColorGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
+    var highlightedLineIndices: Set<Int> = emptySet()
+        set(value) { field = value; invalidate() }
     var onAlignPointTap: ((Vertex) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
     var alignInstruction: String = "برای شروع، نقطه اولِ گروه مبدأ را انتخاب کنید"
@@ -2295,6 +2340,15 @@ class PlotView(context: Context) : View(context) {
                     if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                 }
                 canvas.drawPath(path, paint)
+                val lineIndex = (finishedLines + listOf(currentLine)).indexOf(line)
+                if (lineIndex in highlightedLineIndices) {
+                    paint.style = Paint.Style.STROKE
+                    paint.color = Color.WHITE
+                    paint.strokeWidth = 5f
+                    paint.pathEffect = DashPathEffect(floatArrayOf(dpLocal(9f), dpLocal(7f)), 0f)
+                    canvas.drawPath(path, paint)
+                    paint.pathEffect = null
+                }
                 // Show the measured length of every consecutive segment.
                 for (i in 0 until line.size - 1) {
                     val p1 = line[i]
@@ -2666,16 +2720,18 @@ class PlotView(context: Context) : View(context) {
                         val n = p.n.toDoubleOrNull() ?: return@mapIndexedNotNull null
                         if (pointInsideRect(screen(Vertex(e, n)), left, top, right, bottom)) index else null
                     }.toMutableSet()
-                    // Select a polyline only when every one of its vertices is
-                    // fully enclosed by the rectangle; crossing/touching is not enough.
-                    fun lineFullyInsideBox(line: List<Vertex>): Boolean {
+                    // Select the whole polyline when any vertex or segment touches the box.
+                    fun lineTouchesBox(line: List<Vertex>): Boolean {
                         if (line.isEmpty()) return false
-                        return line.all { pointInsideRect(screen(it), left, top, right, bottom) }
+                        if (line.any { pointInsideRect(screen(it), left, top, right, bottom) }) return true
+                        return (0 until line.size - 1).any { i ->
+                            segmentIntersectsRect(screen(line[i]), screen(line[i + 1]), left, top, right, bottom)
+                        }
                     }
                     val selectedLines = finishedLines.mapIndexedNotNull { index, line ->
-                        if (lineFullyInsideBox(line)) index else null
+                        if (lineTouchesBox(line)) index else null
                     }.toSet()
-                    val includeActive = lineFullyInsideBox(currentLine)
+                    val includeActive = lineTouchesBox(currentLine)
 
                     // When a polyline is selected, include every surveyed point
                     // that is one of its vertices, not only vertices inside the box.
@@ -2695,7 +2751,9 @@ class PlotView(context: Context) : View(context) {
                     longPressTriggered = false
                     postInvalidateOnAnimation()
                     val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
-                    if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
+                    highlightedLineIndices = selectedLines
+                    if (longPressTriggered) onQuickSelection?.invoke(selection)
+                    else if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
                 else if (mode == Mode.MOVE_GROUP) {
