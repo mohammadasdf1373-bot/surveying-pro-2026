@@ -961,12 +961,23 @@ class MainActivity : Activity() {
                     }
                 }
                 "DIMENSION" -> {
-                    val x1=value(13); val y1=value(23); val x2=value(14); val y2=value(24)
-                    if(x1!=null && y1!=null && x2!=null && y2!=null)
-                        importedLines.add(mutableListOf(vertex(x1,y1,value(30) ?: 0.0),vertex(x2,y2,value(30) ?: 0.0)))
-                    val dx1=value(10); val dy1=value(20); val dx2=value(11); val dy2=value(21)
-                    if(dx1!=null && dy1!=null && dx2!=null && dy2!=null)
-                        importedLines.add(mutableListOf(vertex(dx1,dy1,value(30) ?: 0.0),vertex(dx2,dy2,value(30) ?: 0.0)))
+                    // Prefer the anonymous dimension block: it contains the
+                    // actual dimension line, extension lines, arrowheads and text.
+                    val beforeBlockLines = importedLines.size
+                    val blockName = entity.data.firstOrNull { it.first == 2 }?.second?.uppercase(Locale.US)
+                    val dimensionBlock = blockName?.let { blocks[it] }
+                    if (!dimensionBlock.isNullOrEmpty()) {
+                        dimensionBlock.forEach { emit(it, transform, depth + 1) }
+                    }
+                    // Fallback for DXFs whose dimension block is absent or empty.
+                    if (importedLines.size == beforeBlockLines) {
+                        val x1=value(13); val y1=value(23); val x2=value(14); val y2=value(24)
+                        if(x1!=null && y1!=null && x2!=null && y2!=null)
+                            importedLines.add(mutableListOf(vertex(x1,y1,value(30) ?: 0.0),vertex(x2,y2,value(30) ?: 0.0)))
+                        val dx1=value(10); val dy1=value(20); val dx2=value(11); val dy2=value(21)
+                        if(dx1!=null && dy1!=null && dx2!=null && dy2!=null)
+                            importedLines.add(mutableListOf(vertex(dx1,dy1,value(30) ?: 0.0),vertex(dx2,dy2,value(30) ?: 0.0)))
+                    }
                 }
                 "INSERT" -> {
                     val name=entity.data.firstOrNull { it.first==2 }?.second?.uppercase(Locale.US)
@@ -995,9 +1006,109 @@ class MainActivity : Activity() {
                     if(verts.size>=2) importedLines.add((verts+if(verts.size>=3) listOf(verts.first()) else emptyList()).toMutableList())
                 }
                 "HATCH" -> {
-                    val xs=all(10); val ys=all(20)
-                    val verts=xs.zip(ys).map { vertex(it.first,it.second,value(30) ?: 0.0) }
-                    if(verts.size>=2) importedLines.add(verts.toMutableList())
+                    // HATCH group 10/20 values belong to separate boundary
+                    // loops. Never join all loops into one accidental zig-zag.
+                    val data = entity.data
+                    var hi = 0
+                    while (hi < data.size) {
+                        if (data[hi].first != 92) { hi++; continue }
+                        val pathFlags = data[hi].second.toIntOrNull() ?: 0
+                        hi++
+                        while (hi < data.size && data[hi].first != 93 && data[hi].first != 92) hi++
+                        if (hi >= data.size || data[hi].first != 93) continue
+                        val itemCount = data[hi].second.toIntOrNull()?.coerceIn(0, 100000) ?: 0
+                        hi++
+                        if ((pathFlags and 2) != 0) {
+                            var closed = false
+                            var hasBulge = false
+                            for (k in hi until minOf(data.size, hi + 4)) {
+                                if (data[k].first == 73) closed = data[k].second.toIntOrNull() == 1
+                                if (data[k].first == 72) hasBulge = data[k].second.toIntOrNull() == 1
+                                if (data[k].first == 10) break
+                            }
+                            val vertices = mutableListOf<Triple<Double, Double, Double>>()
+                            while (hi < data.size && vertices.size < itemCount) {
+                                if (data[hi].first == 10) {
+                                    val x = data[hi].second.toDoubleOrNull()
+                                    var y: Double? = null
+                                    var bulge = 0.0
+                                    var k = hi + 1
+                                    while (k < data.size && data[k].first != 10 && data[k].first != 92 && data[k].first != 93) {
+                                        if (data[k].first == 20) y = data[k].second.toDoubleOrNull()
+                                        if (data[k].first == 42) bulge = data[k].second.toDoubleOrNull() ?: 0.0
+                                        k++
+                                    }
+                                    if (x != null && y != null) vertices.add(Triple(x,y,if(hasBulge) bulge else 0.0))
+                                    hi = k
+                                } else if (data[hi].first == 92 || data[hi].first == 93) break else hi++
+                            }
+                            if (vertices.size >= 2) {
+                                val loop = mutableListOf<Vertex>()
+                                val segmentCount = if (closed) vertices.size else vertices.size - 1
+                                for (segment in 0 until segmentCount) {
+                                    val a = vertices[segment]
+                                    val b = vertices[(segment + 1) % vertices.size]
+                                    loop.add(vertex(a.first,a.second,value(30) ?: 0.0))
+                                    val dx=b.first-a.first; val dy=b.second-a.second
+                                    val chord=hypot(dx,dy); val bulge=a.third
+                                    if (abs(bulge)>1e-8 && chord>1e-9) {
+                                        val sweep=4.0*atan(bulge)
+                                        val offset=chord*(1.0-bulge*bulge)/(4.0*bulge)
+                                        val cx=(a.first+b.first)/2.0-(dy/chord)*offset
+                                        val cy=(a.second+b.second)/2.0+(dx/chord)*offset
+                                        val radius=hypot(a.first-cx,a.second-cy)
+                                        val start=atan2(a.second-cy,a.first-cx)
+                                        val steps=ceil(abs(sweep)/(Math.PI/36.0)).toInt().coerceIn(2,180)
+                                        for(step in 1 until steps) {
+                                            val angle=start+sweep*step/steps
+                                            loop.add(vertex(cx+radius*cos(angle),cy+radius*sin(angle),value(30) ?: 0.0))
+                                        }
+                                    }
+                                }
+                                if (!closed) {
+                                    val last=vertices.last()
+                                    loop.add(vertex(last.first,last.second,value(30) ?: 0.0))
+                                } else if(loop.isNotEmpty()) loop.add(loop.first())
+                                if(loop.size>=2) importedLines.add(loop)
+                            }
+                        } else {
+                            // Edge-based loops: support straight and circular edges.
+                            var edgesRead = 0
+                            while (hi < data.size && edgesRead < itemCount) {
+                                if (data[hi].first == 92 || data[hi].first == 93) break
+                                if (data[hi].first != 72) { hi++; continue }
+                                val edgeType=data[hi].second.toIntOrNull() ?: 0
+                                hi++; edgesRead++
+                                val edgeData=mutableListOf<Pair<Int,String>>()
+                                while(hi<data.size && data[hi].first!=72 && data[hi].first!=92 && data[hi].first!=93) {
+                                    edgeData.add(data[hi]); hi++
+                                }
+                                fun edgeValue(code:Int):Double?=edgeData.firstOrNull{it.first==code}?.second?.toDoubleOrNull()
+                                if(edgeType==1) {
+                                    val x1=edgeValue(10); val y1=edgeValue(20); val x2=edgeValue(11); val y2=edgeValue(21)
+                                    if(x1!=null&&y1!=null&&x2!=null&&y2!=null)
+                                        importedLines.add(mutableListOf(vertex(x1,y1,value(30)?:0.0),vertex(x2,y2,value(30)?:0.0)))
+                                } else if(edgeType==2) {
+                                    val cx=edgeValue(10); val cy=edgeValue(20); val radius=edgeValue(40)
+                                    val start=edgeValue(50); val end=edgeValue(51)
+                                    if(cx!=null&&cy!=null&&radius!=null&&start!=null&&end!=null) {
+                                        val ccw=edgeValue(73)?.toInt()==1
+                                        var sweep=if(ccw) end-start else start-end
+                                        while(sweep<0) sweep+=360.0
+                                        while(sweep>=360.0) sweep-=360.0
+                                        if(!ccw) sweep=-sweep
+                                        val steps=ceil(abs(sweep)/5.0).toInt().coerceIn(2,180)
+                                        val arc=mutableListOf<Vertex>()
+                                        for(step in 0..steps) {
+                                            val angle=Math.toRadians(start+sweep*step/steps)
+                                            arc.add(vertex(cx+radius*cos(angle),cy+radius*sin(angle),value(30)?:0.0))
+                                        }
+                                        if(arc.size>=2) importedLines.add(arc)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2351,10 +2462,23 @@ class PlotView(context: Context) : View(context) {
 
         if (coords.isEmpty() || width <= 0 || height <= 0) return
 
-        val minE = coords.minOf { it.e }
-        val maxE = coords.maxOf { it.e }
-        val minN = coords.minOf { it.n }
-        val maxN = coords.maxOf { it.n }
+        // A stray dimension/annotation far from the drawing can make the
+        // whole plan appear as a tiny dot. Keep every entity, but use robust
+        // 0.1%-99.9% bounds for initial framing when extreme outliers exist.
+        val sortedE = coords.map { it.e }.sorted()
+        val sortedN = coords.map { it.n }.sorted()
+        fun percentile(values: List<Double>, p: Double): Double =
+            values[( ((values.size - 1) * p).toInt() ).coerceIn(0, values.lastIndex)]
+        val fullMinE=sortedE.first(); val fullMaxE=sortedE.last()
+        val fullMinN=sortedN.first(); val fullMaxN=sortedN.last()
+        var minE=percentile(sortedE,0.001); var maxE=percentile(sortedE,0.999)
+        var minN=percentile(sortedN,0.001); var maxN=percentile(sortedN,0.999)
+        if ((fullMaxE-fullMinE) <= (maxE-minE).coerceAtLeast(1.0)*25.0) {
+            minE=fullMinE; maxE=fullMaxE
+        }
+        if ((fullMaxN-fullMinN) <= (maxN-minN).coerceAtLeast(1.0)*25.0) {
+            minN=fullMinN; maxN=fullMaxN
+        }
         centerE = (minE + maxE) / 2.0
         centerN = (minN + maxN) / 2.0
 
