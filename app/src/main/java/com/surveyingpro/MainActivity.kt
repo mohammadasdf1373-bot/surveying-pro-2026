@@ -777,6 +777,13 @@ class MainActivity : Activity() {
             val sampleSize = buffered.read(sample)
             buffered.reset()
             if (sampleSize < 10) throw Exception("فایل DXF خالی یا ناقص است.")
+            // DWG is a binary database format, not an ASCII DXF stream.
+            // Do not misread its binary bytes as DXF group codes and show
+            // accidental POINT-like fragments as if they were the drawing.
+            val signature = String(sample, 0, minOf(sampleSize, 6), Charsets.US_ASCII)
+            if (signature.startsWith("AC10")) {
+                throw Exception("این فایل DWG باینری است، نه DXF متنی. ابتدا از نرم‌افزار CAD با گزینه Save As / Export به DXF تبدیلش کن؛ واردکننده فعلی فقط DXF متنی را می‌خواند.")
+            }
             val sampleText = String(sample, 0, sampleSize, Charsets.UTF_8)
             val charset = if (sampleText.count { it == '\uFFFD' } > 3)
                 java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
@@ -1188,8 +1195,10 @@ class MainActivity : Activity() {
             dxfCurves.addAll(importedCurves)
             refresh(false)
             persistDrawingsAsync()
-            plot.resetView()
-            status.text = "DXF وارد شد | نقاط واقعی: ${importedPoints.size} | متن‌ها: ${importedTextLabels.size} | خطوط: ${importedLines.size} | قوس/دایره/بیضی: ${importedCurves.size}"
+            // Frame the newly imported CAD geometry itself, not unrelated
+            // points or drawings that were already present in the workspace.
+            plot.fitToImportedData(importedPoints, importedLines, importedCurves)
+            status.text = "DXF وارد شد | POINT واقعی: ${importedPoints.size} | LINE/POLYLINE: ${importedLines.size} | متن: ${importedTextLabels.size} | قوس/دایره/بیضی: ${importedCurves.size}"
         }
     }
 
@@ -2638,6 +2647,88 @@ class PlotView(context: Context) : View(context) {
 
     fun fitToDataPublic() {
         resetView()
+    }
+
+    // Fit the viewport to the geometry from the most recent DXF import.
+    // Existing survey points/drawings remain stored and are not deleted, but
+    // unrelated old coordinates must not force the new drawing to appear tiny.
+    fun fitToImportedData(
+        importedPoints: List<SurveyPoint>,
+        importedLines: List<List<Vertex>>,
+        importedCurves: List<DxfCurveEntity>
+    ) {
+        if (width <= 0 || height <= 0) {
+            post { fitToImportedData(importedPoints, importedLines, importedCurves) }
+            return
+        }
+        val xs = ArrayList<Double>(12000)
+        val ys = ArrayList<Double>(12000)
+        var seen = 0
+        val total = importedLines.sumOf { it.size } + importedPoints.size + importedCurves.size * 32
+        val stride = (total / 12000).coerceAtLeast(1)
+        fun add(e: Double, n: Double) {
+            if (!e.isFinite() || !n.isFinite()) return
+            if (seen % stride == 0 && xs.size < 12000) {
+                xs.add(e)
+                ys.add(n)
+            }
+            seen++
+        }
+        // LINE/POLYLINE/BLOCK-derived geometry is authoritative for CAD framing.
+        // POINT entities are used only when the file contains no linework.
+        if (importedLines.isNotEmpty()) {
+            importedLines.forEach { line -> line.forEach { add(it.e, it.n) } }
+        } else {
+            importedPoints.forEach { p ->
+                val e = p.e.toDoubleOrNull()
+                val n = p.n.toDoubleOrNull()
+                if (e != null && n != null) add(e, n)
+            }
+        }
+        importedCurves.forEach { curve ->
+            for (step in 0..32) {
+                val angle = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 32.0
+                add(
+                    curve.centerE + curve.axisUE * kotlin.math.cos(angle) + curve.axisVE * kotlin.math.sin(angle),
+                    curve.centerN + curve.axisUN * kotlin.math.cos(angle) + curve.axisVN * kotlin.math.sin(angle)
+                )
+            }
+        }
+        if (xs.isEmpty()) {
+            fitToData()
+            invalidate()
+            return
+        }
+        xs.sort()
+        ys.sort()
+        fun percentile(values: List<Double>, p: Double): Double =
+            values[((values.size - 1) * p).toInt().coerceIn(0, values.lastIndex)]
+        var minE = percentile(xs, 0.002)
+        var maxE = percentile(xs, 0.998)
+        var minN = percentile(ys, 0.002)
+        var maxN = percentile(ys, 0.998)
+        // For small drawings retain every extent; for dense drawings ignore
+        // isolated extreme vertices for the initial view only. Nothing is removed.
+        if (xs.size < 500) {
+            minE = xs.first(); maxE = xs.last()
+            minN = ys.first(); maxN = ys.last()
+        }
+        centerE = (minE + maxE) / 2.0
+        centerN = (minN + maxN) / 2.0
+        var rangeE = maxE - minE
+        var rangeN = maxN - minN
+        val span = max(rangeE, rangeN).coerceAtLeast(0.001)
+        if (rangeE < 1e-9) rangeE = span * 0.02
+        if (rangeN < 1e-9) rangeN = span * 0.02
+        baseScale = min(
+            (width - 100f).coerceAtLeast(80f) / rangeE.toFloat(),
+            (height - 100f).coerceAtLeast(80f) / rangeN.toFloat()
+        ).coerceAtLeast(0.0000001f)
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+        initialized = true
+        invalidate()
     }
 
     private fun fitToData() {
