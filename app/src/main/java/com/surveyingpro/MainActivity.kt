@@ -2800,7 +2800,7 @@ class PlotView(context: Context) : View(context) {
                 onPolylineTap?.invoke(picked)
                 invalidate()
             }
-            Mode.SELECT_GROUP, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
+            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
                 findAlignPoint(x, y)?.let { onAlignPointTap?.invoke(it) }
