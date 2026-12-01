@@ -2967,6 +2967,12 @@ class PlotView(context: Context) : View(context) {
 
         // Curves/ellipses are cached with linework; drawing them is now constant-cost
         // per color and does not rebuild cubic geometry on every touch frame.
+        canvas.save()
+        canvas.translate(
+            width / 2f + ((cachedOriginE - centerE) * scale).toFloat() + panX,
+            height / 2f - ((cachedOriginN - centerN) * scale).toFloat() + panY
+        )
+        canvas.scale(scale, -scale)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = if (scale > 1e-8f) 3f / scale else 3f
         paint.pathEffect = null
@@ -2974,6 +2980,7 @@ class PlotView(context: Context) : View(context) {
             paint.color = color
             canvas.drawPath(path, paint)
         }
+        canvas.restore()
 
         // Live polyline segment: visible before pressing Break/Finish.
         val polylineStart = currentLine.lastOrNull()
