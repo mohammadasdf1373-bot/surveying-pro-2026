@@ -2683,7 +2683,7 @@ class PlotView(context: Context) : View(context) {
                     if (mode == Mode.COLOR_SELECT) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
-                else if (mode == Mode.MOVE_GROUP) { val picked=if(snapEnabled)findSnapVertex(releaseX,releaseY)?:world(releaseX,releaseY) else world(releaseX,releaseY); val anchor=moveAnchor; if(anchor==null){moveAnchor=picked;invalidate()}else onMoveGroup?.invoke(picked.e-anchor.e,picked.n-anchor.n) }
+                else if (mode == Mode.MOVE_GROUP) { val anchor=moveAnchor; val picked=if(snapEnabled){if(anchor==null)findMoveSnapVertex(releaseX,releaseY)?:world(releaseX,releaseY) else findSnapVertex(releaseX,releaseY)?:world(releaseX,releaseY)}else world(releaseX,releaseY); if(anchor==null){moveAnchor=picked;invalidate()}else onMoveGroup?.invoke(picked.e-anchor.e,picked.n-anchor.n) }
                 else if (mode == Mode.DIMENSION) { val picked=if(snapEnabled)findSnapVertex(releaseX,releaseY)?:world(releaseX,releaseY) else world(releaseX,releaseY); when(dimensionStage){0->{dimensionFirst=picked;dimensionStage=1};1->{dimensionSecond=picked;dimensionStage=2};else->{val a=dimensionFirst;val b=dimensionSecond;if(a!=null&&b!=null){val dx=b.e-a.e;val dy=b.n-a.n;val len=hypot(dx,dy);if(len>1e-10){val off=(-(picked.e-a.e)*dy+(picked.n-a.n)*dx)/len;onDimensionCreated?.invoke(DimensionAnnotation(a,b,off))}};resetDimensionCommand();mode=Mode.POINTS}} }
                 else if (mode == Mode.ALIGN_PICK) {
                     // First contact only establishes cursor control. Never auto-pick on entry.
@@ -2707,6 +2707,26 @@ class PlotView(context: Context) : View(context) {
             }
         }
         return true
+    }
+
+    private fun findMoveSnapVertex(x: Float, y: Float): Vertex? {
+        val candidates = mutableListOf<Vertex>()
+        candidates.addAll(movePreviewPoints)
+        movePreviewLines.forEach { line ->
+            candidates.addAll(line)
+            for (i in 0 until line.size - 1) {
+                val a=line[i]; val b=line[i+1]
+                candidates.add(Vertex((a.e+b.e)/2.0,(a.n+b.n)/2.0,(a.h+b.h)/2.0))
+                val dx=b.e-a.e; val dy=b.n-a.n; val len2=dx*dx+dy*dy
+                if(len2>1e-18) {
+                    val w=world(x,y); val t=(((w.e-a.e)*dx+(w.n-a.n)*dy)/len2).coerceIn(0.0,1.0)
+                    candidates.add(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)))
+                }
+            }
+        }
+        val best=candidates.mapNotNull { v -> val p=screen(v); val d=hypot(p.x-x,p.y-y); if(d<=dpLocal(42f)) v to d else null }.minByOrNull { it.second }
+        snapKind=if(best==null) "" else "NODE"
+        return best?.first
     }
 
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
