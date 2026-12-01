@@ -2485,25 +2485,43 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun fitToData() {
-        val coords = surveyPoints.mapNotNull {
-            val e = it.e.toDoubleOrNull()
-            val n = it.n.toDoubleOrNull()
-            if (e != null && n != null) Vertex(e, n) else null
-        } + finishedLines.flatten() + currentLine + surfaceCorners().map { Vertex(it.e, it.n) }
+        if (width <= 0 || height <= 0) return
 
-        if (coords.isEmpty() || width <= 0 || height <= 0) return
-
-        // A stray dimension/annotation far from the drawing can make the
-        // whole plan appear as a tiny dot. Keep every entity, but use robust
-        // 0.1%-99.9% bounds for initial framing when extreme outliers exist.
-        val sortedE = coords.map { it.e }.sorted()
-        val sortedN = coords.map { it.n }.sorted()
+        // Compute exact extents in one pass. Keep only a bounded sample for
+        // robust framing; never flatten every polyline into another huge list.
+        var fullMinE = Double.POSITIVE_INFINITY
+        var fullMaxE = Double.NEGATIVE_INFINITY
+        var fullMinN = Double.POSITIVE_INFINITY
+        var fullMaxN = Double.NEGATIVE_INFINITY
+        val sampleE = ArrayList<Double>(12000)
+        val sampleN = ArrayList<Double>(12000)
+        var coordinateCount = 0
+        val totalVertices = surveyPoints.size + finishedLines.sumOf { it.size } + currentLine.size
+        val sampleStride = (totalVertices / 12000).coerceAtLeast(1)
+        fun include(e: Double, n: Double) {
+            if (!e.isFinite() || !n.isFinite()) return
+            fullMinE = min(fullMinE, e); fullMaxE = max(fullMaxE, e)
+            fullMinN = min(fullMinN, n); fullMaxN = max(fullMaxN, n)
+            if (coordinateCount % sampleStride == 0 && sampleE.size < 12000) {
+                sampleE.add(e); sampleN.add(n)
+            }
+            coordinateCount++
+        }
+        surveyPoints.forEach { p ->
+            val e = p.e.toDoubleOrNull(); val n = p.n.toDoubleOrNull()
+            if (e != null && n != null) include(e, n)
+        }
+        finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
+        currentLine.forEach { include(it.e, it.n) }
+        surfaceCorners().forEach { include(it.e, it.n) }
+        if (coordinateCount == 0) return
+        sampleE.sort(); sampleN.sort()
         fun percentile(values: List<Double>, p: Double): Double =
-            values[( ((values.size - 1) * p).toInt() ).coerceIn(0, values.lastIndex)]
-        val fullMinE=sortedE.first(); val fullMaxE=sortedE.last()
-        val fullMinN=sortedN.first(); val fullMaxN=sortedN.last()
-        var minE=percentile(sortedE,0.001); var maxE=percentile(sortedE,0.999)
-        var minN=percentile(sortedN,0.001); var maxN=percentile(sortedN,0.999)
+            values[((values.size - 1) * p).toInt().coerceIn(0, values.lastIndex)]
+        var minE = percentile(sampleE, 0.001)
+        var maxE = percentile(sampleE, 0.999)
+        var minN = percentile(sampleN, 0.001)
+        var maxN = percentile(sampleN, 0.999)
         if ((fullMaxE-fullMinE) <= (maxE-minE).coerceAtLeast(1.0)*25.0) {
             minE=fullMinE; maxE=fullMaxE
         }
@@ -2618,49 +2636,61 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        paint.color = Color.rgb(52, 164, 255)
-        paint.strokeWidth = 3f
-        paint.style = Paint.Style.STROKE
-        (finishedLines + listOf(currentLine)).forEach { line ->
-            if (line.size >= 2) {
-                // Always render imported lines and polylines as outlines.
-                // Labels use FILL, so restore STROKE before each new path.
-                paint.style = Paint.Style.STROKE
-                paint.color = line.first().color
-                paint.strokeWidth = 3f
-                paint.pathEffect = null
-                val path = Path()
-                line.forEachIndexed { i, v ->
-                    val pt = screen(v)
-                    if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+        // High-density CAD rendering: batch thousands of independent DXF
+        // segments into a small number of color paths. Cull geometry outside the
+        // current viewport before converting coordinates to screen pixels.
+        val viewportPad = 48f
+        val leftEdge = -viewportPad
+        val rightEdge = width + viewportPad
+        val topEdge = -viewportPad
+        val bottomEdge = height + viewportPad
+        val pathsByColor = HashMap<Int, Path>()
+        val selectedPath = Path()
+        val drawLengths = showSegmentLengths && finishedLines.size <= 1500
+        fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
+            if (line.size < 2) return
+            val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
+            var previous: PointF? = null
+            var previousVertex: Vertex? = null
+            for (v in line) {
+                val p = screen(v)
+                val old = previous
+                if (old == null) {
+                    previous = p
+                    previousVertex = v
+                    continue
                 }
-                canvas.drawPath(path, paint)
-                val lineIndex = (finishedLines + listOf(currentLine)).indexOf(line)
-                if (lineIndex in highlightedLineIndices) {
-                    paint.style = Paint.Style.STROKE
-                    paint.color = Color.WHITE
-                    paint.strokeWidth = 5f
-                    paint.pathEffect = DashPathEffect(floatArrayOf(dpLocal(9f), dpLocal(7f)), 0f)
-                    canvas.drawPath(path, paint)
-                    paint.pathEffect = null
-                }
-                // Show the measured length of every consecutive segment.
-                for (i in 0 until line.size - 1) {
-                    val p1 = line[i]
-                    val p2 = line[i + 1]
-                    val s1 = screen(p1)
-                    val s2 = screen(p2)
-                    val segmentLength = hypot(p2.e - p1.e, p2.n - p1.n)
-                    if (showSegmentLengths) {
-                        drawMapLabel(
-                            canvas,
-                            "${fmt(segmentLength)} m",
-                            (s1.x + s2.x) / 2f + 5f,
-                            (s1.y + s2.y) / 2f - 8f
-                        )
+                val visible = max(old.x, p.x) >= leftEdge && min(old.x, p.x) <= rightEdge &&
+                    max(old.y, p.y) >= topEdge && min(old.y, p.y) <= bottomEdge
+                if (visible) {
+                    path.moveTo(old.x, old.y)
+                    path.lineTo(p.x, p.y)
+                    if (drawLengths) {
+                        val length = hypot(v.e - previousVertex!!.e, v.n - previousVertex!!.n)
+                        drawMapLabel(canvas, "${fmt(length)} m", (old.x+p.x)/2f+5f, (old.y+p.y)/2f-8f)
                     }
                 }
+                previous = p
+                previousVertex = v
             }
+        }
+        finishedLines.forEachIndexed { index, line ->
+            appendVisibleLine(line, index in highlightedLineIndices)
+        }
+        appendVisibleLine(currentLine, false)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.pathEffect = null
+        pathsByColor.forEach { (color, path) ->
+            paint.color = color
+            canvas.drawPath(path, paint)
+        }
+        if (!selectedPath.isEmpty) {
+            paint.color = Color.WHITE
+            paint.strokeWidth = 5f
+            paint.pathEffect = DashPathEffect(floatArrayOf(dpLocal(9f), dpLocal(7f)), 0f)
+            canvas.drawPath(selectedPath, paint)
+            paint.pathEffect = null
         }
 
         // Live polyline segment: visible before pressing Break/Finish.
