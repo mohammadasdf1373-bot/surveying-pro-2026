@@ -429,6 +429,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSelectionActions(selection: AlignGroupSelection) {
+        plot.mode = PlotView.Mode.POINTS
         alignmentGroupIndices.clear(); alignmentGroupIndices.addAll(selection.pointIndices)
         alignmentGroupLineIndices.clear(); alignmentGroupLineIndices.addAll(selection.lineIndices)
         alignmentGroupIncludesActiveLine = selection.includesActiveLine
@@ -441,7 +442,7 @@ class MainActivity : Activity() {
         val lineCount = selection.lineIndices.size + if (selection.includesActiveLine) 1 else 0
         val options = arrayOf("گروه‌بندی و آماده‌سازی Copy", "تغییر رنگ", "حذف محدوده")
         android.app.AlertDialog.Builder(this)
-            .setTitle("محدوده انتخاب‌شده: " + selection.pointIndices.size + " نقطه و " + lineCount + " خط")
+            .setTitle("انتخاب: " + selection.pointIndices.size + " نقطه، " + lineCount + " خط/پلی‌لاین، " + selection.curveIndices.size + " دایره/قوس و " + selection.textLabelIndices.size + " متن/بعد")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> { captureDrawingSelection(); status.text = "گروه‌بندی انجام شد؛ گروه برای Move و Copy آماده است." }
