@@ -1247,9 +1247,11 @@ class MainActivity : Activity() {
             lines.clear(); active.lines.forEach { lines.add(it.toMutableList()) }
             activeLine = active.activeLine.toMutableList()
             designSurface = active.surface
+            dimensions.clear(); dimensions.addAll(active.dimensions)
         } catch (_: Exception) {
             drawings.clear()
             points.clear()
+            dimensions.clear()
             restorePoints()
             val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1", points.toMutableList())
             drawings.add(first); activeDrawingId = first.id
@@ -2604,7 +2606,7 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 val cx = cursorX(event.x)
-                val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
+                val cy = when (mode) { Mode.POLYLINE, Mode.MOVE_GROUP, Mode.DIMENSION -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
                 snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
                 if (!snapEnabled) snapKind = ""
                 if(mode==Mode.MOVE_GROUP||mode==Mode.DIMENSION)invalidate()
