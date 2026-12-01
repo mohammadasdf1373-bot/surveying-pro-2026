@@ -780,6 +780,15 @@ class MainActivity : Activity() {
             throw Exception("در فایل DXF بخش هندسی ENTITIES پیدا نشد؛ فرمت فایل را بررسی کن.")
         }
         var i = 0
+        data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
+        data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
+            fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
+            fun then(child: Affine): Affine = Affine(
+                a*child.a + c*child.b, b*child.a + d*child.b,
+                a*child.c + c*child.d, b*child.c + d*child.d,
+                a*child.tx + c*child.ty + tx, b*child.tx + d*child.ty + ty
+            )
+        }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
             val result = mutableListOf<DxfEntity>()
             var at = 0
