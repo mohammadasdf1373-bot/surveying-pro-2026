@@ -403,9 +403,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
 
         setContentView(root)
-        restoreDrawings()
-        restoreAlignmentGroup()
-        refresh()
+        restoreDrawingsAsync()
         usbDataReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -1625,7 +1623,43 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun restoreDrawings() {
+    // Restoring a large CAD document must never run on the UI thread.
+    // This also prevents a previously imported heavy drawing from making the
+    // app appear permanently white after the user force-closes and reopens it.
+    private fun restoreDrawingsAsync() {
+        status.text = "در حال بازیابی نقشه‌ها؛ لطفاً صبر کن..."
+        plot.isEnabled = false
+        thread(name = "DXF-restore") {
+            try {
+                restoreDrawingsBlocking()
+                runOnUiThread {
+                    restoreAlignmentGroup()
+                    refresh(false)
+                    plot.isEnabled = true
+                    status.text = "نقشه‌ها بازیابی شدند."
+                }
+            } catch (e: OutOfMemoryError) {
+                points.clear()
+                lines.clear()
+                dxfTextLabels.clear()
+                dxfCurves.clear()
+                activeLine.clear()
+                drawings.clear()
+                runOnUiThread {
+                    refresh(false)
+                    plot.isEnabled = true
+                    status.text = "فایل ذخیره‌شده بسیار سنگین است و حافظه کافی نیست؛ داده ذخیره‌شده حذف نشده. برای بازیابی کامل، باید فایل را بهینه‌سازی و دوباره وارد کنیم."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    plot.isEnabled = true
+                    status.text = "بازیابی نقشه ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+                }
+            }
+        }
+    }
+
+    private fun restoreDrawingsBlocking() {
         val prefs = getSharedPreferences("surveying_drawings", MODE_PRIVATE)
         val saved = prefs.getString("documents", null)
         if (saved.isNullOrBlank()) {
@@ -1703,7 +1737,7 @@ class MainActivity : Activity() {
             val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1", points.toMutableList())
             drawings.add(first); activeDrawingId = first.id
             persistDrawings()
-            status.text = "بازیابی فهرست نقشه‌ها ناموفق بود؛ نقشه قبلی در نقشه ۱ نگهداری شد."
+            runOnUiThread { status.text = "بازیابی فهرست نقشه‌ها ناموفق بود؛ نقشه قبلی در نقشه ۱ نگهداری شد." }
         }
     }
 
