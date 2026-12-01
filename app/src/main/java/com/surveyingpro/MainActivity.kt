@@ -2565,9 +2565,11 @@ class PlotView(context: Context) : View(context) {
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                // Allow deep CAD inspection even when the DXF contains very large
-                // coordinate extents. Keep a finite ceiling to avoid float overflow.
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.05f, 10000f)
+                // Increase pinch sensitivity for CAD inspection: a normal two-finger
+                // spread should produce a clearly visible magnification change.
+                val gestureFactor = detector.scaleFactor.coerceIn(0.01f, 100f).pow(1.5f)
+                // Keep a wide finite range for very large DXF coordinate extents.
+                zoom = (zoom * gestureFactor).coerceIn(0.01f, 100000f)
                 val factor = zoom / oldZoom
                 // Keep the exact world point under the pinch midpoint stationary.
                 // The transform is centered on the View midpoint, not screen origin.
@@ -2591,23 +2593,10 @@ class PlotView(context: Context) : View(context) {
         dxfTextLabels = textLabels
         dxfCurves = curves
 
-        // Keep the current pan/zoom while incoming points remain visible.
-        // If a newly received point falls outside the current CAD viewport,
-        // refit all data so the point is actually drawn instead of being off-screen.
-        val latest = surveyPoints.lastOrNull()
-        val latestVisible = if (latest == null || !initialized || width <= 0 || height <= 0) {
-            false
-        } else {
-            val e = latest.e.toDoubleOrNull()
-            val n = latest.n.toDoubleOrNull()
-            if (e == null || n == null) false else {
-                val p = screen(Vertex(e, n))
-                p.x >= 24f && p.x <= width - 24f && p.y >= 24f && p.y <= height - 24f
-            }
-        }
-        if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
-            fitToData()
-        }
+        // Fit only on first data load. Never reset the user's zoom/pan just
+        // because a newly measured point arrives outside the current viewport;
+        // the user can explicitly choose "نمایش همه" when they want a full refit.
+        if (!initialized) fitToData()
         scheduleLinePathBuild()
         invalidate()
     }
