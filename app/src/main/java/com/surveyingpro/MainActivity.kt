@@ -2565,10 +2565,16 @@ class PlotView(context: Context) : View(context) {
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.15f, 100f)
+                // Allow deep CAD inspection even when the DXF contains very large
+                // coordinate extents. Keep a finite ceiling to avoid float overflow.
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.05f, 10000f)
                 val factor = zoom / oldZoom
-                panX = detector.focusX - (detector.focusX - panX) * factor
-                panY = detector.focusY - (detector.focusY - panY) * factor
+                // Keep the exact world point under the pinch midpoint stationary.
+                // The transform is centered on the View midpoint, not screen origin.
+                panX = detector.focusX - width / 2f -
+                    (detector.focusX - width / 2f - panX) * factor
+                panY = detector.focusY - height / 2f -
+                    (detector.focusY - height / 2f - panY) * factor
                 postInvalidateOnAnimation()
                 return true
             }
