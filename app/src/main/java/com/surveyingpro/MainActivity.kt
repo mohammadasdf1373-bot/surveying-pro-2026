@@ -1493,6 +1493,7 @@ class MainActivity : Activity() {
             return
         }
         alignPicked.clear()
+        plot.alignCursorInitialized = false
         plot.mode = PlotView.Mode.ALIGN_PICK
         plot.alignRubberAnchor = null
         status.text = "ALIGN ـ مرحله ۱ از ۴: نقطه اول را از داخل گروه انتخاب کن."
@@ -2028,6 +2029,8 @@ class PlotView(context: Context) : View(context) {
     // Keep the last picked location visibly highlighted after finger release.
     private var selectedVertex: Vertex? = null
     private var selectedPointId: String? = null
+    // First ALIGN touch only places the cursor; a later touch confirms a snap target.
+    private var alignCursorInitialized = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var surveyPoints: List<SurveyPoint> = emptyList()
@@ -2374,13 +2377,25 @@ class PlotView(context: Context) : View(context) {
             }
             pastePreviewPoints.forEach { v -> val p=screen(Vertex(v.e+de,v.n+dn,v.h)); canvas.drawCircle(p.x,p.y,7f,paint) }
         }
-        if (mode == Mode.ALIGN_PICK && alignRubberAnchor != null) {
-            val anchor = screen(alignRubberAnchor!!)
+        if (mode == Mode.ALIGN_PICK) {
+            val anchor = alignRubberAnchor?.let { screen(it) }
+            val cursorY = pointerY - dpLocal(48f)
+            snapPreview?.let { snap ->
+                val sp = screen(snap)
+                paint.style = Paint.Style.STROKE
+                paint.color = Color.rgb(65, 245, 205)
+                paint.strokeWidth = 3.2f
+                canvas.drawCircle(sp.x, sp.y, dpLocal(15f), paint)
+                canvas.drawLine(sp.x-dpLocal(20f), sp.y, sp.x+dpLocal(20f), sp.y, paint)
+                canvas.drawLine(sp.x, sp.y-dpLocal(20f), sp.x, sp.y+dpLocal(20f), paint)
+                paint.style = Paint.Style.FILL
+                drawMapLabel(canvas, "SNAP", sp.x+dpLocal(16f), sp.y-dpLocal(16f))
+            }
+            if (anchor != null) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.5f
             paint.color = Color.rgb(255, 220, 70)
             paint.pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
-            val cursorY = pointerY - dpLocal(48f)
             canvas.drawLine(anchor.x, anchor.y, pointerX, cursorY, paint)
             paint.pathEffect = null
             paint.style = Paint.Style.STROKE
@@ -2392,6 +2407,7 @@ class PlotView(context: Context) : View(context) {
             paint.color = Color.WHITE
             paint.textSize = dpLocal(25f)
             canvas.drawText("⌖", pointerX-dpLocal(9f), cursorY+dpLocal(8f), paint)
+            }
         }
 
         if (boxSelecting || ((mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) && moved)) {
@@ -2500,6 +2516,10 @@ class PlotView(context: Context) : View(context) {
                 boxEndY = event.y
                 downTime = System.currentTimeMillis()
                 moved = false
+                if (mode == Mode.ALIGN_PICK) {
+                    snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
+                    invalidate()
+                }
                 if (mode == Mode.POLYLINE) {
                     // Show the cursor immediately on entering a drawing gesture.
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
@@ -2518,7 +2538,7 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 val cx = cursorX(event.x)
-                val cy = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
+                val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
                 snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
                 if (!snapEnabled) snapKind = ""
                 if (mode == Mode.POLYLINE) {
@@ -2601,8 +2621,12 @@ class PlotView(context: Context) : View(context) {
                     val dy = event.y - boxStartY
                     onMoveGroup?.invoke((dx / (baseScale * zoom)).toDouble(), (-dy / (baseScale * zoom)).toDouble())
                 } else if (mode == Mode.ALIGN_PICK) {
-                    // ALIGN follows the finger while aiming; release selects the point.
-                    handleTap(event.x, event.y - dpLocal(48f))
+                    // First contact only establishes cursor control. Never auto-pick on entry.
+                    if (!alignCursorInitialized) {
+                        alignCursorInitialized = true
+                    } else {
+                        handleTap(event.x, event.y - dpLocal(48f))
+                    }
                 } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
                     // Commit exactly at the offset CAD cursor, not at the fingertip.
                     handleTap(releaseX, releaseY)
@@ -2627,6 +2651,11 @@ class PlotView(context: Context) : View(context) {
             val e = p.e.toDoubleOrNull() ?: return@forEach
             val n = p.n.toDoubleOrNull() ?: return@forEach
             candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
+        }
+        surveyPoints.forEach { point ->
+            val e = point.e.toDoubleOrNull() ?: return@forEach
+            val n = point.n.toDoubleOrNull() ?: return@forEach
+            candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
         }
         val allLines = finishedLines + listOf(currentLine)
         allLines.forEach { line ->
@@ -2708,28 +2737,14 @@ class PlotView(context: Context) : View(context) {
             Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
-                // ALIGN can pick actual survey points and vertices of imported/drawn DXF polylines.
-                val candidates = mutableListOf<Vertex>()
-                surveyPoints.forEach { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@forEach
-                    val n = p.n.toDoubleOrNull() ?: return@forEach
-                    candidates.add(Vertex(e, n, p.elev()))
-                }
-                finishedLines.forEach { line -> candidates.addAll(line) }
-                candidates.addAll(currentLine)
-                val picked = candidates.distinctBy {
-                    Pair((it.e * 1000).roundToLong(), (it.n * 1000).roundToLong())
-                }.mapNotNull { vertex ->
-                    val p = screen(vertex)
-                    val d = hypot(p.x - x, p.y - y)
-                    if (d <= dpLocal(52f)) vertex to d else null
-                }.minByOrNull { it.second }?.first
-                picked?.let {
-                    selectedVertex = it
+                // ALIGN confirms only a real snap target. No wide-radius nearest-point fallback.
+                val picked = if (snapEnabled) findSnapVertex(x, y) else null
+                if (picked != null) {
+                    selectedVertex = picked
                     selectedPointId = surveyPoints.firstOrNull { p ->
-                        abs(p.east() - it.e) <= 0.001 && abs(p.north() - it.n) <= 0.001
+                        abs(p.east() - picked.e) <= 0.001 && abs(p.north() - picked.n) <= 0.001
                     }?.id
-                    onAlignPointTap?.invoke(it)
+                    onAlignPointTap?.invoke(picked)
                     invalidate()
                 }
             }
