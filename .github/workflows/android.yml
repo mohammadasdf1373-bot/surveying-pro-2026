@@ -2,7 +2,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "feature/advanced-dxf-engine", "dxf-large-files-2x", "dxf-render-cache-fix"]
+    branches: ["main", "feature/advanced-dxf-engine", "dxf-large-files-2x", "dxf-render-cache-fix", "dxf-render-engine-v2"]
   workflow_dispatch:
 
 permissions:
