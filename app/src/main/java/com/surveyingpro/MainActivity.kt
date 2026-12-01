@@ -1514,7 +1514,26 @@ class MainActivity : Activity() {
         val selectedLines = alignmentGroupLineIndices.filter { it in lines.indices }.map { lines[it] } +
             if (alignmentGroupIncludesActiveLine) listOf(activeLine) else emptyList()
         return selectedLines.any { line ->
-            line.any { abs(it.e - vertex.e) <= tolerance && abs(it.n - vertex.n) <= tolerance }
+            // ALIGN may snap to any position along a selected polyline segment,
+            // not only to its stored endpoints. The snapped projection lies on
+            // the segment, so validate it geometrically before accepting it.
+            if (line.any { abs(it.e - vertex.e) <= tolerance && abs(it.n - vertex.n) <= tolerance }) {
+                true
+            } else {
+                (0 until line.size - 1).any { index ->
+                    val a = line[index]
+                    val b = line[index + 1]
+                    val dx = b.e - a.e
+                    val dy = b.n - a.n
+                    val lengthSquared = dx * dx + dy * dy
+                    if (lengthSquared <= 1e-18) false else {
+                        val t = ((vertex.e - a.e) * dx + (vertex.n - a.n) * dy) / lengthSquared
+                        val cross = abs((vertex.e - a.e) * dy - (vertex.n - a.n) * dx)
+                        val perpendicularDistance = cross / sqrt(lengthSquared)
+                        t >= -1e-8 && t <= 1.0 + 1e-8 && perpendicularDistance <= tolerance
+                    }
+                }
+            }
         }
     }
 
