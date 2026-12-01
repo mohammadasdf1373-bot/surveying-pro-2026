@@ -283,7 +283,7 @@ class MainActivity : Activity() {
             "پاک‌کردن خطوط" to {
                 lines.clear()
                 activeLine.clear()
-                plot.setData(points, lines, activeLine, designSurface)
+                plot.setData(points, lines, activeLine, designSurface, dimensions)
                 status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
             }
         ))
@@ -439,7 +439,7 @@ class MainActivity : Activity() {
             activeLine.indices.forEach { index -> activeLine[index] = activeLine[index].copy(color = color) }
         }
         persistDrawings()
-        plot.setData(points, lines, activeLine, designSurface)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         val selectedLineCount = colorGroupLineIndices.size + if (colorGroupIncludesActiveLine) 1 else 0
         status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${colorGroupPointIndices.size} نقطه و $selectedLineCount پلی‌لاین."
     }
@@ -577,7 +577,7 @@ class MainActivity : Activity() {
                         )
                         surfaceControlActive = false
                         persistDrawings()
-                        plot.setData(points, lines, activeLine, designSurface)
+                        plot.setData(points, lines, activeLine, designSurface, dimensions)
                         plot.resetView()
                         pageTwo.dismiss()
                         pageOne.dismiss()
@@ -1265,7 +1265,7 @@ class MainActivity : Activity() {
             activeLine.add(vertex)
             // PlotView keeps its own immutable drawing snapshot; refresh it now
             // so every confirmed segment appears immediately, not only on Finish.
-            plot.setData(points, lines, activeLine, designSurface)
+            plot.setData(points, lines, activeLine, designSurface, dimensions)
         }
         persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
@@ -1276,7 +1276,7 @@ class MainActivity : Activity() {
         if (activeLine.size >= 2) lines.add(activeLine.toMutableList())
         val count = activeLine.size
         activeLine = mutableListOf()
-        plot.setData(points, lines, activeLine, designSurface)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         persistDrawings()
         status.text = if (count >= 2) {
             "ترسیم خط متوقف شد؛ ${count} رأس و تمام نقاط برداشت‌شده حفظ شدند. برای مسیر بعدی «شروع ترسیم خودکار» را بزن."
@@ -1295,7 +1295,7 @@ class MainActivity : Activity() {
         if (first.e != last.e || first.n != last.n) activeLine.add(first)
         lines.add(activeLine.toMutableList())
         activeLine = mutableListOf()
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         persistDrawings()
         status.text = "محدوده بسته شد."
     }
@@ -1305,7 +1305,7 @@ class MainActivity : Activity() {
             activeLine.isNotEmpty() -> activeLine.removeAt(activeLine.lastIndex)
             lines.isNotEmpty() -> lines.removeAt(lines.lastIndex)
         }
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         status.text = "آخرین رأس یا خط برگشت داده شد."
     }
 
@@ -1424,7 +1424,7 @@ class MainActivity : Activity() {
     }
 
     private fun moveSelectedGroupBy(de: Double, dn: Double) {
-        if (abs(de) < 1e-12 && abs(dn) < 1e-12) { plot.mode = PlotView.Mode.POINTS; return }
+        if (abs(de) < 1e-12 && abs(dn) < 1e-12) { plot.clearMovePreview(); plot.mode = PlotView.Mode.POINTS; return }
         alignmentGroupIndices.filter { it in points.indices }.forEach { index ->
             val p = points[index]
             points[index] = p.copy(e = (p.east() + de).toString(), n = (p.north() + dn).toString())
@@ -1686,7 +1686,7 @@ class MainActivity : Activity() {
                         "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" +
                             if (it.description.isNotBlank()) " | ${it.description}" else ""
                     }
-                    plot.setData(points, lines, activeLine, designSurface)
+                    plot.setData(points, lines, activeLine, designSurface, dimensions)
                     status.text = "نقطه ${point.id} حذف شد؛ سایر نقاط و خطوط حفظ شدند."
                 }
                 plot.mode = PlotView.Mode.POINTS
@@ -2012,7 +2012,7 @@ class MainActivity : Activity() {
             pointList.text = points.takeLast(80).joinToString("\n") {
                 "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
             }
-            plot.setData(points, lines, activeLine, designSurface)
+            plot.setData(points, lines, activeLine, designSurface, dimensions)
             status.text = surfaceMessage ?: if (autoLineEnabled) {
                 "نقطه ${measuredPoint.id} ثبت و به خط جاری وصل شد | رأس‌های خط: ${activeLine.size}"
             } else {
