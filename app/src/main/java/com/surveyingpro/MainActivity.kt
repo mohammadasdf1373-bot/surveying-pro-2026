@@ -3537,7 +3537,7 @@ class PlotView(context: Context) : View(context) {
                 onPolylineTap?.invoke(picked)
                 invalidate()
             }
-            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
+            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.DELETE_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
                 // ALIGN confirms only a real snap target. No wide-radius nearest-point fallback.
