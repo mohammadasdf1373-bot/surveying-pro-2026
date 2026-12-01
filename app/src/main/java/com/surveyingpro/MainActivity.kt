@@ -1143,8 +1143,8 @@ class MainActivity : Activity() {
         runOnUiThread {
             points.addAll(importedPoints)
             lines.addAll(importedLines)
-            persistPoints()
-            refresh()
+            refresh(false)
+            persistDrawingsAsync()
             plot.resetView()
             val textCount = importedPoints.count { it.description.startsWith("DXF_TEXT") }
             val pointCount = importedPoints.size - textCount
@@ -1477,6 +1477,68 @@ class MainActivity : Activity() {
             .apply()
     }
 
+    // Serialize large imported drawings away from the UI thread.
+    // The active document is synchronized and snapshotted before the worker starts.
+    private fun persistDrawingsAsync() {
+        if (loadingDrawing) return
+        val active = drawings.firstOrNull { it.id == activeDrawingId }
+        if (active != null) {
+            active.points.clear(); active.points.addAll(points)
+            active.lines.clear(); lines.forEach { active.lines.add(it.toMutableList()) }
+            active.activeLine.clear(); active.activeLine.addAll(activeLine)
+            active.surface = designSurface
+        }
+        val snapshot = drawings.map { doc ->
+            doc.copy(
+                points = doc.points.toMutableList(),
+                lines = doc.lines.map { it.toMutableList() }.toMutableList(),
+                activeLine = doc.activeLine.toMutableList()
+            )
+        }
+        val activeId = activeDrawingId
+        thread(name = "DXF-save") {
+            try {
+                val array = JSONArray()
+                snapshot.forEach { doc ->
+                    val obj = JSONObject()
+                    obj.put("id", doc.id); obj.put("name", doc.name)
+                    val pa = JSONArray()
+                    doc.points.forEach { p -> pa.put(JSONObject().apply {
+                        put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h)
+                        put("raw", p.raw); put("description", p.description); put("color", p.color)
+                    }) }
+                    obj.put("points", pa)
+                    fun vertexJson(v: Vertex) = JSONObject().apply {
+                        put("e",v.e); put("n",v.n); put("h",v.h); put("color",v.color)
+                    }
+                    val la = JSONArray()
+                    doc.lines.forEach { line ->
+                        val arr = JSONArray()
+                        line.forEach { arr.put(vertexJson(it)) }
+                        la.put(arr)
+                    }
+                    obj.put("lines", la)
+                    val aa = JSONArray()
+                    doc.activeLine.forEach { aa.put(vertexJson(it)) }
+                    obj.put("activeLine", aa)
+                    val ds = doc.surface
+                    if (ds != null) obj.put("surface", JSONObject().apply {
+                        put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
+                        put("leftWidth",ds.leftWidth); put("rightWidth",ds.rightWidth)
+                        put("leftCrossSlope",ds.leftCrossSlope); put("rightCrossSlope",ds.rightCrossSlope)
+                    })
+                    array.put(obj)
+                }
+                getSharedPreferences("surveying_drawings", MODE_PRIVATE).edit()
+                    .putString("documents", array.toString())
+                    .putString("active_id", activeId)
+                    .apply()
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "نقشه وارد شد، اما ذخیره خودکار فایل سنگین کامل نشد: ${e.message}" }
+            }
+        }
+    }
+
     private fun restoreDrawings() {
         val prefs = getSharedPreferences("surveying_drawings", MODE_PRIVATE)
         val saved = prefs.getString("documents", null)
@@ -1594,8 +1656,8 @@ class MainActivity : Activity() {
         status.text = "آخرین رأس یا خط برگشت داده شد."
     }
 
-    private fun refresh() {
-        persistDrawings()
+    private fun refresh(persist: Boolean = true) {
+        if (persist) persistDrawings()
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
@@ -2427,9 +2489,11 @@ class PlotView(context: Context) : View(context) {
     )
 
     fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
-        surveyPoints = points.toList()
-        finishedLines = lines.map { it.toList() }
-        currentLine = active.toList()
+        // Keep read-only views of the live collections; copying every vertex
+        // on each refresh doubles memory use for large imported DXF drawings.
+        surveyPoints = points
+        finishedLines = lines
+        currentLine = active
         designSurface = surface
 
         // Keep the current pan/zoom while incoming points remain visible.
