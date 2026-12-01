@@ -2526,6 +2526,15 @@ class PlotView(context: Context) : View(context) {
     private var dxfTextLabels: List<DxfTextLabel> = emptyList()
     private var dxfCurves: List<DxfCurveEntity> = emptyList()
 
+    // DXF line geometry is cached in world coordinates and rebuilt off the UI thread.
+    // Pinch-zoom then transforms a handful of Paths instead of rebuilding 90k+ segments per frame.
+    private val pathCacheLock = Any()
+    @Volatile private var cachedLinePaths: Map<Int, Path> = emptyMap()
+    @Volatile private var cachedSelectedPath: Path? = null
+    @Volatile private var cachedOriginE = 0.0
+    @Volatile private var cachedOriginN = 0.0
+    private var pathBuildVersion = 0
+
     // World/screen transform. Coordinates stay raw; only screen rendering is scaled.
     private var centerE = 0.0
     private var centerN = 0.0
@@ -2594,7 +2603,53 @@ class PlotView(context: Context) : View(context) {
         if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
             fitToData()
         }
+        scheduleLinePathBuild()
         invalidate()
+    }
+
+    private fun scheduleLinePathBuild() {
+        val snapshot = finishedLines.toList()
+        val selected = highlightedLineIndices
+        val originE = centerE
+        val originN = centerN
+        val version = synchronized(pathCacheLock) {
+            pathBuildVersion += 1
+            pathBuildVersion
+        }
+        thread(name = "CAD-path-cache") {
+            try {
+                val paths = HashMap<Int, Path>()
+                val selectedPath = Path()
+                snapshot.forEachIndexed { index, line ->
+                    if (line.size < 2) return@forEachIndexed
+                    val target = if (index in selected) selectedPath
+                        else paths.getOrPut(line.first().color) { Path() }
+                    var started = false
+                    line.forEach { vertex ->
+                        if (!vertex.e.isFinite() || !vertex.n.isFinite()) return@forEach
+                        val x = (vertex.e - originE).toFloat()
+                        val y = (vertex.n - originN).toFloat()
+                        if (!started) {
+                            target.moveTo(x, y)
+                            started = true
+                        } else {
+                            target.lineTo(x, y)
+                        }
+                    }
+                }
+                synchronized(pathCacheLock) {
+                    if (version == pathBuildVersion) {
+                        cachedLinePaths = paths
+                        cachedSelectedPath = if (selectedPath.isEmpty) null else selectedPath
+                        cachedOriginE = originE
+                        cachedOriginN = originN
+                    }
+                }
+                postInvalidateOnAnimation()
+            } catch (_: Exception) {
+                // Keep the last complete cache visible if a rebuild is interrupted.
+            }
+        }
     }
 
     fun setPastePreview(points: List<Vertex>, lines: List<List<Vertex>>, anchor: Vertex) {
@@ -2737,7 +2792,10 @@ class PlotView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (!initialized) fitToData()
+        if (!initialized) {
+            fitToData()
+            scheduleLinePathBuild()
+        }
     }
 
     private fun appendConicPath(path: Path, curve: DxfCurveEntity) {
@@ -2817,52 +2875,60 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        // High-density CAD rendering: batch thousands of independent DXF
-        // segments into a small number of color paths. Cull geometry outside the
-        // current viewport before converting coordinates to screen pixels.
-        val viewportPad = 48f
-        val leftEdge = -viewportPad
-        val rightEdge = width + viewportPad
-        val topEdge = -viewportPad
-        val bottomEdge = height + viewportPad
-        val pathsByColor = HashMap<Int, Path>()
-        val selectedPath = Path()
-        val drawLengths = showSegmentLengths && finishedLines.size <= 1500
-        fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
-            if (line.size < 2) return
-            val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
-            var previousX = 0f
-            var previousY = 0f
-            var hasPrevious = false
-            var previousVertex: Vertex? = null
-            val scale = baseScale * zoom
-            for (v in line) {
-                val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
-                val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
-                if (!hasPrevious) {
-                    previousX = x; previousY = y
-                    previousVertex = v
-                    hasPrevious = true
-                    continue
+        // Cached DXF geometry: all expensive segment-to-Path work is completed
+        // on a worker thread. A zoom frame only applies a matrix and draws a few Paths.
+        val scale = baseScale * zoom
+        canvas.save()
+        canvas.translate(
+            width / 2f + ((cachedOriginE - centerE) * scale).toFloat() + panX,
+            height / 2f - ((cachedOriginN - centerN) * scale).toFloat() + panY
+        )
+        canvas.scale(scale, -scale)
+        paint.style = Paint.Style.STROKE
+        paint.pathEffect = null
+        paint.strokeWidth = if (scale > 1e-8f) 3f / scale else 3f
+        cachedLinePaths.forEach { (color, path) ->
+            paint.color = color
+            canvas.drawPath(path, paint)
+        }
+        cachedSelectedPath?.let { selected ->
+            paint.color = Color.WHITE
+            paint.strokeWidth = if (scale > 1e-8f) 5f / scale else 5f
+            val dashScale = scale.coerceAtLeast(1e-8f)
+            paint.pathEffect = DashPathEffect(floatArrayOf(dpLocal(9f) / dashScale, dpLocal(7f) / dashScale), 0f)
+            canvas.drawPath(selected, paint)
+            paint.pathEffect = null
+        }
+        canvas.restore()
+
+        // The active line changes frequently, so draw only this short live path directly.
+        if (currentLine.size >= 2) {
+            val livePath = Path()
+            currentLine.forEachIndexed { index, vertex ->
+                val p = screen(vertex)
+                if (index == 0) livePath.moveTo(p.x, p.y) else livePath.lineTo(p.x, p.y)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.color = currentLine.firstOrNull()?.color ?: Color.rgb(75, 220, 160)
+            paint.strokeWidth = 3f
+            paint.pathEffect = null
+            canvas.drawPath(livePath, paint)
+        }
+
+        // Segment lengths remain available; this annotation mode is intentionally
+        // limited to smaller drawings so it cannot flood the screen on large DXFs.
+        if (showSegmentLengths && finishedLines.size <= 1500) {
+            finishedLines.forEach { line ->
+                for (i in 0 until line.size - 1) {
+                    val a = screen(line[i]); val b = screen(line[i + 1])
+                    val length = hypot(line[i + 1].e - line[i].e, line[i + 1].n - line[i].n)
+                    drawMapLabel(canvas, "${fmt(length)} m", (a.x + b.x) / 2f + 5f, (a.y + b.y) / 2f - 8f)
                 }
-                val visible = max(previousX, x) >= leftEdge && min(previousX, x) <= rightEdge &&
-                    max(previousY, y) >= topEdge && min(previousY, y) <= bottomEdge
-                if (visible) {
-                    path.moveTo(previousX, previousY)
-                    path.lineTo(x, y)
-                    if (drawLengths) {
-                        val length = hypot(v.e - previousVertex!!.e, v.n - previousVertex!!.n)
-                        drawMapLabel(canvas, "${fmt(length)} m", (previousX+x)/2f+5f, (previousY+y)/2f-8f)
-                    }
-                }
-                previousX = x; previousY = y
-                previousVertex = v
             }
         }
-        finishedLines.forEachIndexed { index, line ->
-            appendVisibleLine(line, index in highlightedLineIndices)
-        }
-        appendVisibleLine(currentLine, false)
+
+        // Curved entities are comparatively few and retain their native geometry.
+        val curvePathsByColor = HashMap<Int, Path>()
         dxfCurves.forEach { curve ->
             val samples = (0..8).map { step ->
                 val t = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 8.0
@@ -2870,24 +2936,17 @@ class PlotView(context: Context) : View(context) {
                 val n = curve.centerN + curve.axisUN*cos(t) + curve.axisVN*sin(t)
                 screen(Vertex(e,n))
             }
-            if (samples.any { it.x >= leftEdge && it.x <= rightEdge && it.y >= topEdge && it.y <= bottomEdge }) {
-                val path = pathsByColor.getOrPut(curve.color) { Path() }
+            if (samples.any { it.x >= -48f && it.x <= width + 48f && it.y >= -48f && it.y <= height + 48f }) {
+                val path = curvePathsByColor.getOrPut(curve.color) { Path() }
                 appendConicPath(path, curve)
             }
         }
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 3f
         paint.pathEffect = null
-        pathsByColor.forEach { (color, path) ->
+        curvePathsByColor.forEach { (color, path) ->
             paint.color = color
             canvas.drawPath(path, paint)
-        }
-        if (!selectedPath.isEmpty) {
-            paint.color = Color.WHITE
-            paint.strokeWidth = 5f
-            paint.pathEffect = DashPathEffect(floatArrayOf(dpLocal(9f), dpLocal(7f)), 0f)
-            canvas.drawPath(selectedPath, paint)
-            paint.pathEffect = null
         }
 
         // Live polyline segment: visible before pressing Break/Finish.
