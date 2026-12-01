@@ -1089,11 +1089,17 @@ class MainActivity : Activity() {
                                         val cy=(a.second+b.second)/2.0+(dx/chord)*offset
                                         val radius=hypot(a.first-cx,a.second-cy)
                                         val start=atan2(a.second-cy,a.first-cx)
-                                        val steps=ceil(abs(sweep)/(Math.PI/36.0)).toInt().coerceIn(2,180)
-                                        for(step in 1 until steps) {
-                                            val angle=start+sweep*step/steps
-                                            loop.add(vertex(cx+radius*cos(angle),cy+radius*sin(angle),value(30) ?: 0.0))
-                                        }
+                                        // Preserve the HATCH bulge as a native curve; no
+                                        // intermediate vertices are generated.
+                                        val center = transform.apply(cx, cy)
+                                        val ux = transform.apply(cx + radius, cy)
+                                        val uy = transform.apply(cx, cy + radius)
+                                        importedCurves.add(DxfCurveEntity(
+                                            center.first, center.second,
+                                            ux.first-center.first, ux.second-center.second,
+                                            uy.first-center.first, uy.second-center.second,
+                                            start, start+sweep, entityColor(), false
+                                        ))
                                     }
                                 }
                                 if (!closed) {
@@ -1128,13 +1134,17 @@ class MainActivity : Activity() {
                                         while(sweep<0) sweep+=360.0
                                         while(sweep>=360.0) sweep-=360.0
                                         if(!ccw) sweep=-sweep
-                                        val steps=ceil(abs(sweep)/5.0).toInt().coerceIn(2,180)
-                                        val arc=mutableListOf<Vertex>()
-                                        for(step in 0..steps) {
-                                            val angle=Math.toRadians(start+sweep*step/steps)
-                                            arc.add(vertex(cx+radius*cos(angle),cy+radius*sin(angle),value(30)?:0.0))
-                                        }
-                                        if(arc.size>=2) importedLines.add(arc)
+                                        val startRad = Math.toRadians(start)
+                                        val endRad = startRad + Math.toRadians(sweep)
+                                        val center = transform.apply(cx, cy)
+                                        val ux = transform.apply(cx + radius, cy)
+                                        val uy = transform.apply(cx, cy + radius)
+                                        importedCurves.add(DxfCurveEntity(
+                                            center.first, center.second,
+                                            ux.first-center.first, ux.second-center.second,
+                                            uy.first-center.first, uy.second-center.second,
+                                            startRad, endRad, entityColor(), false
+                                        ))
                                     }
                                 }
                             }
