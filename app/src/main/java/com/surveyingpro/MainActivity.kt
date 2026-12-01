@@ -3353,54 +3353,107 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
+        // Snap is evaluated while the cursor moves. Keep the work proportional
+        // to the visible neighbourhood, not to every possible segment pair.
         data class Candidate(val vertex: Vertex, val kind: String)
-        val candidates = mutableListOf<Candidate>()
-        surveyPoints.forEach { p ->
-            val e = p.e.toDoubleOrNull() ?: return@forEach
-            val n = p.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
-        }
+        data class Segment(val a: Vertex, val b: Vertex, val pa: PointF, val pb: PointF)
+        val candidates = ArrayList<Candidate>()
+        val radius = dpLocal(42f)
+        val cursorWorld = world(x, y)
+
+        // Only actual DXF POINT entities and surveyed points appear here.
+        // LINE/POLYLINE vertices are never converted into synthetic point records.
         surveyPoints.forEach { point ->
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
+            val v = Vertex(e, n, point.elev())
+            val p = screen(v)
+            if (abs(p.x - x) <= radius && abs(p.y - y) <= radius) {
+                candidates.add(Candidate(v, "NODE"))
+            }
         }
-        val allLines = finishedLines + listOf(currentLine)
-        allLines.forEach { line ->
-            line.forEach { candidates.add(Candidate(it, "END")) }
-            for (i in 0 until line.size - 1) {
-                val a = line[i]; val b = line[i + 1]
-                candidates.add(Candidate(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0), "MID"))
-                // Nearest point on each segment (orthogonal projection, clamped to segment).
-                val dx=b.e-a.e; val dy=b.n-a.n
-                val len2=dx*dx+dy*dy
+
+        val nearbySegments = ArrayList<Segment>()
+        for (line in finishedLines) {
+            if (line.isEmpty()) continue
+            for (i in line.indices) {
+                val v = line[i]
+                val p = screen(v)
+                if (abs(p.x - x) <= radius && abs(p.y - y) <= radius) {
+                    candidates.add(Candidate(v, "END"))
+                }
+                if (i == 0) continue
+                val a = line[i - 1]
+                val b = v
+                val pa = screen(a)
+                val pb = p
+                val minX = min(pa.x, pb.x); val maxX = max(pa.x, pb.x)
+                val minY = min(pa.y, pb.y); val maxY = max(pa.y, pb.y)
+                if (maxX < x-radius || minX > x+radius || maxY < y-radius || minY > y+radius) continue
+                nearbySegments.add(Segment(a, b, pa, pb))
+
+                val dx = b.e-a.e; val dy = b.n-a.n
+                val len2 = dx*dx+dy*dy
                 if (len2 > 1e-18) {
-                    val raw=((world(x,y).e-a.e)*dx+(world(x,y).n-a.n)*dy)/len2
-                    val t=raw.coerceIn(0.0,1.0)
-                    candidates.add(Candidate(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)), "NEAR"))
+                    val t = (((cursorWorld.e-a.e)*dx+(cursorWorld.n-a.n)*dy)/len2).coerceIn(0.0,1.0)
+                    val nearest = Vertex(a.e+t*dx, a.n+t*dy, a.h+t*(b.h-a.h))
+                    val np = screen(nearest)
+                    if (hypot(np.x-x,np.y-y) <= radius) candidates.add(Candidate(nearest,"NEAR"))
+                    val mid = Vertex((a.e+b.e)/2.0,(a.n+b.n)/2.0,(a.h+b.h)/2.0)
+                    val mp = screen(mid)
+                    if (hypot(mp.x-x,mp.y-y) <= radius) candidates.add(Candidate(mid,"MID"))
                 }
             }
         }
-        fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
+        // Include the in-progress line without copying all line lists.
+        for (i in currentLine.indices) {
+            val v = currentLine[i]
+            val p = screen(v)
+            if (abs(p.x-x)<=radius && abs(p.y-y)<=radius) candidates.add(Candidate(v,"END"))
+            if (i==0) continue
+            val a=currentLine[i-1]; val b=v
+            val pa=screen(a); val pb=p
+            if (max(pa.x,pb.x)<x-radius || min(pa.x,pb.x)>x+radius ||
+                max(pa.y,pb.y)<y-radius || min(pa.y,pb.y)>y+radius) continue
+            nearbySegments.add(Segment(a,b,pa,pb))
+            val dx=b.e-a.e; val dy=b.n-a.n; val len2=dx*dx+dy*dy
+            if (len2>1e-18) {
+                val t=(((cursorWorld.e-a.e)*dx+(cursorWorld.n-a.n)*dy)/len2).coerceIn(0.0,1.0)
+                val nearest=Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h))
+                val np=screen(nearest)
+                if(hypot(np.x-x,np.y-y)<=radius) candidates.add(Candidate(nearest,"NEAR"))
+                val mid=Vertex((a.e+b.e)/2.0,(a.n+b.n)/2.0,(a.h+b.h)/2.0)
+                val mp=screen(mid)
+                if(hypot(mp.x-x,mp.y-y)<=radius) candidates.add(Candidate(mid,"MID"))
+            }
+        }
+
+        fun intersection(a: Vertex,b: Vertex,c: Vertex,d: Vertex): Vertex? {
             val rx=b.e-a.e; val ry=b.n-a.n; val sx=d.e-c.e; val sy=d.n-c.n
             val den=rx*sy-ry*sx
-            if (abs(den)<1e-10) return null
+            if(abs(den)<1e-10) return null
             val t=((c.e-a.e)*sy-(c.n-a.n)*sx)/den
             val u=((c.e-a.e)*ry-(c.n-a.n)*rx)/den
-            if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
+            if(t !in 0.0..1.0 || u !in 0.0..1.0) return null
             return Vertex(a.e+t*rx,a.n+t*ry,a.h+t*(b.h-a.h))
         }
-        val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
-        for (i in segments.indices) for (j in i+1 until segments.size) {
-            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)
-                ?.let { candidates.add(Candidate(it, "INT")) }
+        // Intersections are checked only between segments whose screen-space
+        // bounds overlap the cursor's snap window (not all N² segment pairs).
+        for (i in nearbySegments.indices) for (j in i+1 until nearbySegments.size) {
+            val a=nearbySegments[i]; val b=nearbySegments[j]
+            if (max(min(a.pa.x,a.pb.x),min(b.pa.x,b.pb.x)) > min(max(a.pa.x,a.pb.x),max(b.pa.x,b.pb.x)) ||
+                max(min(a.pa.y,a.pb.y),min(b.pa.y,b.pb.y)) > min(max(a.pa.y,a.pb.y),max(b.pa.y,b.pb.y))) continue
+            intersection(a.a,a.b,b.a,b.b)?.let { v ->
+                val p=screen(v)
+                if(hypot(p.x-x,p.y-y)<=radius) candidates.add(Candidate(v,"INT"))
+            }
         }
-        val best = candidates.mapNotNull { candidate ->
-            val p = screen(candidate.vertex)
-            val d = hypot(p.x-x, p.y-y)
-            if (d <= dpLocal(42f)) Triple(candidate.vertex, d, candidate.kind) else null
+        val best=candidates.mapNotNull { candidate ->
+            val p=screen(candidate.vertex)
+            val d=hypot(p.x-x,p.y-y)
+            if(d<=radius) Triple(candidate.vertex,d,candidate.kind) else null
         }.minByOrNull { it.second }
-        snapKind = best?.third ?: ""
+        snapKind=best?.third ?: ""
         return best?.first
     }
 
