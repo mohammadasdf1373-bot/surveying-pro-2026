@@ -903,7 +903,7 @@ class MainActivity : Activity() {
                     if(x!=null && y!=null) {
                         val rawText=if(entity.type=="MTEXT") entity.data.filter { it.first==3 || it.first==1 }.joinToString("") { it.second } else entity.data.firstOrNull { it.first==1 }?.second.orEmpty()
                         if(rawText.isNotBlank()) {
-                            val clean=rawText.replace("\\P","\\n").replace("{","").replace("}","")
+                            val clean=rawText.replace("\\P","\n").replace("{","").replace("}","")
                             val h=(value(40) ?: 2.5).coerceAtLeast(0.01); val rot=value(50) ?: 0.0
                             val v=vertex(x,y,value(30) ?: 0.0)
                             importedPoints.add(SurveyPoint("TXT${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF_TEXT\u001F$h\u001F$rot\u001F$clean",color=entityColor()))
