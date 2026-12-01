@@ -55,7 +55,9 @@ data class DxfCurveEntity(
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
     val lineIndices: Set<Int>,
-    val includesActiveLine: Boolean
+    val includesActiveLine: Boolean,
+    val curveIndices: Set<Int> = emptySet(),
+    val textLabelIndices: Set<Int> = emptySet()
 )
 
 data class DesignSurface(
@@ -98,6 +100,8 @@ class MainActivity : Activity() {
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
     private var alignmentGroupIncludesActiveLine = false
     // Separate storage: changing colors must never replace the ALIGN selection.
+    private val quickSelectedCurveIndices = mutableSetOf<Int>()
+    private val quickSelectedTextIndices = mutableSetOf<Int>()
     private val colorGroupPointIndices = mutableSetOf<Int>()
     private val colorGroupLineIndices = mutableSetOf<Int>()
     private var colorGroupIncludesActiveLine = false
@@ -314,6 +318,10 @@ class MainActivity : Activity() {
                 plot.invalidate()
                 status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
             },
+            "انتخاب محدوده برای حذف" to {
+                plot.mode = PlotView.Mode.DELETE_SELECT
+                status.text = "کادر را دور داده اضافی بکش؛ خطوط، پلی‌لاین‌ها، دایره‌ها، قوس‌ها و متن‌های داخل محدوده انتخاب می‌شوند."
+            },
             "باز کردن GSI" to { openGsi() },
             "ورود DXF" to { openDxf() },
             "خروجی DXF" to { requestDxf() },
@@ -426,6 +434,8 @@ class MainActivity : Activity() {
         alignmentGroupIncludesActiveLine = selection.includesActiveLine
         colorGroupPointIndices.clear(); colorGroupPointIndices.addAll(selection.pointIndices)
         colorGroupLineIndices.clear(); colorGroupLineIndices.addAll(selection.lineIndices)
+        quickSelectedCurveIndices.clear(); quickSelectedCurveIndices.addAll(selection.curveIndices)
+        quickSelectedTextIndices.clear(); quickSelectedTextIndices.addAll(selection.textLabelIndices)
         colorGroupIncludesActiveLine = selection.includesActiveLine
         persistAlignmentGroup()
         val lineCount = selection.lineIndices.size + if (selection.includesActiveLine) 1 else 0
@@ -446,14 +456,19 @@ class MainActivity : Activity() {
         val pointIndices = alignmentGroupIndices.filter { it in points.indices }.sortedDescending()
         val lineIndices = alignmentGroupLineIndices.filter { it in lines.indices }.sortedDescending()
         val includesActive = alignmentGroupIncludesActiveLine
+        val curveIndices = quickSelectedCurveIndices.filter { it in dxfCurves.indices }.sortedDescending()
+        val textIndices = quickSelectedTextIndices.filter { it in dxfTextLabels.indices }.sortedDescending()
         android.app.AlertDialog.Builder(this)
             .setTitle("حذف محدوده انتخاب‌شده")
-            .setMessage("نقاط و پلی‌لاین‌های انتخاب‌شده حذف شوند؟")
+            .setMessage("نقاط: ${pointIndices.size} | خطوط و پلی‌لاین‌ها: ${lineIndices.size + (if (includesActive) 1 else 0)} | دایره/قوس: ${curveIndices.size} | متن/ابعاد: ${textIndices.size}\nفقط موارد داخل کادر حذف می‌شوند.")
             .setNegativeButton("انصراف", null)
             .setPositiveButton("حذف") { _, _ ->
                 lineIndices.forEach { lines.removeAt(it) }
                 if (includesActive) activeLine.clear()
                 pointIndices.forEach { points.removeAt(it) }
+                curveIndices.forEach { dxfCurves.removeAt(it) }
+                textIndices.forEach { dxfTextLabels.removeAt(it) }
+                quickSelectedCurveIndices.clear(); quickSelectedTextIndices.clear()
                 alignmentGroupIndices.clear(); alignmentGroupLineIndices.clear()
                 alignmentGroupIncludesActiveLine = false
                 colorGroupPointIndices.clear(); colorGroupLineIndices.clear()
@@ -2482,7 +2497,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, DELETE_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE }
     var mode = Mode.POINTS
     var snapEnabled = true
     var showSegmentLengths = false
@@ -2665,16 +2680,17 @@ class PlotView(context: Context) : View(context) {
         sampleE.sort(); sampleN.sort()
         fun percentile(values: List<Double>, p: Double): Double =
             values[((values.size - 1) * p).toInt().coerceIn(0, values.lastIndex)]
-        var minE = percentile(sampleE, 0.001)
-        var maxE = percentile(sampleE, 0.999)
-        var minN = percentile(sampleN, 0.001)
-        var maxN = percentile(sampleN, 0.999)
-        if ((fullMaxE-fullMinE) <= (maxE-minE).coerceAtLeast(1.0)*25.0) {
-            minE=fullMinE; maxE=fullMaxE
-        }
-        if ((fullMaxN-fullMinN) <= (maxN-minN).coerceAtLeast(1.0)*25.0) {
-            minN=fullMinN; maxN=fullMaxN
-        }
+        // Auto-frame the dense/main drawing instead of letting one distant
+        // stray entity shrink the entire CAD view. Outliers remain in the
+        // document and can be framed with "نمایش همه" then removed by box.
+        var minE = percentile(sampleE, 0.005)
+        var maxE = percentile(sampleE, 0.995)
+        var minN = percentile(sampleN, 0.005)
+        var maxN = percentile(sampleN, 0.995)
+        val coreRangeE = (maxE-minE).coerceAtLeast(1.0)
+        val coreRangeN = (maxN-minN).coerceAtLeast(1.0)
+        if ((fullMaxE-fullMinE) <= coreRangeE*4.0) { minE=fullMinE; maxE=fullMaxE }
+        if ((fullMaxN-fullMinN) <= coreRangeN*4.0) { minN=fullMinN; maxN=fullMaxN }
         centerE = (minE + maxE) / 2.0
         centerN = (minN + maxN) / 2.0
 
@@ -3188,7 +3204,7 @@ class PlotView(context: Context) : View(context) {
                     polylinePreview = snapPreview ?: world(cx, cy)
                     invalidate()
                 }
-                boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT
+                boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT || mode == Mode.DELETE_SELECT
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -3233,7 +3249,7 @@ class PlotView(context: Context) : View(context) {
                         boxEndY = event.y
                         boxSelecting = true
                         postInvalidateOnAnimation()
-                    } else if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                    } else if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT || mode == Mode.DELETE_SELECT) {
                         boxEndX = event.x; boxEndY = event.y
                         boxSelecting = true
                         invalidate()
@@ -3264,7 +3280,7 @@ class PlotView(context: Context) : View(context) {
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
                 snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
-                if (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                if (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT || mode == Mode.DELETE_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
@@ -3288,6 +3304,26 @@ class PlotView(context: Context) : View(context) {
                         if (lineTouchesBox(line)) index else null
                     }.toSet()
                     val includeActive = lineTouchesBox(currentLine)
+                    fun curveTouchesBox(curve: DxfCurveEntity): Boolean {
+                        var previous: PointF? = null
+                        for (step in 0..48) {
+                            val angle = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 48.0
+                            val e = curve.centerE + curve.axisUE * cos(angle) + curve.axisVE * sin(angle)
+                            val n = curve.centerN + curve.axisUN * cos(angle) + curve.axisVN * sin(angle)
+                            val current = screen(Vertex(e, n))
+                            if (pointInsideRect(current, left, top, right, bottom)) return true
+                            val prior = previous
+                            if (prior != null && segmentIntersectsRect(prior, current, left, top, right, bottom)) return true
+                            previous = current
+                        }
+                        return false
+                    }
+                    val selectedCurves = dxfCurves.mapIndexedNotNull { index, curve ->
+                        if (curveTouchesBox(curve)) index else null
+                    }.toSet()
+                    val selectedTextLabels = dxfTextLabels.mapIndexedNotNull { index, label ->
+                        if (pointInsideRect(screen(Vertex(label.e, label.n)), left, top, right, bottom)) index else null
+                    }.toSet()
 
                     // When a polyline is selected, include every surveyed point
                     // that is one of its vertices, not only vertices inside the box.
@@ -3307,9 +3343,9 @@ class PlotView(context: Context) : View(context) {
                     val wasLongPressSelection = longPressTriggered
                     longPressTriggered = false
                     postInvalidateOnAnimation()
-                    val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
+                    val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive, selectedCurves, selectedTextLabels)
                     highlightedLineIndices = selectedLines
-                    if (wasLongPressSelection) onQuickSelection?.invoke(selection)
+                    if (wasLongPressSelection || mode == Mode.DELETE_SELECT) onQuickSelection?.invoke(selection)
                     else if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
