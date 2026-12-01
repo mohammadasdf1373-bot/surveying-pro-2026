@@ -60,13 +60,16 @@ data class DesignSurface(
     val rightCrossSlope: Double
 )
 
+data class DimensionAnnotation(val start: Vertex, val end: Vertex, val offset: Double)
+
 data class DrawingDocument(
     val id: String,
     var name: String,
     val points: MutableList<SurveyPoint> = mutableListOf(),
     val lines: MutableList<MutableList<Vertex>> = mutableListOf(),
     val activeLine: MutableList<Vertex> = mutableListOf(),
-    var surface: DesignSurface? = null
+    var surface: DesignSurface? = null,
+    val dimensions: MutableList<DimensionAnnotation> = mutableListOf()
 )
 
 class MainActivity : Activity() {
@@ -81,6 +84,7 @@ class MainActivity : Activity() {
     private var activeDrawingId: String = ""
     private var loadingDrawing = false
     private val lines = mutableListOf<MutableList<Vertex>>()
+    private val dimensions = mutableListOf<DimensionAnnotation>()
     // Selected points and complete polylines that move together during ALIGN.
     private val alignmentGroupIndices = mutableSetOf<Int>()
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
@@ -279,7 +283,7 @@ class MainActivity : Activity() {
             "پاک‌کردن خطوط" to {
                 lines.clear()
                 activeLine.clear()
-                plot.setData(points, lines, activeLine, designSurface)
+                plot.setData(points, lines, activeLine, designSurface, dimensions)
                 status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
             }
         ))
@@ -295,6 +299,7 @@ class MainActivity : Activity() {
         category("فایل", Color.rgb(133, 91, 42), listOf(
             "Copy گروه" to { copyDrawingSelection() },
             "Move گروه" to { startMoveSelectedGroup() },
+            "DIMENSION اندازه‌گذاری" to { startDimension() },
             "Paste" to { startPaste(false) },
             "Paste to Original Coordinates" to { startPaste(true) },
             "نمایش طول قطعات" to {
@@ -373,6 +378,7 @@ class MainActivity : Activity() {
             chooseGroupColor()
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
+        plot.onDimensionCreated = { annotation -> dimensions.add(annotation); persistDrawings(); refresh(); status.text = "اندازه‌گذاری ثبت شد: ${formatMeters(hypot(annotation.end.e - annotation.start.e, annotation.end.n - annotation.start.n))} متر" }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -433,7 +439,7 @@ class MainActivity : Activity() {
             activeLine.indices.forEach { index -> activeLine[index] = activeLine[index].copy(color = color) }
         }
         persistDrawings()
-        plot.setData(points, lines, activeLine, designSurface)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         val selectedLineCount = colorGroupLineIndices.size + if (colorGroupIncludesActiveLine) 1 else 0
         status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${colorGroupPointIndices.size} نقطه و $selectedLineCount پلی‌لاین."
     }
@@ -571,7 +577,7 @@ class MainActivity : Activity() {
                         )
                         surfaceControlActive = false
                         persistDrawings()
-                        plot.setData(points, lines, activeLine, designSurface)
+                        plot.setData(points, lines, activeLine, designSurface, dimensions)
                         plot.resetView()
                         pageTwo.dismiss()
                         pageOne.dismiss()
@@ -1107,6 +1113,7 @@ class MainActivity : Activity() {
         lines.clear(); doc.lines.forEach { lines.add(it.toMutableList()) }
         activeLine = doc.activeLine.toMutableList()
         designSurface = doc.surface
+        dimensions.clear(); dimensions.addAll(doc.dimensions)
         alignmentGroupIndices.clear()
         alignmentGroupLineIndices.clear()
         alignmentGroupIncludesActiveLine = false
@@ -1138,6 +1145,7 @@ class MainActivity : Activity() {
         doc.lines.clear(); lines.forEach { doc.lines.add(it.toMutableList()) }
         doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
         doc.surface = designSurface
+        doc.dimensions.clear(); doc.dimensions.addAll(dimensions)
         persistDrawings()
     }
 
@@ -1150,6 +1158,7 @@ class MainActivity : Activity() {
                 doc.lines.clear(); lines.forEach { doc.lines.add(it.toMutableList()) }
                 doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
                 doc.surface = designSurface
+                doc.dimensions.clear(); doc.dimensions.addAll(dimensions)
             }
         }
         val array = JSONArray()
@@ -1166,6 +1175,7 @@ class MainActivity : Activity() {
             val la = JSONArray()
             doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
             obj.put("lines", la)
+            val da=JSONArray(); doc.dimensions.forEach { d -> da.put(JSONObject().apply { put("start",vertexJson(d.start)); put("end",vertexJson(d.end)); put("offset",d.offset) }) }; obj.put("dimensions",da)
             val aa = JSONArray(); doc.activeLine.forEach { aa.put(vertexJson(it)) }; obj.put("activeLine", aa)
             val ds = doc.surface
             if (ds != null) obj.put("surface", JSONObject().apply {
@@ -1215,6 +1225,7 @@ class MainActivity : Activity() {
                     for (k in 0 until arr.length()) line.add(readVertex(arr.getJSONObject(k)))
                     doc.lines.add(line)
                 }
+                val da=obj.optJSONArray("dimensions") ?: JSONArray(); for(j in 0 until da.length()){ val d=da.getJSONObject(j); doc.dimensions.add(DimensionAnnotation(readVertex(d.getJSONObject("start")),readVertex(d.getJSONObject("end")),d.optDouble("offset",0.0))) }
                 val aa = obj.optJSONArray("activeLine") ?: JSONArray()
                 for (j in 0 until aa.length()) doc.activeLine.add(readVertex(aa.getJSONObject(j)))
                 val ds = obj.optJSONObject("surface")
@@ -1236,9 +1247,11 @@ class MainActivity : Activity() {
             lines.clear(); active.lines.forEach { lines.add(it.toMutableList()) }
             activeLine = active.activeLine.toMutableList()
             designSurface = active.surface
+            dimensions.clear(); dimensions.addAll(active.dimensions)
         } catch (_: Exception) {
             drawings.clear()
             points.clear()
+            dimensions.clear()
             restorePoints()
             val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1", points.toMutableList())
             drawings.add(first); activeDrawingId = first.id
@@ -1254,7 +1267,7 @@ class MainActivity : Activity() {
             activeLine.add(vertex)
             // PlotView keeps its own immutable drawing snapshot; refresh it now
             // so every confirmed segment appears immediately, not only on Finish.
-            plot.setData(points, lines, activeLine, designSurface)
+            plot.setData(points, lines, activeLine, designSurface, dimensions)
         }
         persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
@@ -1265,7 +1278,7 @@ class MainActivity : Activity() {
         if (activeLine.size >= 2) lines.add(activeLine.toMutableList())
         val count = activeLine.size
         activeLine = mutableListOf()
-        plot.setData(points, lines, activeLine, designSurface)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         persistDrawings()
         status.text = if (count >= 2) {
             "ترسیم خط متوقف شد؛ ${count} رأس و تمام نقاط برداشت‌شده حفظ شدند. برای مسیر بعدی «شروع ترسیم خودکار» را بزن."
@@ -1284,7 +1297,7 @@ class MainActivity : Activity() {
         if (first.e != last.e || first.n != last.n) activeLine.add(first)
         lines.add(activeLine.toMutableList())
         activeLine = mutableListOf()
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         persistDrawings()
         status.text = "محدوده بسته شد."
     }
@@ -1294,7 +1307,7 @@ class MainActivity : Activity() {
             activeLine.isNotEmpty() -> activeLine.removeAt(activeLine.lastIndex)
             lines.isNotEmpty() -> lines.removeAt(lines.lastIndex)
         }
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         status.text = "آخرین رأس یا خط برگشت داده شد."
     }
 
@@ -1303,7 +1316,7 @@ class MainActivity : Activity() {
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface, dimensions)
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
     }
 
@@ -1404,12 +1417,16 @@ class MainActivity : Activity() {
             status.text = "ابتدا با «انتخاب گروه با کادر» محدوده موردنظر را انتخاب کن."
             return
         }
+        val selectedPointVertices = alignmentGroupIndices.mapNotNull { index -> points.getOrNull(index)?.let { Vertex(it.east(), it.north(), it.elev()) } }
+        val selectedLines = alignmentGroupLineIndices.mapNotNull { index -> lines.getOrNull(index)?.toList() }.toMutableList()
+        if (alignmentGroupIncludesActiveLine && activeLine.isNotEmpty()) selectedLines.add(activeLine.toList())
+        plot.setMovePreview(selectedPointVertices, selectedLines); plot.moveAnchor = null
         plot.mode = PlotView.Mode.MOVE_GROUP
-        status.text = "MOVE فعال است؛ انگشت را روی نقشه بکش و در محل جدید رها کن. فقط گروه انتخاب‌شده حرکت می‌کند."
+        status.text = "MOVE | نقطه مبنا را با کروزر انتخاب کنید؛ سپس نشانگر را به مقصد ببرید و انتخاب کنید."
     }
 
     private fun moveSelectedGroupBy(de: Double, dn: Double) {
-        if (abs(de) < 1e-12 && abs(dn) < 1e-12) { plot.mode = PlotView.Mode.POINTS; return }
+        if (abs(de) < 1e-12 && abs(dn) < 1e-12) { plot.clearMovePreview(); plot.mode = PlotView.Mode.POINTS; return }
         alignmentGroupIndices.filter { it in points.indices }.forEach { index ->
             val p = points[index]
             points[index] = p.copy(e = (p.east() + de).toString(), n = (p.north() + dn).toString())
@@ -1424,10 +1441,12 @@ class MainActivity : Activity() {
             val v = activeLine[i]
             activeLine[i] = v.copy(e = v.e + de, n = v.n + dn)
         }
-        plot.mode = PlotView.Mode.POINTS
+        plot.clearMovePreview(); plot.mode = PlotView.Mode.POINTS
         persistPoints(); persistDrawings(); refresh()
         status.text = "MOVE انجام شد؛ فقط گروه انتخاب‌شده جابه‌جا شد و پس‌زمینه ثابت ماند."
     }
+
+    private fun startDimension() { plot.resetDimensionCommand(); plot.mode=PlotView.Mode.DIMENSION; status.text="DIMENSION | نقطه اول، نقطه دوم و سپس محل خط اندازه را با کروزر انتخاب کنید." }
 
     private fun startPaste(originalCoordinates: Boolean) {
         val anchor = clipboardAnchor
@@ -1669,7 +1688,7 @@ class MainActivity : Activity() {
                         "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" +
                             if (it.description.isNotBlank()) " | ${it.description}" else ""
                     }
-                    plot.setData(points, lines, activeLine, designSurface)
+                    plot.setData(points, lines, activeLine, designSurface, dimensions)
                     status.text = "نقطه ${point.id} حذف شد؛ سایر نقاط و خطوط حفظ شدند."
                 }
                 plot.mode = PlotView.Mode.POINTS
@@ -1735,6 +1754,7 @@ class MainActivity : Activity() {
             }
         }
 
+        dimensions.forEach { d -> val dx=d.end.e-d.start.e; val dy=d.end.n-d.start.n; val len=hypot(dx,dy).coerceAtLeast(1e-12); val ox=-dy/len*d.offset; val oy=dx/len*d.offset; val a=Vertex(d.start.e+ox,d.start.n+oy); val b=Vertex(d.end.e+ox,d.end.n+oy); fun line(p:Vertex,q:Vertex){out.append("0\nLINE\n8\nDIMENSIONS\n10\n${dxfNumber(p.e)}\n20\n${dxfNumber(p.n)}\n30\n0\n11\n${dxfNumber(q.e)}\n21\n${dxfNumber(q.n)}\n31\n0\n")}; line(d.start,a); line(d.end,b); line(a,b); val th=(len*0.025).coerceAtLeast(0.15); out.append("0\nTEXT\n8\nDIMENSIONS\n10\n${dxfNumber((a.e+b.e)/2)}\n20\n${dxfNumber((a.n+b.n)/2+th)}\n30\n0\n40\n${dxfNumber(th)}\n1\n${dxfNumber(len)} m\n") }
         out.append("0\nENDSEC\n0\nEOF\n")
         return out.toString()
     }
@@ -1994,7 +2014,7 @@ class MainActivity : Activity() {
             pointList.text = points.takeLast(80).joinToString("\n") {
                 "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
             }
-            plot.setData(points, lines, activeLine, designSurface)
+            plot.setData(points, lines, activeLine, designSurface, dimensions)
             status.text = surfaceMessage ?: if (autoLineEnabled) {
                 "نقطه ${measuredPoint.id} ثبت و به خط جاری وصل شد | رأس‌های خط: ${activeLine.size}"
             } else {
@@ -2024,7 +2044,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION }
     var mode = Mode.POINTS
     var snapEnabled = true
     var showSegmentLengths = false
@@ -2041,6 +2061,15 @@ class PlotView(context: Context) : View(context) {
     var pasteAnchor: Vertex? = null
     var onPasteTap: ((Vertex) -> Unit)? = null
     var onMoveGroup: ((Double, Double) -> Unit)? = null
+    var onDimensionCreated: ((DimensionAnnotation) -> Unit)? = null
+    var moveAnchor: Vertex? = null
+    private var movePreviewPoints: List<Vertex> = emptyList()
+    private var movePreviewLines: List<List<Vertex>> = emptyList()
+    private var dimensionFirst: Vertex? = null
+    private var dimensionSecond: Vertex? = null
+    private var dimensionStage = 0
+    var dimensionAnnotations: List<DimensionAnnotation> = emptyList()
+        private set
     private var pointerX = 0f
     private var pointerY = 0f
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
@@ -2097,11 +2126,12 @@ class PlotView(context: Context) : View(context) {
         }
     )
 
-    fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
+    fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null, dimensions: List<DimensionAnnotation> = emptyList()) {
         surveyPoints = points.toList()
         finishedLines = lines.map { it.toList() }
         currentLine = active.toList()
         designSurface = surface
+        dimensionAnnotations = dimensions.toList()
 
         // Keep the current pan/zoom while incoming points remain visible.
         // If a newly received point falls outside the current CAD viewport,
@@ -2122,6 +2152,10 @@ class PlotView(context: Context) : View(context) {
         }
         invalidate()
     }
+
+    fun setMovePreview(points: List<Vertex>, lines: List<List<Vertex>>) { movePreviewPoints=points.toList(); movePreviewLines=lines.map{it.toList()}; moveAnchor=null; invalidate() }
+    fun clearMovePreview() { movePreviewPoints=emptyList(); movePreviewLines=emptyList(); moveAnchor=null; invalidate() }
+    fun resetDimensionCommand() { dimensionFirst=null; dimensionSecond=null; dimensionStage=0; invalidate() }
 
     fun setPastePreview(points: List<Vertex>, lines: List<List<Vertex>>, anchor: Vertex) {
         pastePreviewPoints = points
@@ -2211,6 +2245,8 @@ class PlotView(context: Context) : View(context) {
         canvas.drawText(text,x,y,paint)
         paint.typeface = Typeface.DEFAULT
     }
+
+    private fun drawDimension(canvas:Canvas,d:DimensionAnnotation){ val dx=d.end.e-d.start.e; val dy=d.end.n-d.start.n; val len=hypot(dx,dy); if(len<=1e-10)return; val nx=-dy/len; val ny=dx/len; val a=Vertex(d.start.e+nx*d.offset,d.start.n+ny*d.offset); val b=Vertex(d.end.e+nx*d.offset,d.end.n+ny*d.offset); val p1=screen(d.start); val p2=screen(d.end); val q1=screen(a); val q2=screen(b); paint.style=Paint.Style.STROKE; paint.color=Color.rgb(255,196,70); paint.strokeWidth=dpLocal(1.8f); canvas.drawLine(p1.x,p1.y,q1.x,q1.y,paint); canvas.drawLine(p2.x,p2.y,q2.x,q2.y,paint); canvas.drawLine(q1.x,q1.y,q2.x,q2.y,paint); val angle=atan2((q2.y-q1.y).toDouble(),(q2.x-q1.x).toDouble()).toFloat(); val sz=dpLocal(8f); fun arrow(t:PointF,a:Float){val path=Path().apply{moveTo(t.x,t.y);lineTo(t.x-cos(a-0.48f)*sz,t.y-sin(a-0.48f)*sz);lineTo(t.x-cos(a+0.48f)*sz,t.y-sin(a+0.48f)*sz);close()};paint.style=Paint.Style.FILL;canvas.drawPath(path,paint)}; arrow(q1,angle);arrow(q2,angle+Math.PI.toFloat()); val label=String.format(Locale.US,"%.3f m",len);paint.textSize=dpLocal(13f);paint.typeface=Typeface.DEFAULT_BOLD;val bounds=Rect();paint.getTextBounds(label,0,label.length,bounds);val mx=(q1.x+q2.x)/2f;val my=(q1.y+q2.y)/2f-dpLocal(5f);paint.color=Color.argb(220,8,18,30);canvas.drawRoundRect(mx-bounds.width()/2f-5f,my+bounds.top-3f,mx+bounds.width()/2f+5f,my+bounds.bottom+3f,4f,4f,paint);paint.color=Color.rgb(255,224,145);canvas.drawText(label,mx-bounds.width()/2f,my,paint);paint.typeface=Typeface.DEFAULT }
 
     private fun screen(v: Vertex): PointF = PointF(
         width / 2f + ((v.e - centerE) * baseScale * zoom).toFloat() + panX,
@@ -2386,6 +2422,11 @@ class PlotView(context: Context) : View(context) {
             val snapLabel = when(snapKind) { "END" -> "انتهای خط"; "NODE" -> "نقطه"; "MID" -> "وسط خط"; "INT" -> "تقاطع"; "NEAR" -> "روی خط"; else -> "نزدیک‌ترین نقطه" }
             drawMapLabel(canvas,snapLabel,p.x+13f,p.y-15f)
         }
+        dimensionAnnotations.forEach{drawDimension(canvas,it)}
+        if(mode==Mode.MOVE_GROUP){val a=moveAnchor;if(a!=null){val x=cursorX(pointerX);val y=cursorY(pointerY);val t=if(snapEnabled)findSnapVertex(x,y)?:world(x,y) else world(x,y);val de=t.e-a.e;val dn=t.n-a.n;paint.style=Paint.Style.STROKE;paint.strokeWidth=dpLocal(2.4f);paint.color=Color.rgb(70,230,205);movePreviewLines.forEach{ln->if(ln.isNotEmpty()){val path=Path();ln.forEachIndexed{i,v->val p=screen(Vertex(v.e+de,v.n+dn,v.h));if(i==0)path.moveTo(p.x,p.y)else path.lineTo(p.x,p.y)};canvas.drawPath(path,paint)}};movePreviewPoints.forEach{v->val p=screen(Vertex(v.e+de,v.n+dn,v.h));canvas.drawCircle(p.x,p.y,dpLocal(7f),paint)};val p=screen(a);val q=screen(t);paint.color=Color.YELLOW;canvas.drawLine(p.x,p.y,q.x,q.y,paint)};drawMapLabel(canvas,if(a==null)"نقطه مبنا را انتخاب کنید" else "نقطه مقصد را انتخاب کنید",dpLocal(12f),dpLocal(30f))}
+        if(mode==Mode.DIMENSION){val x=cursorX(pointerX);val y=cursorY(pointerY);val t=if(snapEnabled)findSnapVertex(x,y)?:world(x,y) else world(x,y);val a=dimensionFirst;val b=dimensionSecond;if(a!=null&&b==null){val p=screen(a);val q=screen(t);paint.style=Paint.Style.STROKE;paint.color=Color.YELLOW;canvas.drawLine(p.x,p.y,q.x,q.y,paint)}else if(a!=null&&b!=null){val dx=b.e-a.e;val dy=b.n-a.n;val len=hypot(dx,dy).coerceAtLeast(1e-12);val off=(-(t.e-a.e)*dy+(t.n-a.n)*dx)/len;drawDimension(canvas,DimensionAnnotation(a,b,off))};drawMapLabel(canvas,when(dimensionStage){0->"DIMENSION | نقطه اول";1->"DIMENSION | نقطه دوم";else->"DIMENSION | محل اندازه"},dpLocal(12f),dpLocal(30f))}
+        if(mode==Mode.MOVE_GROUP||mode==Mode.DIMENSION){val x=pointerX;val y=cursorY(pointerY);paint.style=Paint.Style.STROKE;paint.strokeWidth=dpLocal(3f);paint.color=Color.CYAN;canvas.drawCircle(x,y,dpLocal(15f),paint);canvas.drawLine(x-dpLocal(23f),y,x+dpLocal(23f),y,paint);canvas.drawLine(x,y-dpLocal(23f),x,y+dpLocal(23f),paint);paint.style=Paint.Style.FILL;paint.color=Color.WHITE;paint.textSize=dpLocal(25f);canvas.drawText("⌖",x-dpLocal(9f),y+dpLocal(8f),paint)}
+
         if (mode == Mode.PASTE && pasteAnchor != null) {
             val target = world(pointerX, pointerY)
             val anchor = pasteAnchor!!
@@ -2546,6 +2587,7 @@ class PlotView(context: Context) : View(context) {
                     snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
                     invalidate()
                 }
+                if(mode==Mode.MOVE_GROUP||mode==Mode.DIMENSION){val x=cursorX(event.x);val y=cursorY(event.y);snapPreview=if(snapEnabled)findSnapVertex(x,y)else null;invalidate()}
                 if (mode == Mode.POLYLINE) {
                     // Show the cursor immediately on entering a drawing gesture.
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
@@ -2564,9 +2606,10 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 val cx = cursorX(event.x)
-                val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
+                val cy = when (mode) { Mode.POLYLINE, Mode.MOVE_GROUP, Mode.DIMENSION -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
                 snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
                 if (!snapEnabled) snapKind = ""
+                if(mode==Mode.MOVE_GROUP||mode==Mode.DIMENSION)invalidate()
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
@@ -2596,7 +2639,7 @@ class PlotView(context: Context) : View(context) {
                 pointerY = event.y
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
-                val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
+                val releaseY = if (mode == Mode.POLYLINE || mode == Mode.MOVE_GROUP || mode == Mode.DIMENSION) cursorY(event.y) else event.y
                 snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
                 if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
@@ -2642,11 +2685,9 @@ class PlotView(context: Context) : View(context) {
                     if (mode == Mode.COLOR_SELECT) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
-                else if (mode == Mode.MOVE_GROUP) {
-                    val dx = event.x - boxStartX
-                    val dy = event.y - boxStartY
-                    onMoveGroup?.invoke((dx / (baseScale * zoom)).toDouble(), (-dy / (baseScale * zoom)).toDouble())
-                } else if (mode == Mode.ALIGN_PICK) {
+                else if (mode == Mode.MOVE_GROUP) { val anchor=moveAnchor; val picked=if(snapEnabled){if(anchor==null)findMoveSnapVertex(releaseX,releaseY)?:world(releaseX,releaseY) else findSnapVertex(releaseX,releaseY)?:world(releaseX,releaseY)}else world(releaseX,releaseY); if(anchor==null){moveAnchor=picked;invalidate()}else onMoveGroup?.invoke(picked.e-anchor.e,picked.n-anchor.n) }
+                else if (mode == Mode.DIMENSION) { val picked=if(snapEnabled)findSnapVertex(releaseX,releaseY)?:world(releaseX,releaseY) else world(releaseX,releaseY); when(dimensionStage){0->{dimensionFirst=picked;dimensionStage=1};1->{dimensionSecond=picked;dimensionStage=2};else->{val a=dimensionFirst;val b=dimensionSecond;if(a!=null&&b!=null){val dx=b.e-a.e;val dy=b.n-a.n;val len=hypot(dx,dy);if(len>1e-10){val off=(-(picked.e-a.e)*dy+(picked.n-a.n)*dx)/len;onDimensionCreated?.invoke(DimensionAnnotation(a,b,off))}};resetDimensionCommand();mode=Mode.POINTS}} }
+                else if (mode == Mode.ALIGN_PICK) {
                     // First contact only establishes cursor control. Never auto-pick on entry.
                     if (!alignCursorInitialized) {
                         alignCursorInitialized = true
@@ -2668,6 +2709,26 @@ class PlotView(context: Context) : View(context) {
             }
         }
         return true
+    }
+
+    private fun findMoveSnapVertex(x: Float, y: Float): Vertex? {
+        val candidates = mutableListOf<Vertex>()
+        candidates.addAll(movePreviewPoints)
+        movePreviewLines.forEach { line ->
+            candidates.addAll(line)
+            for (i in 0 until line.size - 1) {
+                val a=line[i]; val b=line[i+1]
+                candidates.add(Vertex((a.e+b.e)/2.0,(a.n+b.n)/2.0,(a.h+b.h)/2.0))
+                val dx=b.e-a.e; val dy=b.n-a.n; val len2=dx*dx+dy*dy
+                if(len2>1e-18) {
+                    val w=world(x,y); val t=(((w.e-a.e)*dx+(w.n-a.n)*dy)/len2).coerceIn(0.0,1.0)
+                    candidates.add(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)))
+                }
+            }
+        }
+        val best=candidates.mapNotNull { v -> val p=screen(v); val d=hypot(p.x-x,p.y-y); if(d<=dpLocal(42f)) v to d else null }.minByOrNull { it.second }
+        snapKind=if(best==null) "" else "NODE"
+        return best?.first
     }
 
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
@@ -2760,7 +2821,7 @@ class PlotView(context: Context) : View(context) {
                 onPolylineTap?.invoke(picked)
                 invalidate()
             }
-            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
+            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.DIMENSION -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
             Mode.ALIGN_PICK -> {
                 // ALIGN confirms only a real snap target. No wide-radius nearest-point fallback.
