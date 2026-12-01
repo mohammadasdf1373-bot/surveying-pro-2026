@@ -944,26 +944,28 @@ class MainActivity : Activity() {
                         val startAngle=if(entity.type=="ARC") Math.toRadians(value(50) ?: 0.0) else 0.0
                         var endAngle=if(entity.type=="ARC") Math.toRadians(value(51) ?: 360.0) else 2.0*Math.PI
                         while(endAngle<=startAngle) endAngle+=2.0*Math.PI
-                        val steps=max(24,ceil((endAngle-startAngle)/(Math.PI/90.0)).toInt()).coerceAtMost(720)
-                        importedLines.add((0..steps).map { k ->
-                            val ang=startAngle+(endAngle-startAngle)*k/steps
-                            vertex(x+radius*cos(ang),y+radius*sin(ang),value(30) ?: 0.0)
-                        }.toMutableList())
+                        val center=transform.apply(x,y)
+                        val ux=transform.apply(x+radius,y)
+                        val uy=transform.apply(x,y+radius)
+                        importedCurves.add(DxfCurveEntity(center.first,center.second,
+                            ux.first-center.first,ux.second-center.second,
+                            uy.first-center.first,uy.second-center.second,
+                            startAngle,endAngle,entityColor(),entity.type=="CIRCLE"))
                     }
                 }
                 "ELLIPSE" -> {
                     val cx=value(10); val cy=value(20); val mx=value(11); val my=value(21)
                     val ratio=(value(40) ?: 1.0).coerceIn(0.0001,1.0)
                     if(cx!=null && cy!=null && mx!=null && my!=null) {
-                        val major=hypot(mx,my); val minor=major*ratio; val angle=atan2(my,mx)
                         val start=value(41) ?: 0.0; var end=value(42) ?: (2.0*Math.PI)
                         while(end<=start) end+=2.0*Math.PI
-                        val steps=max(24,ceil((end-start)/(Math.PI/90.0)).toInt()).coerceAtMost(720)
-                        importedLines.add((0..steps).map { k ->
-                            val t=start+(end-start)*k/steps
-                            vertex(cx+major*cos(t)*cos(angle)-minor*sin(t)*sin(angle),
-                                cy+major*cos(t)*sin(angle)+minor*sin(t)*cos(angle),value(30) ?: 0.0)
-                        }.toMutableList())
+                        val center=transform.apply(cx,cy)
+                        val u=transform.apply(cx+mx,cy+my)
+                        val v=transform.apply(cx-my*ratio,cy+mx*ratio)
+                        importedCurves.add(DxfCurveEntity(center.first,center.second,
+                            u.first-center.first,u.second-center.second,
+                            v.first-center.first,v.second-center.second,
+                            start,end,entityColor(),abs((end-start)-2.0*Math.PI)<1e-6))
                     }
                 }
                 "SPLINE" -> {
@@ -1498,6 +1500,13 @@ class MainActivity : Activity() {
                 put("text",t.text); put("color",t.color)
             }) }
             obj.put("textLabels", ta)
+            val ca = JSONArray()
+            doc.curves.forEach { c -> ca.put(JSONObject().apply {
+                put("ce",c.centerE); put("cn",c.centerN); put("uxe",c.axisUE); put("uxn",c.axisUN)
+                put("vxe",c.axisVE); put("vxn",c.axisVN); put("start",c.startAngle); put("end",c.endAngle)
+                put("color",c.color); put("closed",c.closed)
+            }) }
+            obj.put("curves", ca)
             val ds = doc.surface
             if (ds != null) obj.put("surface", JSONObject().apply {
                 put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
@@ -1566,6 +1575,13 @@ class MainActivity : Activity() {
                         put("text",t.text); put("color",t.color)
                     }) }
                     obj.put("textLabels", ta)
+                    val ca = JSONArray()
+                    doc.curves.forEach { c -> ca.put(JSONObject().apply {
+                        put("ce",c.centerE); put("cn",c.centerN); put("uxe",c.axisUE); put("uxn",c.axisUN)
+                        put("vxe",c.axisVE); put("vxn",c.axisVN); put("start",c.startAngle); put("end",c.endAngle)
+                        put("color",c.color); put("closed",c.closed)
+                    }) }
+                    obj.put("curves", ca)
                     val ds = doc.surface
                     if (ds != null) obj.put("surface", JSONObject().apply {
                         put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
@@ -1626,6 +1642,13 @@ class MainActivity : Activity() {
                     doc.textLabels.add(DxfTextLabel(t.optDouble("e"),t.optDouble("n"),
                         t.optDouble("height",2.5),t.optDouble("rotation"),t.optString("text"),
                         t.optInt("color", Color.WHITE)))
+                }
+                val ca = obj.optJSONArray("curves") ?: JSONArray()
+                for (j in 0 until ca.length()) {
+                    val c = ca.getJSONObject(j)
+                    doc.curves.add(DxfCurveEntity(c.optDouble("ce"),c.optDouble("cn"),
+                        c.optDouble("uxe"),c.optDouble("uxn"),c.optDouble("vxe"),c.optDouble("vxn"),
+                        c.optDouble("start"),c.optDouble("end"),c.optInt("color",Color.WHITE),c.optBoolean("closed")))
                 }
                 val ds = obj.optJSONObject("surface")
                 if (ds != null) doc.surface = DesignSurface(
@@ -1715,7 +1738,7 @@ class MainActivity : Activity() {
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
-        plot.setData(points, lines, activeLine)
+        plot.setData(points, lines, activeLine, designSurface, dxfTextLabels, dxfCurves)
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
     }
 
