@@ -721,20 +721,31 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw Exception("فایل DXF خوانده نشد.")
-        if (bytes.size < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-        val utf = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-        val source = if (utf.count { it == '\uFFFD' } > 3) String(bytes, java.nio.charset.Charset.forName("windows-1256")) else utf
-        val rows = source.replace("\r", "").lines()
+        // Read DXF as a stream: avoid keeping the full byte array, decoded
+        // source string and split line array in memory at the same time.
         val pairs = mutableListOf<Pair<Int, String>>()
-        var i = 0
-        while (i + 1 < rows.size) {
-            val code = rows[i].trim().toIntOrNull()
-            if (code != null) pairs.add(code to rows[i + 1].trim())
-            i += 2
+        val input = contentResolver.openInputStream(uri)
+            ?: throw Exception("فایل DXF خوانده نشد.")
+        input.use { raw ->
+            val buffered = java.io.BufferedInputStream(raw)
+            val sample = ByteArray(1024 * 1024)
+            buffered.mark(sample.size + 1)
+            val sampleSize = buffered.read(sample)
+            buffered.reset()
+            if (sampleSize < 10) throw Exception("فایل DXF خالی یا ناقص است.")
+            val sampleText = String(sample, 0, sampleSize, Charsets.UTF_8)
+            val charset = if (sampleText.count { it == '\uFFFD' } > 3)
+                java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
+            val reader = buffered.reader(charset).buffered()
+            while (true) {
+                val codeLine = reader.readLine() ?: break
+                val valueLine = reader.readLine() ?: break
+                val code = codeLine.trim().removePrefix("\uFEFF").trim().toIntOrNull()
+                if (code != null) pairs.add(code to valueLine.trim())
+            }
         }
         if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
+        var i = 0
         data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
             fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
