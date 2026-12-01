@@ -1119,6 +1119,7 @@ class MainActivity : Activity() {
         surfaceControlActive = false
         plot.clearPastePreview()
         plot.alignRubberAnchor = null
+        plot.alignInstruction = ""
         plot.mode = PlotView.Mode.POINTS
         autoLineEnabled = false
         drawMode = DrawMode.POINTS
@@ -1496,7 +1497,8 @@ class MainActivity : Activity() {
         plot.alignCursorInitialized = false
         plot.mode = PlotView.Mode.ALIGN_PICK
         plot.alignRubberAnchor = null
-        status.text = "ALIGN ـ مرحله ۱ از ۴: نقطه اول را از داخل گروه انتخاب کن."
+        status.text = "مرحله ۱ از ۴ ـ انتخاب نقطه اول: روی رأس اولِ گروه مبدأ بزنید."
+        plot.alignInstruction = "مرحله ۱ از ۴: نقطه اولِ گروه مبدأ را انتخاب کنید"
         plot.invalidate()
     }
 
@@ -1527,7 +1529,8 @@ class MainActivity : Activity() {
                 }
                 alignPicked.add(vertex)
                 plot.alignRubberAnchor = vertex
-                status.text = "مرحله ۲ از ۴: نقطه متناظر اول را از شکل مقصد انتخاب کن."
+                status.text = "مرحله ۲ از ۴ ـ انتخاب نقطه متناظر اول: روی نقطه مقصد بزنید."
+                plot.alignInstruction = "مرحله ۲ از ۴: نقطه متناظر اول را در شکل مقصد انتخاب کنید"
             }
             1 -> {
                 if (same(vertex, alignPicked[0])) {
@@ -1536,7 +1539,8 @@ class MainActivity : Activity() {
                 }
                 alignPicked.add(vertex)
                 plot.alignRubberAnchor = vertex
-                status.text = "مرحله ۳ از ۴: نقطه دوم را از داخل گروه انتخاب کن."
+                status.text = "مرحله ۳ از ۴ ـ انتخاب نقطه دوم: روی رأس دومِ گروه مبدأ بزنید."
+                plot.alignInstruction = "مرحله ۳ از ۴: نقطه دومِ گروه مبدأ را انتخاب کنید"
             }
             2 -> {
                 if (!isVertexInAlignmentGroup(vertex) || same(vertex, alignPicked[0])) {
@@ -1545,7 +1549,8 @@ class MainActivity : Activity() {
                 }
                 alignPicked.add(vertex)
                 plot.alignRubberAnchor = vertex
-                status.text = "مرحله ۴ از ۴: نقطه متناظر دوم را از شکل مقصد انتخاب کن."
+                status.text = "مرحله ۴ از ۴ ـ انتخاب نقطه متناظر دوم: روی نقطه مقصد بزنید."
+                plot.alignInstruction = "مرحله ۴ از ۴: نقطه متناظر دوم را در شکل مقصد انتخاب کنید"
             }
             3 -> {
                 if (same(vertex, alignPicked[1])) {
@@ -2011,6 +2016,7 @@ class PlotView(context: Context) : View(context) {
     var onColorGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
     var onAlignPointTap: ((Vertex) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
+    var alignInstruction: String = "برای شروع، نقطه اولِ گروه مبدأ را انتخاب کنید"
     var pastePreviewPoints: List<Vertex> = emptyList()
     var pastePreviewLines: List<List<Vertex>> = emptyList()
     var pasteAnchor: Vertex? = null
@@ -2358,7 +2364,7 @@ class PlotView(context: Context) : View(context) {
             canvas.drawLine(p.x-17f,p.y,p.x+17f,p.y,paint)
             canvas.drawLine(p.x,p.y-17f,p.x,p.y+17f,paint)
             paint.style = Paint.Style.FILL
-            val snapLabel = when(snapKind) { "END" -> "END"; "NODE" -> "NODE"; "MID" -> "MID"; "INT" -> "INT"; else -> "NEAREST" }
+            val snapLabel = when(snapKind) { "END" -> "انتهای خط"; "NODE" -> "نقطه"; "MID" -> "وسط خط"; "INT" -> "تقاطع"; "NEAR" -> "روی خط"; else -> "نزدیک‌ترین نقطه" }
             drawMapLabel(canvas,snapLabel,p.x+13f,p.y-15f)
         }
         if (mode == Mode.PASTE && pasteAnchor != null) {
@@ -2378,6 +2384,7 @@ class PlotView(context: Context) : View(context) {
             pastePreviewPoints.forEach { v -> val p=screen(Vertex(v.e+de,v.n+dn,v.h)); canvas.drawCircle(p.x,p.y,7f,paint) }
         }
         if (mode == Mode.ALIGN_PICK) {
+            drawMapLabel(canvas, alignInstruction, dpLocal(12f), dpLocal(30f))
             val anchor = alignRubberAnchor?.let { screen(it) }
             val cursorY = pointerY - dpLocal(48f)
             snapPreview?.let { snap ->
@@ -2690,7 +2697,7 @@ class PlotView(context: Context) : View(context) {
         val best = candidates.mapNotNull { candidate ->
             val p = screen(candidate.vertex)
             val d = hypot(p.x-x, p.y-y)
-            if (d <= dpLocal(22f)) Triple(candidate.vertex, d, candidate.kind) else null
+            if (d <= dpLocal(42f)) Triple(candidate.vertex, d, candidate.kind) else null
         }.minByOrNull { it.second }
         snapKind = best?.third ?: ""
         return best?.first
