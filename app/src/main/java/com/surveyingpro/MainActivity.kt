@@ -2557,7 +2557,7 @@ class PlotView(context: Context) : View(context) {
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.15f, 100f)
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.0001f, 100_000_000f)
                 val factor = zoom / oldZoom
                 panX = detector.focusX - (detector.focusX - panX) * factor
                 panY = detector.focusY - (detector.focusY - panY) * factor
