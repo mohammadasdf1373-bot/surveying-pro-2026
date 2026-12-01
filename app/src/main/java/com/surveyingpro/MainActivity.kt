@@ -2030,7 +2030,7 @@ class PlotView(context: Context) : View(context) {
     private var selectedVertex: Vertex? = null
     private var selectedPointId: String? = null
     // First ALIGN touch only places the cursor; a later touch confirms a snap target.
-    private var alignCursorInitialized = false
+    var alignCursorInitialized = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var surveyPoints: List<SurveyPoint> = emptyList()
