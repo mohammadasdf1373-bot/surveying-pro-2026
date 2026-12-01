@@ -1818,7 +1818,7 @@ class MainActivity : Activity() {
         out.append("0\nSECTION\n2\nENTITIES\n")
 
         // Visible point marker geometry and point labels on separate DXF layers.
-        val numericPoints = points.mapNotNull { p ->
+        val numericPoints = points.filterNot { it.description.startsWith("DXF_TEXT") }.mapNotNull { p ->
             val e = p.east()
             val n = p.north()
             Triple(p, e, n)
@@ -1843,10 +1843,23 @@ class MainActivity : Activity() {
             out.append("1\n${p.id}\n")
         }
 
+        // Keep imported CAD text as TEXT entities when exporting again.
+        points.filter { it.description.startsWith("DXF_TEXT\u001F") }.forEach { p ->
+            val fields = p.description.split('\u001F', limit = 4)
+            val h = fields.getOrNull(1)?.toDoubleOrNull() ?: 2.5
+            val rotation = fields.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+            val label = fields.getOrNull(3).orEmpty().replace("\n", "\\P")
+            out.append("0\nTEXT\n8\nTEXT\n")
+            out.append("10\n\${dxfNumber(p.east())}\n20\n\${dxfNumber(p.north())}\n30\n\${dxfNumber(p.elev())}\n")
+            out.append("40\n\${dxfNumber(h)}\n50\n\${dxfNumber(rotation)}\n1\n$label\n")
+        }
+
         // هر پلی‌لاین یک موجودیت مستقل است؛ خطوط به هم وصل نمی‌شوند.
         val allLines = lines.toList() + if (activeLine.size >= 2) listOf(activeLine) else emptyList()
         allLines.forEach { line ->
-            out.append("0\nLWPOLYLINE\n8\nLINES\n")
+            val color = line.firstOrNull()?.color ?: Color.rgb(52,164,255)
+            val rgb = (Color.red(color) shl 16) or (Color.green(color) shl 8) or Color.blue(color)
+            out.append("0\nLWPOLYLINE\n8\nLINES\n420\n$rgb\n")
             out.append("90\n${line.size}\n")
             out.append("70\n0\n")
             line.forEach { v ->
