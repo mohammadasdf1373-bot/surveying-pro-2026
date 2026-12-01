@@ -1478,6 +1478,12 @@ class MainActivity : Activity() {
             doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
             obj.put("lines", la)
             val aa = JSONArray(); doc.activeLine.forEach { aa.put(vertexJson(it)) }; obj.put("activeLine", aa)
+            val ta = JSONArray()
+            doc.textLabels.forEach { t -> ta.put(JSONObject().apply {
+                put("e",t.e); put("n",t.n); put("height",t.height); put("rotation",t.rotation)
+                put("text",t.text); put("color",t.color)
+            }) }
+            obj.put("textLabels", ta)
             val ds = doc.surface
             if (ds != null) obj.put("surface", JSONObject().apply {
                 put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
@@ -1538,6 +1544,12 @@ class MainActivity : Activity() {
                     val aa = JSONArray()
                     doc.activeLine.forEach { aa.put(vertexJson(it)) }
                     obj.put("activeLine", aa)
+                    val ta = JSONArray()
+                    doc.textLabels.forEach { t -> ta.put(JSONObject().apply {
+                        put("e",t.e); put("n",t.n); put("height",t.height); put("rotation",t.rotation)
+                        put("text",t.text); put("color",t.color)
+                    }) }
+                    obj.put("textLabels", ta)
                     val ds = doc.surface
                     if (ds != null) obj.put("surface", JSONObject().apply {
                         put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
@@ -1592,6 +1604,13 @@ class MainActivity : Activity() {
                 }
                 val aa = obj.optJSONArray("activeLine") ?: JSONArray()
                 for (j in 0 until aa.length()) doc.activeLine.add(readVertex(aa.getJSONObject(j)))
+                val ta = obj.optJSONArray("textLabels") ?: JSONArray()
+                for (j in 0 until ta.length()) {
+                    val t = ta.getJSONObject(j)
+                    doc.textLabels.add(DxfTextLabel(t.optDouble("e"),t.optDouble("n"),
+                        t.optDouble("height",2.5),t.optDouble("rotation"),t.optString("text"),
+                        t.optInt("color", Color.WHITE)))
+                }
                 val ds = obj.optJSONObject("surface")
                 if (ds != null) doc.surface = DesignSurface(
                     readVertex(ds.getJSONObject("start")), readVertex(ds.getJSONObject("end")),
@@ -1610,6 +1629,7 @@ class MainActivity : Activity() {
             points.clear(); points.addAll(active.points)
             lines.clear(); active.lines.forEach { lines.add(it.toMutableList()) }
             activeLine = active.activeLine.toMutableList()
+            dxfTextLabels.clear(); dxfTextLabels.addAll(active.textLabels)
             designSurface = active.surface
         } catch (_: Exception) {
             drawings.clear()
