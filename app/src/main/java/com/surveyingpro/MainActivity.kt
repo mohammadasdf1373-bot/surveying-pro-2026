@@ -2695,8 +2695,13 @@ class PlotView(context: Context) : View(context) {
         centerE = (minE + maxE) / 2.0
         centerN = (minN + maxN) / 2.0
 
-        val rangeE = (maxE - minE).coerceAtLeast(1.0)
-        val rangeN = (maxN - minN).coerceAtLeast(1.0)
+        // Preserve real drawing units: a 10 mm drawing must be framed
+        // as a 10 mm drawing, not artificially expanded to a 1 m range.
+        var rangeE = maxE - minE
+        var rangeN = maxN - minN
+        val nonZeroSpan = max(rangeE, rangeN).coerceAtLeast(0.001)
+        if (rangeE < 1e-9) rangeE = nonZeroSpan * 0.02
+        if (rangeN < 1e-9) rangeN = nonZeroSpan * 0.02
         baseScale = min(
             (width - 90f) / rangeE.toFloat(),
             (height - 90f) / rangeN.toFloat()
