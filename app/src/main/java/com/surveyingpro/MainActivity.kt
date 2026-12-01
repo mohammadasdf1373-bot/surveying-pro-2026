@@ -2938,7 +2938,7 @@ class PlotView(context: Context) : View(context) {
             canvas.drawRect(left, top, right, bottom, paint)
         }
 
-        // DXF labels are annotations, never survey points.
+        // DXF labels are annotations, never survey points; persist separately from measured POINT entities.
         dxfTextLabels.forEach { label ->
             val pt = screen(Vertex(label.e, label.n))
             if (pt.x < -200f || pt.x > width + 200f || pt.y < -200f || pt.y > height + 200f) return@forEach
