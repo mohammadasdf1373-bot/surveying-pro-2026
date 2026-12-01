@@ -2565,11 +2565,17 @@ class PlotView(context: Context) : View(context) {
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                // Increase pinch sensitivity for CAD inspection: a normal two-finger
-                // spread should produce a clearly visible magnification change.
-                val gestureFactor = detector.scaleFactor.coerceIn(0.01f, 100f).pow(1.5f)
-                // Keep a wide finite range for very large DXF coordinate extents.
-                zoom = (zoom * gestureFactor).coerceIn(0.01f, 100000f)
+                // Micron-level CAD inspection: target up to 1,000,000 screen pixels
+                // per world metre (about 1 micron per pixel). Keep the zoom limit
+                // proportional to the fitted drawing scale, rather than a fixed
+                // arbitrary zoom number.
+                val maxZoomForMicronView =
+                    (1_000_000.0 / baseScale.toDouble().coerceAtLeast(1.0e-12))
+                        .coerceIn(1.0, 1.0e13).toFloat()
+                // Make ordinary two-finger spreading noticeably stronger while
+                // retaining controlled zoom-out behavior.
+                val gestureFactor = detector.scaleFactor.coerceIn(0.02f, 20f).pow(1.8f)
+                zoom = (zoom * gestureFactor).coerceIn(0.01f, maxZoomForMicronView)
                 val factor = zoom / oldZoom
                 // Keep the exact world point under the pinch midpoint stationary.
                 // The transform is centered on the View midpoint, not screen origin.
