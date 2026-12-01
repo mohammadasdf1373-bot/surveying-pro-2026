@@ -2,7 +2,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "fix-align-dxf-import-20261130"]
+    branches: ["main", "fix-align-dxf-import-20261130", "restore-align-plus-color"]
   workflow_dispatch:
 
 permissions:
