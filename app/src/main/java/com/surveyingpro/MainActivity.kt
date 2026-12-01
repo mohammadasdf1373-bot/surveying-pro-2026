@@ -883,14 +883,11 @@ class MainActivity : Activity() {
                         importedLines.add(mutableListOf(vertex(x1,y1,value(30) ?: 0.0),vertex(x2,y2,value(31) ?: 0.0)))
                 }
                 "LWPOLYLINE", "POLYLINE" -> {
-                    // Preserve bulge values (DXF group 42) so curved polyline
-                    // segments are tessellated as arcs instead of straight chords.
+                    // Keep only source DXF vertices. Bulge segments are represented
+                    // as native curve entities; never tessellate them into synthetic points.
                     val rawVertices: List<Triple<Double, Double, Double>> =
                         if (entity.type == "LWPOLYLINE") {
-                            val xs = all(10)
-                            val ys = all(20)
-                            val bulges = all(42)
-                            val z = value(38) ?: 0.0
+                            val xs = all(10); val ys = all(20); val bulges = all(42)
                             xs.zip(ys).mapIndexed { index, pair ->
                                 Triple(pair.first, pair.second, bulges.getOrElse(index) { 0.0 })
                             }
@@ -905,37 +902,32 @@ class MainActivity : Activity() {
                     if (rawVertices.size >= 2) {
                         val closed = ((entity.data.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1) != 0
                         val z = if (entity.type == "LWPOLYLINE") value(38) ?: 0.0 else value(30) ?: 0.0
-                        val line = mutableListOf<Vertex>()
                         val segmentCount = if (closed) rawVertices.size else rawVertices.size - 1
                         for (segment in 0 until segmentCount) {
-                            val a = rawVertices[segment]
-                            val b = rawVertices[(segment + 1) % rawVertices.size]
-                            line.add(vertex(a.first, a.second, z))
+                            val a = rawVertices[segment]; val b = rawVertices[(segment + 1) % rawVertices.size]
                             val bulge = a.third
-                            val dx = b.first - a.first
-                            val dy = b.second - a.second
+                            val dx = b.first - a.first; val dy = b.second - a.second
                             val chord = hypot(dx, dy)
                             if (abs(bulge) > 1e-8 && chord > 1e-9) {
                                 val sweep = 4.0 * atan(bulge)
-                                val centerOffset = chord * (1.0 - bulge * bulge) / (4.0 * bulge)
-                                val centerX = (a.first + b.first) / 2.0 - (dy / chord) * centerOffset
-                                val centerY = (a.second + b.second) / 2.0 + (dx / chord) * centerOffset
-                                val radius = hypot(a.first - centerX, a.second - centerY)
-                                val startAngle = atan2(a.second - centerY, a.first - centerX)
-                                val steps = ceil(abs(sweep) / (Math.PI / 36.0)).toInt().coerceIn(2, 180)
-                                for (step in 1 until steps) {
-                                    val angle = startAngle + sweep * step / steps
-                                    line.add(vertex(centerX + radius * cos(angle), centerY + radius * sin(angle), z))
-                                }
+                                val offset = chord * (1.0 - bulge * bulge) / (4.0 * bulge)
+                                val cx = (a.first + b.first) / 2.0 - (dy / chord) * offset
+                                val cy = (a.second + b.second) / 2.0 + (dx / chord) * offset
+                                val radius = hypot(a.first - cx, a.second - cy)
+                                val startAngle = atan2(a.second - cy, a.first - cx)
+                                val center = transform.apply(cx, cy)
+                                val ux = transform.apply(cx + radius, cy)
+                                val uy = transform.apply(cx, cy + radius)
+                                importedCurves.add(DxfCurveEntity(
+                                    center.first, center.second,
+                                    ux.first - center.first, ux.second - center.second,
+                                    uy.first - center.first, uy.second - center.second,
+                                    startAngle, startAngle + sweep, entityColor(), false
+                                ))
+                            } else {
+                                importedLines.add(mutableListOf(vertex(a.first, a.second, z), vertex(b.first, b.second, z)))
                             }
                         }
-                        if (!closed) {
-                            val last = rawVertices.last()
-                            line.add(vertex(last.first, last.second, z))
-                        } else if (line.isNotEmpty()) {
-                            line.add(line.first())
-                        }
-                        if (line.size >= 2) importedLines.add(line)
                     }
                 }
                 "CIRCLE", "ARC" -> {
@@ -969,23 +961,14 @@ class MainActivity : Activity() {
                     }
                 }
                 "SPLINE" -> {
-                    val xs=all(10); val ys=all(20)
-                    val control=xs.zip(ys).map { vertex(it.first,it.second,value(30) ?: 0.0) }
-                    if(control.size>=2) {
-                        val closed=((value(70)?.toInt() ?: 0) and 1)!=0
-                        val pts=if(closed && control.size>2) control+control.first() else control
-                        val smooth=mutableListOf<Vertex>()
-                        for(k in 0 until pts.size-1) {
-                            val p0=pts[(k-1).coerceAtLeast(0)]; val p1=pts[k]; val p2=pts[k+1]; val p3=pts[(k+2).coerceAtMost(pts.lastIndex)]
-                            for(step in 0 until 8) {
-                                val t=step/8.0; val t2=t*t; val t3=t2*t
-                                val x=0.5*((2*p1.e)+(-p0.e+p2.e)*t+(2*p0.e-5*p1.e+4*p2.e-p3.e)*t2+(-p0.e+3*p1.e-3*p2.e+p3.e)*t3)
-                                val y=0.5*((2*p1.n)+(-p0.n+p2.n)*t+(2*p0.n-5*p1.n+4*p2.n-p3.n)*t2+(-p0.n+3*p1.n-3*p2.n+p3.n)*t3)
-                                smooth.add(Vertex(x,y,p1.h,entityColor()))
-                            }
-                        }
-                        smooth.add(pts.last())
-                        importedLines.add(smooth)
+                    // Store the original control vertices only. No interpolated/sample
+                    // vertices are manufactured during import.
+                    val xs = all(10); val ys = all(20)
+                    val control = xs.zip(ys).map { vertex(it.first, it.second, value(30) ?: 0.0) }.toMutableList()
+                    if (control.size >= 2) {
+                        val closed = ((value(70)?.toInt() ?: 0) and 1) != 0
+                        if (closed && control.first() != control.last()) control.add(control.first())
+                        importedLines.add(control)
                     }
                 }
                 "TEXT", "MTEXT", "ATTRIB" -> {
