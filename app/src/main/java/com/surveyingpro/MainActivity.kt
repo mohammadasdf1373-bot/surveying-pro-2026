@@ -2940,36 +2940,52 @@ class PlotView(context: Context) : View(context) {
         val bottomEdge = height + viewportPad
         val pathsByColor = HashMap<Int, Path>()
         val selectedPath = Path()
-        val drawLengths = showSegmentLengths && finishedLines.size <= 1500
+        // Segment-length labels are expensive: keep them for ordinary drawings,
+        // but avoid creating thousands of text backgrounds on dense CAD files.
+        val totalLineVertices = finishedLines.sumOf { it.size } + currentLine.size
+        val drawLengths = showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
             var previousX = 0f
             var previousY = 0f
             var hasPrevious = false
-            var previousVertex: Vertex? = null
+            var anchorX = 0f
+            var anchorY = 0f
+            var anchorVertex: Vertex? = null
             val scale = baseScale * zoom
-            for (v in line) {
+            // Display-only sub-pixel thinning. Original DXF vertices remain
+            // untouched for snapping, selection, editing and export.
+            val pixelTolerance = if (selected) 0.0f else 0.65f
+            for (index in line.indices) {
+                val v = line[index]
                 val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
                 val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
                 if (!hasPrevious) {
                     previousX = x; previousY = y
-                    previousVertex = v
+                    anchorX = x; anchorY = y
+                    anchorVertex = v
                     hasPrevious = true
                     continue
                 }
-                val visible = max(previousX, x) >= leftEdge && min(previousX, x) <= rightEdge &&
-                    max(previousY, y) >= topEdge && min(previousY, y) <= bottomEdge
-                if (visible) {
-                    path.moveTo(previousX, previousY)
-                    path.lineTo(x, y)
-                    if (drawLengths) {
-                        val length = hypot(v.e - previousVertex!!.e, v.n - previousVertex!!.n)
-                        drawMapLabel(canvas, "${fmt(length)} m", (previousX+x)/2f+5f, (previousY+y)/2f-8f)
+                val lastVertex = index == line.lastIndex
+                val pixelDistance = hypot(x - anchorX, y - anchorY)
+                val shouldEmit = pixelTolerance == 0.0f || pixelDistance >= pixelTolerance || lastVertex
+                if (shouldEmit) {
+                    val visible = max(anchorX, x) >= leftEdge && min(anchorX, x) <= rightEdge &&
+                        max(anchorY, y) >= topEdge && min(anchorY, y) <= bottomEdge
+                    if (visible) {
+                        path.moveTo(anchorX, anchorY)
+                        path.lineTo(x, y)
+                        if (drawLengths) {
+                            val length = hypot(v.e - anchorVertex!!.e, v.n - anchorVertex.n)
+                            drawMapLabel(canvas, "${fmt(length)} m", (anchorX+x)/2f+5f, (anchorY+y)/2f-8f)
+                        }
                     }
+                    anchorX = x; anchorY = y
+                    anchorVertex = v
                 }
                 previousX = x; previousY = y
-                previousVertex = v
             }
         }
         finishedLines.forEachIndexed { index, line ->
@@ -3184,6 +3200,14 @@ class PlotView(context: Context) : View(context) {
                     }
                     canvas.restore()
                 }
+                return@forEach
+            }
+            // Dense point clouds use compact dots at overview scale. All original
+            // points remain available for zoom, snap, selection and export.
+            if (surveyPoints.size > 5000) {
+                paint.style = Paint.Style.FILL
+                paint.color = point.color
+                canvas.drawCircle(pt.x, pt.y, 2.2f, paint)
                 return@forEach
             }
             // نقشه‌نگار استاندارد نقطه: دایره مرکزی + علامت بعلاوه؛
