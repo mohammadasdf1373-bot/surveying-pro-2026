@@ -807,8 +807,18 @@ class MainActivity : Activity() {
             expandedCount++
             fun value(code: Int): Double? = entity.data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
             fun all(code: Int): List<Double> = entity.data.filter { it.first == code }.mapNotNull { it.second.toDoubleOrNull() }
+            fun entityColor(): Int {
+                val rgb = entity.data.firstOrNull { it.first == 420 }?.second?.toLongOrNull()
+                if (rgb != null) return Color.rgb(((rgb shr 16) and 255).toInt(), ((rgb shr 8) and 255).toInt(), (rgb and 255).toInt())
+                return when (entity.data.firstOrNull { it.first == 62 }?.second?.toIntOrNull() ?: 5) {
+                    1 -> Color.RED; 2 -> Color.YELLOW; 3 -> Color.GREEN; 4 -> Color.CYAN
+                    5 -> Color.rgb(52,164,255); 6 -> Color.MAGENTA; 7 -> Color.WHITE
+                    8 -> Color.GRAY; 9 -> Color.LTGRAY
+                    else -> Color.rgb(110,160,205)
+                }
+            }
             fun vertex(x: Double, y: Double, z: Double = 0.0): Vertex {
-                val q = transform.apply(x, y); return Vertex(q.first, q.second, z)
+                val q = transform.apply(x, y); return Vertex(q.first, q.second, z, entityColor())
             }
             when (entity.type) {
                 "POINT" -> {
@@ -846,12 +856,67 @@ class MainActivity : Activity() {
                         val startAngle=if(entity.type=="ARC") Math.toRadians(value(50) ?: 0.0) else 0.0
                         var endAngle=if(entity.type=="ARC") Math.toRadians(value(51) ?: 360.0) else 2.0*Math.PI
                         while(endAngle<=startAngle) endAngle+=2.0*Math.PI
-                        val steps=max(12,ceil((endAngle-startAngle)/(Math.PI/36.0)).toInt())
+                        val steps=max(24,ceil((endAngle-startAngle)/(Math.PI/90.0)).toInt()).coerceAtMost(720)
                         importedLines.add((0..steps).map { k ->
                             val ang=startAngle+(endAngle-startAngle)*k/steps
                             vertex(x+radius*cos(ang),y+radius*sin(ang),value(30) ?: 0.0)
                         }.toMutableList())
                     }
+                }
+                "ELLIPSE" -> {
+                    val cx=value(10); val cy=value(20); val mx=value(11); val my=value(21)
+                    val ratio=(value(40) ?: 1.0).coerceIn(0.0001,1.0)
+                    if(cx!=null && cy!=null && mx!=null && my!=null) {
+                        val major=hypot(mx,my); val minor=major*ratio; val angle=atan2(my,mx)
+                        val start=value(41) ?: 0.0; var end=value(42) ?: (2.0*Math.PI)
+                        while(end<=start) end+=2.0*Math.PI
+                        val steps=max(24,ceil((end-start)/(Math.PI/90.0)).toInt()).coerceAtMost(720)
+                        importedLines.add((0..steps).map { k ->
+                            val t=start+(end-start)*k/steps
+                            vertex(cx+major*cos(t)*cos(angle)-minor*sin(t)*sin(angle),
+                                cy+major*cos(t)*sin(angle)+minor*sin(t)*cos(angle),value(30) ?: 0.0)
+                        }.toMutableList())
+                    }
+                }
+                "SPLINE" -> {
+                    val xs=all(10); val ys=all(20)
+                    val control=xs.zip(ys).map { vertex(it.first,it.second,value(30) ?: 0.0) }
+                    if(control.size>=2) {
+                        val closed=((value(70)?.toInt() ?: 0) and 1)!=0
+                        val pts=if(closed && control.size>2) control+control.first() else control
+                        val smooth=mutableListOf<Vertex>()
+                        for(k in 0 until pts.size-1) {
+                            val p0=pts[(k-1).coerceAtLeast(0)]; val p1=pts[k]; val p2=pts[k+1]; val p3=pts[(k+2).coerceAtMost(pts.lastIndex)]
+                            for(step in 0 until 8) {
+                                val t=step/8.0; val t2=t*t; val t3=t2*t
+                                val x=0.5*((2*p1.e)+(-p0.e+p2.e)*t+(2*p0.e-5*p1.e+4*p2.e-p3.e)*t2+(-p0.e+3*p1.e-3*p2.e+p3.e)*t3)
+                                val y=0.5*((2*p1.n)+(-p0.n+p2.n)*t+(2*p0.n-5*p1.n+4*p2.n-p3.n)*t2+(-p0.n+3*p1.n-3*p2.n+p3.n)*t3)
+                                smooth.add(Vertex(x,y,p1.h,entityColor()))
+                            }
+                        }
+                        smooth.add(pts.last())
+                        importedLines.add(smooth)
+                    }
+                }
+                "TEXT", "MTEXT", "ATTRIB" -> {
+                    val x=value(10); val y=value(20)
+                    if(x!=null && y!=null) {
+                        val rawText=if(entity.type=="MTEXT") entity.data.filter { it.first==3 || it.first==1 }.joinToString("") { it.second } else entity.data.firstOrNull { it.first==1 }?.second.orEmpty()
+                        if(rawText.isNotBlank()) {
+                            val clean=rawText.replace("\\P","\\n").replace("{","").replace("}","")
+                            val h=(value(40) ?: 2.5).coerceAtLeast(0.01); val rot=value(50) ?: 0.0
+                            val v=vertex(x,y,value(30) ?: 0.0)
+                            importedPoints.add(SurveyPoint("TXT\${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF_TEXT\u001F$h\u001F$rot\u001F$clean",color=entityColor()))
+                        }
+                    }
+                }
+                "DIMENSION" -> {
+                    val x1=value(13); val y1=value(23); val x2=value(14); val y2=value(24)
+                    if(x1!=null && y1!=null && x2!=null && y2!=null)
+                        importedLines.add(mutableListOf(vertex(x1,y1,value(30) ?: 0.0),vertex(x2,y2,value(30) ?: 0.0)))
+                    val dx1=value(10); val dy1=value(20); val dx2=value(11); val dy2=value(21)
+                    if(dx1!=null && dy1!=null && dx2!=null && dy2!=null)
+                        importedLines.add(mutableListOf(vertex(dx1,dy1,value(30) ?: 0.0),vertex(dx2,dy2,value(30) ?: 0.0)))
                 }
                 "INSERT" -> {
                     val name=entity.data.firstOrNull { it.first==2 }?.second?.uppercase(Locale.US)
@@ -895,7 +960,9 @@ class MainActivity : Activity() {
         persistPoints()
         refresh()
         plot.resetView()
-        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        val textCount = importedPoints.count { it.description.startsWith("DXF_TEXT") }
+        val pointCount = importedPoints.size - textCount
+        status.text = "DXF وارد شد | نقاط: $pointCount | متن: $textCount | عوارض خطی: ${importedLines.size}"
     }
 
     private var gpsWebView: WebView? = null
@@ -2527,6 +2594,25 @@ class PlotView(context: Context) : View(context) {
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
             val pt = screen(Vertex(e, n))
+            if (point.description.startsWith("DXF_TEXT\u001F")) {
+                val fields = point.description.split('\u001F', limit = 4)
+                val textValue = fields.getOrNull(3).orEmpty()
+                val worldHeight = fields.getOrNull(1)?.toFloatOrNull() ?: 2.5f
+                val rotation = fields.getOrNull(2)?.toFloatOrNull() ?: 0f
+                if (textValue.isNotBlank()) {
+                    canvas.save()
+                    canvas.rotate(-rotation, pt.x, pt.y)
+                    paint.style = Paint.Style.FILL
+                    paint.color = point.color
+                    paint.textSize = (worldHeight * baseScale * zoom).coerceIn(8f, 90f)
+                    paint.typeface = Typeface.DEFAULT
+                    textValue.split('\n').forEachIndexed { index, line ->
+                        canvas.drawText(line, pt.x, pt.y + index * paint.textSize * 1.15f, paint)
+                    }
+                    canvas.restore()
+                }
+                return@forEach
+            }
             // نقشه‌نگار استاندارد نقطه: دایره مرکزی + علامت بعلاوه؛
             // موقعیت دقیق از مختصات شرقی/شمالی همین نقطه محاسبه می‌شود.
             paint.style = Paint.Style.STROKE
