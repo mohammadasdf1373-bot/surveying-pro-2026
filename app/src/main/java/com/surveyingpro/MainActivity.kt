@@ -1495,6 +1495,8 @@ class MainActivity : Activity() {
         val anchor = clipboardAnchor ?: return
         val de = target.e - anchor.e
         val dn = target.n - anchor.n
+        val firstNewPointIndex = points.size
+        val firstNewLineIndex = lines.size
         val usedIds = points.map { it.id }.toMutableSet()
         clipboardPoints.forEachIndexed { index, p ->
             var id = p.id
@@ -1509,11 +1511,19 @@ class MainActivity : Activity() {
         clipboardLines.forEach { line ->
             lines.add(line.map { it.copy(e = it.e+de, n = it.n+dn) }.toMutableList())
         }
+        alignmentGroupIndices.clear()
+        alignmentGroupIndices.addAll(firstNewPointIndex until points.size)
+        alignmentGroupLineIndices.clear()
+        alignmentGroupLineIndices.addAll(firstNewLineIndex until lines.size)
+        alignmentGroupIncludesActiveLine = false
+        persistAlignmentGroup()
+        plot.highlightedLineIndices = alignmentGroupLineIndices.toSet()
         plot.clearPastePreview()
         plot.mode = PlotView.Mode.POINTS
         persistPoints()
+        persistDrawings()
         refresh()
-        status.text = "Paste انجام شد: ${clipboardPoints.size} نقطه و ${clipboardLines.size} خط/پلی‌لاین."
+        status.text = "Paste انجام شد؛ گروه جدید برای Move انتخاب شد."
     }
 
     private fun alignSelectedGroup() {
@@ -2748,11 +2758,12 @@ class PlotView(context: Context) : View(context) {
                     }
                     boxSelecting = false
                     val wasColorSelection = mode == Mode.COLOR_SELECT
+                    val wasLongPressSelection = longPressTriggered
                     longPressTriggered = false
                     postInvalidateOnAnimation()
                     val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
                     highlightedLineIndices = selectedLines
-                    if (longPressTriggered) onQuickSelection?.invoke(selection)
+                    if (wasLongPressSelection) onQuickSelection?.invoke(selection)
                     else if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
