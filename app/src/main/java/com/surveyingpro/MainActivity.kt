@@ -736,14 +736,15 @@ class MainActivity : Activity() {
     }
 
     private fun importDxfBlocking(uri: Uri) {
-        // Read DXF as a stream: avoid keeping the full byte array, decoded
-        // source string and split line array in memory at the same time.
-        val pairs = mutableListOf<Pair<Int, String>>()
+        // Read only the DXF sections that can produce geometry. The previous
+        // implementation retained every code/value pair and then copied the
+        // ENTITIES/BLOCKS sections again, multiplying memory use on large files.
+        val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
         val input = contentResolver.openInputStream(uri)
             ?: throw Exception("فایل DXF خوانده نشد.")
         input.use { raw ->
             val buffered = java.io.BufferedInputStream(raw)
-            val sample = ByteArray(1024 * 1024)
+            val sample = ByteArray(64 * 1024)
             buffered.mark(sample.size + 1)
             val sampleSize = buffered.read(sample)
             buffered.reset()
@@ -752,39 +753,33 @@ class MainActivity : Activity() {
             val charset = if (sampleText.count { it == '\uFFFD' } > 3)
                 java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
             val reader = buffered.reader(charset).buffered()
+            fun nextPair(): Pair<Int, String>? {
+                val codeLine = reader.readLine() ?: return null
+                val valueLine = reader.readLine() ?: return null
+                val code = codeLine.trim().removePrefix("\uFEFF").trim().toIntOrNull() ?: return null
+                return code to valueLine.trim()
+            }
+            var currentSection = ""
             while (true) {
-                val codeLine = reader.readLine() ?: break
-                val valueLine = reader.readLine() ?: break
-                val code = codeLine.trim().removePrefix("\uFEFF").trim().toIntOrNull()
-                if (code != null) pairs.add(code to valueLine.trim())
+                val pair = nextPair() ?: break
+                if (pair.first == 0 && pair.second.equals("SECTION", true)) {
+                    val sectionHeader = nextPair()
+                    currentSection = if (sectionHeader?.first == 2) sectionHeader.second.uppercase(Locale.US) else ""
+                    continue
+                }
+                if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
+                    currentSection = ""
+                    continue
+                }
+                if (currentSection == "ENTITIES" || currentSection == "BLOCKS") {
+                    sections.getOrPut(currentSection) { mutableListOf() }.add(pair)
+                }
             }
         }
-        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
+        if (sections["ENTITIES"].isNullOrEmpty() && sections["BLOCKS"].isNullOrEmpty()) {
+            throw Exception("در فایل DXF بخش هندسی ENTITIES پیدا نشد؛ فرمت فایل را بررسی کن.")
+        }
         var i = 0
-        data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
-        data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
-            fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
-            fun then(child: Affine): Affine = Affine(
-                a*child.a + c*child.b, b*child.a + d*child.b,
-                a*child.c + c*child.d, b*child.c + d*child.d,
-                a*child.tx + c*child.ty + tx, b*child.tx + d*child.ty + ty
-            )
-        }
-        val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
-        var sectionName = ""
-        var inSection = false
-        i = 0
-        while (i < pairs.size) {
-            val p = pairs[i]
-            if (p.first == 0 && p.second.equals("SECTION", true)) {
-                sectionName = if (i + 1 < pairs.size && pairs[i+1].first == 2) pairs[i+1].second.uppercase(Locale.US) else ""
-                sections.getOrPut(sectionName) { mutableListOf() }
-                inSection = true; i += 2; continue
-            }
-            if (p.first == 0 && p.second.equals("ENDSEC", true)) { inSection = false; sectionName = ""; i++; continue }
-            if (inSection) sections.getOrPut(sectionName) { mutableListOf() }.add(p)
-            i++
-        }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
             val result = mutableListOf<DxfEntity>()
             var at = 0
@@ -2650,27 +2645,31 @@ class PlotView(context: Context) : View(context) {
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
-            var previous: PointF? = null
+            var previousX = 0f
+            var previousY = 0f
+            var hasPrevious = false
             var previousVertex: Vertex? = null
+            val scale = baseScale * zoom
             for (v in line) {
-                val p = screen(v)
-                val old = previous
-                if (old == null) {
-                    previous = p
+                val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
+                val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
+                if (!hasPrevious) {
+                    previousX = x; previousY = y
                     previousVertex = v
+                    hasPrevious = true
                     continue
                 }
-                val visible = max(old.x, p.x) >= leftEdge && min(old.x, p.x) <= rightEdge &&
-                    max(old.y, p.y) >= topEdge && min(old.y, p.y) <= bottomEdge
+                val visible = max(previousX, x) >= leftEdge && min(previousX, x) <= rightEdge &&
+                    max(previousY, y) >= topEdge && min(previousY, y) <= bottomEdge
                 if (visible) {
-                    path.moveTo(old.x, old.y)
-                    path.lineTo(p.x, p.y)
+                    path.moveTo(previousX, previousY)
+                    path.lineTo(x, y)
                     if (drawLengths) {
                         val length = hypot(v.e - previousVertex!!.e, v.n - previousVertex!!.n)
-                        drawMapLabel(canvas, "${fmt(length)} m", (old.x+p.x)/2f+5f, (old.y+p.y)/2f-8f)
+                        drawMapLabel(canvas, "${fmt(length)} m", (previousX+x)/2f+5f, (previousY+y)/2f-8f)
                     }
                 }
-                previous = p
+                previousX = x; previousY = y
                 previousVertex = v
             }
         }
