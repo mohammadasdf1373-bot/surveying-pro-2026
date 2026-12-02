@@ -3074,10 +3074,13 @@ class PlotView(context: Context) : View(context) {
         // but avoid creating thousands of text backgrounds on dense CAD files.
         val totalLineVertices = finishedLines.sumOf { it.size } + currentLine.size
         val drawLengths = !fastZoomGesture && showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
-        // Bound per-frame path construction for very large CAD drawings. During
-        // pinch, use a coarser preview; after release restore up to 120k vertices.
-        val renderStride = if (fastZoomGesture) (totalLineVertices / 2500).coerceAtLeast(1)
-            else (totalLineVertices / 30000).coerceAtLeast(1)
+        // Never decimate vertices inside a polyline: connecting sampled
+        // vertices creates false diagonals and corrupts the visible drawing.
+        // During pinch preview we may omit complete entities, but every
+        // rendered entity keeps its original vertex sequence.
+        val previewEntityStride = if (fastZoomGesture && finishedLines.size > 800)
+            (finishedLines.size / 800).coerceAtLeast(1) else 1
+        val renderStride = 1
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
@@ -3086,7 +3089,7 @@ class PlotView(context: Context) : View(context) {
             var anchorVertex: Vertex? = null
             var hasAnchor = false
             val scale = baseScale * zoom
-            val pixelTolerance = if (selected) 0.0f else 0.65f
+            val pixelTolerance = 0.0f
             // Clip each candidate segment to the viewport before adding it to
             // Path. This prevents enormous off-screen coordinates at deep zoom
             // from overflowing native Canvas/GPU path processing.
@@ -3159,12 +3162,15 @@ class PlotView(context: Context) : View(context) {
             }
         }
         finishedLines.forEachIndexed { index, line ->
-            appendVisibleLine(line, index in highlightedLineIndices)
+            // Preview may omit whole polylines, never vertices within one.
+            if (!fastZoomGesture || index in highlightedLineIndices || index % previewEntityStride == 0) {
+                appendVisibleLine(line, index in highlightedLineIndices)
+            }
         }
         appendVisibleLine(currentLine, false)
         canvas.save()
         canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
-        dxfCurves.forEach { curve ->
+        if (!fastZoomGesture) dxfCurves.forEach { curve ->
             val samples = (0..8).map { step ->
                 val t = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 8.0
                 val e = curve.centerE + curve.axisUE*cos(t) + curve.axisVE*sin(t)
