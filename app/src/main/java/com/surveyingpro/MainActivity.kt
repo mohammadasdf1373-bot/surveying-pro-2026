@@ -888,7 +888,7 @@ class MainActivity : Activity() {
                 }
             }
             fun vertex(x: Double, y: Double, z: Double = 0.0): Vertex {
-                val q = transform.apply(x, y); return Vertex(q.first, q.second, z, entityColor())
+                val q = transform.apply(x, y); return Vertex(q.first, q.second, 0.0, entityColor())
             }
             when (entity.type) {
                 "POINT" -> {
