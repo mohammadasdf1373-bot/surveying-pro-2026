@@ -2890,7 +2890,7 @@ class PlotView(context: Context) : View(context) {
         }
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
-        dxfCurves.forEach { curve ->
+        if (!fastZoomGesture) dxfCurves.forEach { curve ->
             for (step in 0..16) {
                 val angle = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 16.0
                 include(curve.centerE + curve.axisUE * kotlin.math.cos(angle) + curve.axisVE * kotlin.math.sin(angle),
@@ -3076,8 +3076,8 @@ class PlotView(context: Context) : View(context) {
         val drawLengths = !fastZoomGesture && showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
         // Bound per-frame path construction for very large CAD drawings. During
         // pinch, use a coarser preview; after release restore up to 120k vertices.
-        val renderStride = if (fastZoomGesture) (totalLineVertices / 12000).coerceAtLeast(1)
-            else (totalLineVertices / 120000).coerceAtLeast(1)
+        val renderStride = if (fastZoomGesture) (totalLineVertices / 2500).coerceAtLeast(1)
+            else (totalLineVertices / 30000).coerceAtLeast(1)
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
@@ -3090,30 +3090,39 @@ class PlotView(context: Context) : View(context) {
             // Clip each candidate segment to the viewport before adding it to
             // Path. This prevents enormous off-screen coordinates at deep zoom
             // from overflowing native Canvas/GPU path processing.
+            // Liang-Barsky clipping without per-segment arrays. The previous
+            // floatArrayOf allocations created millions of short-lived objects
+            // on dense DXF files and triggered GC pauses / memory pressure.
+            fun clipTest(p: Float, q: Float, t: FloatArray): Boolean {
+                if (abs(p) < 1e-12f) return q >= 0f
+                val r = q / p
+                if (p < 0f) {
+                    if (r > t[1]) return false
+                    if (r > t[0]) t[0] = r
+                } else {
+                    if (r < t[0]) return false
+                    if (r < t[1]) t[1] = r
+                }
+                return true
+            }
+            val clipT = floatArrayOf(0f, 1f)
             fun clipAndAppend(x0: Float, y0: Float, x1: Float, y1: Float): Boolean {
                 if (!x0.isFinite() || !y0.isFinite() || !x1.isFinite() || !y1.isFinite()) return false
                 val dx = x1 - x0
                 val dy = y1 - y0
-                var t0 = 0f
-                var t1 = 1f
-                val p = floatArrayOf(-dx, dx, -dy, dy)
-                val q = floatArrayOf(x0 - leftEdge, rightEdge - x0, y0 - topEdge, bottomEdge - y0)
-                for (k in 0..3) {
-                    if (abs(p[k]) < 1e-12f) {
-                        if (q[k] < 0f) return false
-                    } else {
-                        val r = q[k] / p[k]
-                        if (p[k] < 0f) { if (r > t1) return false; if (r > t0) t0 = r }
-                        else { if (r < t0) return false; if (r < t1) t1 = r }
-                    }
-                }
+                clipT[0] = 0f
+                clipT[1] = 1f
+                if (!clipTest(-dx, x0 - leftEdge, clipT) ||
+                    !clipTest(dx, rightEdge - x0, clipT) ||
+                    !clipTest(-dy, y0 - topEdge, clipT) ||
+                    !clipTest(dy, bottomEdge - y0, clipT)) return false
+                val t0 = clipT[0]
+                val t1 = clipT[1]
                 if (t0 > t1) return false
-                val sx = (x0 + t0 * dx).coerceIn(leftEdge, rightEdge)
-                val sy = (y0 + t0 * dy).coerceIn(topEdge, bottomEdge)
-                val ex = (x0 + t1 * dx).coerceIn(leftEdge, rightEdge)
-                val ey = (y0 + t1 * dy).coerceIn(topEdge, bottomEdge)
-                path.moveTo(sx, sy)
-                path.lineTo(ex, ey)
+                path.moveTo((x0 + t0 * dx).coerceIn(leftEdge, rightEdge),
+                    (y0 + t0 * dy).coerceIn(topEdge, bottomEdge))
+                path.lineTo((x0 + t1 * dx).coerceIn(leftEdge, rightEdge),
+                    (y0 + t1 * dy).coerceIn(topEdge, bottomEdge))
                 return true
             }
             var previousIndex = -1
