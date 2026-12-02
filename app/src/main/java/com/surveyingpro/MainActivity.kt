@@ -403,9 +403,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
 
         setContentView(root)
-        restoreDrawings()
-        restoreAlignmentGroup()
-        refresh()
+        restoreDrawingsAsync()
         usbDataReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -890,7 +888,7 @@ class MainActivity : Activity() {
                 }
             }
             fun vertex(x: Double, y: Double, z: Double = 0.0): Vertex {
-                val q = transform.apply(x, y); return Vertex(q.first, q.second, z, entityColor())
+                val q = transform.apply(x, y); return Vertex(q.first, q.second, 0.0, entityColor())
             }
             when (entity.type) {
                 "POINT" -> {
@@ -1625,7 +1623,43 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun restoreDrawings() {
+    // Restoring a large CAD document must never run on the UI thread.
+    // This also prevents a previously imported heavy drawing from making the
+    // app appear permanently white after the user force-closes and reopens it.
+    private fun restoreDrawingsAsync() {
+        status.text = "در حال بازیابی نقشه‌ها؛ لطفاً صبر کن..."
+        plot.isEnabled = false
+        thread(name = "DXF-restore") {
+            try {
+                restoreDrawingsBlocking()
+                runOnUiThread {
+                    restoreAlignmentGroup()
+                    refresh(false)
+                    plot.isEnabled = true
+                    status.text = "نقشه‌ها بازیابی شدند."
+                }
+            } catch (e: OutOfMemoryError) {
+                points.clear()
+                lines.clear()
+                dxfTextLabels.clear()
+                dxfCurves.clear()
+                activeLine.clear()
+                drawings.clear()
+                runOnUiThread {
+                    refresh(false)
+                    plot.isEnabled = true
+                    status.text = "فایل ذخیره‌شده بسیار سنگین است و حافظه کافی نیست؛ داده ذخیره‌شده حذف نشده. برای بازیابی کامل، باید فایل را بهینه‌سازی و دوباره وارد کنیم."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    plot.isEnabled = true
+                    status.text = "بازیابی نقشه ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+                }
+            }
+        }
+    }
+
+    private fun restoreDrawingsBlocking() {
         val prefs = getSharedPreferences("surveying_drawings", MODE_PRIVATE)
         val saved = prefs.getString("documents", null)
         if (saved.isNullOrBlank()) {
@@ -1703,7 +1737,7 @@ class MainActivity : Activity() {
             val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1", points.toMutableList())
             drawings.add(first); activeDrawingId = first.id
             persistDrawings()
-            status.text = "بازیابی فهرست نقشه‌ها ناموفق بود؛ نقشه قبلی در نقشه ۱ نگهداری شد."
+            runOnUiThread { status.text = "بازیابی فهرست نقشه‌ها ناموفق بود؛ نقشه قبلی در نقشه ۱ نگهداری شد." }
         }
     }
 
@@ -2940,36 +2974,52 @@ class PlotView(context: Context) : View(context) {
         val bottomEdge = height + viewportPad
         val pathsByColor = HashMap<Int, Path>()
         val selectedPath = Path()
-        val drawLengths = showSegmentLengths && finishedLines.size <= 1500
+        // Segment-length labels are expensive: keep them for ordinary drawings,
+        // but avoid creating thousands of text backgrounds on dense CAD files.
+        val totalLineVertices = finishedLines.sumOf { it.size } + currentLine.size
+        val drawLengths = showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
             var previousX = 0f
             var previousY = 0f
             var hasPrevious = false
-            var previousVertex: Vertex? = null
+            var anchorX = 0f
+            var anchorY = 0f
+            var anchorVertex: Vertex? = null
             val scale = baseScale * zoom
-            for (v in line) {
+            // Display-only sub-pixel thinning. Original DXF vertices remain
+            // untouched for snapping, selection, editing and export.
+            val pixelTolerance = if (selected) 0.0f else 0.65f
+            for (index in line.indices) {
+                val v = line[index]
                 val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
                 val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
                 if (!hasPrevious) {
                     previousX = x; previousY = y
-                    previousVertex = v
+                    anchorX = x; anchorY = y
+                    anchorVertex = v
                     hasPrevious = true
                     continue
                 }
-                val visible = max(previousX, x) >= leftEdge && min(previousX, x) <= rightEdge &&
-                    max(previousY, y) >= topEdge && min(previousY, y) <= bottomEdge
-                if (visible) {
-                    path.moveTo(previousX, previousY)
-                    path.lineTo(x, y)
-                    if (drawLengths) {
-                        val length = hypot(v.e - previousVertex!!.e, v.n - previousVertex!!.n)
-                        drawMapLabel(canvas, "${fmt(length)} m", (previousX+x)/2f+5f, (previousY+y)/2f-8f)
+                val lastVertex = index == line.lastIndex
+                val pixelDistance = hypot(x - anchorX, y - anchorY)
+                val shouldEmit = pixelTolerance == 0.0f || pixelDistance >= pixelTolerance || lastVertex
+                if (shouldEmit) {
+                    val visible = max(anchorX, x) >= leftEdge && min(anchorX, x) <= rightEdge &&
+                        max(anchorY, y) >= topEdge && min(anchorY, y) <= bottomEdge
+                    if (visible) {
+                        path.moveTo(anchorX, anchorY)
+                        path.lineTo(x, y)
+                        if (drawLengths) {
+                            val length = hypot(v.e - anchorVertex!!.e, v.n - anchorVertex.n)
+                            drawMapLabel(canvas, "${fmt(length)} m", (anchorX+x)/2f+5f, (anchorY+y)/2f-8f)
+                        }
                     }
+                    anchorX = x; anchorY = y
+                    anchorVertex = v
                 }
                 previousX = x; previousY = y
-                previousVertex = v
             }
         }
         finishedLines.forEachIndexed { index, line ->
@@ -3184,6 +3234,14 @@ class PlotView(context: Context) : View(context) {
                     }
                     canvas.restore()
                 }
+                return@forEach
+            }
+            // Dense point clouds use compact dots at overview scale. All original
+            // points remain available for zoom, snap, selection and export.
+            if (surveyPoints.size > 5000) {
+                paint.style = Paint.Style.FILL
+                paint.color = point.color
+                canvas.drawCircle(pt.x, pt.y, 2.2f, paint)
                 return@forEach
             }
             // نقشه‌نگار استاندارد نقطه: دایره مرکزی + علامت بعلاوه؛
