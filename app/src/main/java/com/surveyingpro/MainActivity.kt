@@ -403,9 +403,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
 
         setContentView(root)
-        restoreDrawings()
-        restoreAlignmentGroup()
-        refresh()
+        restoreDrawingsAsync()
         usbDataReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -767,51 +765,68 @@ class MainActivity : Activity() {
         // Read only the DXF sections that can produce geometry. The previous
         // implementation retained every code/value pair and then copied the
         // ENTITIES/BLOCKS sections again, multiplying memory use on large files.
+        // ENTITIES are spooled to disk instead of being retained as millions of
+        // Kotlin Pair/String objects. This keeps peak parser memory bounded for
+        // large drawings. BLOCKS remain indexed for INSERT resolution.
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
-        val input = contentResolver.openInputStream(uri)
-            ?: throw Exception("فایل DXF خوانده نشد.")
-        input.use { raw ->
-            val buffered = java.io.BufferedInputStream(raw)
-            val sample = ByteArray(64 * 1024)
-            buffered.mark(sample.size + 1)
-            val sampleSize = buffered.read(sample)
-            buffered.reset()
-            if (sampleSize < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-            // DWG is a binary database format, not an ASCII DXF stream.
-            // Do not misread its binary bytes as DXF group codes and show
-            // accidental POINT-like fragments as if they were the drawing.
-            val signature = String(sample, 0, minOf(sampleSize, 6), Charsets.US_ASCII)
-            if (signature.startsWith("AC10")) {
-                throw Exception("این فایل DWG باینری است، نه DXF متنی. ابتدا از نرم‌افزار CAD با گزینه Save As / Export به DXF تبدیلش کن؛ واردکننده فعلی فقط DXF متنی را می‌خواند.")
-            }
-            val sampleText = String(sample, 0, sampleSize, Charsets.UTF_8)
-            val charset = if (sampleText.count { it == '\uFFFD' } > 3)
-                java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
-            val reader = buffered.reader(charset).buffered()
-            fun nextPair(): Pair<Int, String>? {
-                val codeLine = reader.readLine() ?: return null
-                val valueLine = reader.readLine() ?: return null
-                val code = codeLine.trim().removePrefix("\uFEFF").trim().toIntOrNull() ?: return null
-                return code to valueLine.trim()
-            }
-            var currentSection = ""
-            while (true) {
-                val pair = nextPair() ?: break
-                if (pair.first == 0 && pair.second.equals("SECTION", true)) {
-                    val sectionHeader = nextPair()
-                    currentSection = if (sectionHeader?.first == 2) sectionHeader.second.uppercase(Locale.US) else ""
-                    continue
+        val entitySpool = java.io.File.createTempFile("surveyingpro-dxf-", ".entities", cacheDir)
+        var hasEntityData = false
+        try {
+            val input = contentResolver.openInputStream(uri)
+                ?: throw Exception("فایل DXF خوانده نشد.")
+            input.use { raw ->
+                val buffered = java.io.BufferedInputStream(raw)
+                val sample = ByteArray(64 * 1024)
+                buffered.mark(sample.size + 1)
+                val sampleSize = buffered.read(sample)
+                buffered.reset()
+                if (sampleSize < 10) throw Exception("فایل DXF خالی یا ناقص است.")
+                val signature = String(sample, 0, minOf(sampleSize, 6), Charsets.US_ASCII)
+                if (signature.startsWith("AC10")) {
+                    throw Exception("این فایل DWG باینری است، نه DXF متنی. ابتدا آن را به DXF متنی تبدیل کن.")
                 }
-                if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
-                    currentSection = ""
-                    continue
+                val sampleText = String(sample, 0, sampleSize, Charsets.UTF_8)
+                val charset = if (sampleText.count { it == '\uFFFD' } > 3)
+                    java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
+                val reader = buffered.reader(charset).buffered()
+                fun nextPair(): Pair<Int, String>? {
+                    val codeLine = reader.readLine() ?: return null
+                    val valueLine = reader.readLine() ?: return null
+                    val code = codeLine.trim().removePrefix("\uFEFF").trim().toIntOrNull() ?: return null
+                    return code to valueLine.trim()
                 }
-                if (currentSection == "ENTITIES" || currentSection == "BLOCKS") {
-                    sections.getOrPut(currentSection) { mutableListOf() }.add(pair)
+                java.io.BufferedWriter(java.io.OutputStreamWriter(entitySpool.outputStream(), Charsets.UTF_8), 64 * 1024).use { spool ->
+                    var currentSection = ""
+                    while (true) {
+                        val pair = nextPair() ?: break
+                        if (pair.first == 0 && pair.second.equals("SECTION", true)) {
+                            val sectionHeader = nextPair()
+                            currentSection = if (sectionHeader?.first == 2) sectionHeader.second.uppercase(Locale.US) else ""
+                            continue
+                        }
+                        if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
+                            currentSection = ""
+                            continue
+                        }
+                        when (currentSection) {
+                            "BLOCKS" -> sections.getOrPut("BLOCKS") { mutableListOf() }.add(pair)
+                            "ENTITIES" -> {
+                                spool.write(pair.first.toString())
+                                spool.newLine()
+                                spool.write(pair.second)
+                                spool.newLine()
+                                hasEntityData = true
+                            }
+                        }
+                    }
                 }
             }
+        } catch (e: Exception) {
+            entitySpool.delete()
+            throw e
         }
-        if (sections["ENTITIES"].isNullOrEmpty() && sections["BLOCKS"].isNullOrEmpty()) {
+        if (!hasEntityData && sections["BLOCKS"].isNullOrEmpty()) {
+            entitySpool.delete()
             throw Exception("در فایل DXF بخش هندسی ENTITIES پیدا نشد؛ فرمت فایل را بررسی کن.")
         }
         var i = 0
@@ -890,16 +905,18 @@ class MainActivity : Activity() {
                 }
             }
             fun vertex(x: Double, y: Double, z: Double = 0.0): Vertex {
-                val q = transform.apply(x, y); return Vertex(q.first, q.second, z, entityColor())
+                // Preserve DXF model-space X/Y exactly for top-level entities.
+                // Only entities expanded from INSERT/DIMENSION blocks receive
+                // the standard block placement transform; never normalize,
+                // recenter, scale, round, or swap the source XY coordinates.
+                if (depth == 0) return Vertex(x, y, 0.0, entityColor())
+                val q = transform.apply(x, y)
+                return Vertex(q.first, q.second, 0.0, entityColor())
             }
             when (entity.type) {
-                "POINT" -> {
-                    val x=value(10); val y=value(20)
-                    if (x != null && y != null) {
-                        val v=vertex(x,y,value(30) ?: 0.0)
-                        importedPoints.add(SurveyPoint("DXF${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF"))
-                    }
-                }
+                // Diagnostic DXF mode: skip POINT entities entirely.
+                // This prevents DXF point objects from entering the survey point store.
+                "POINT" -> { /* intentionally ignored for crash isolation */ }
                 "LINE" -> {
                     val x1=value(10); val y1=value(20); val x2=value(11); val y2=value(21)
                     if (x1!=null && y1!=null && x2!=null && y2!=null)
@@ -1011,18 +1028,9 @@ class MainActivity : Activity() {
                         importedLines.add(smooth)
                     }
                 }
-                "TEXT", "MTEXT", "ATTRIB" -> {
-                    val x=value(10); val y=value(20)
-                    if(x!=null && y!=null) {
-                        val rawText=if(entity.type=="MTEXT") entity.data.filter { it.first==3 || it.first==1 }.joinToString("") { it.second } else entity.data.firstOrNull { it.first==1 }?.second.orEmpty()
-                        if(rawText.isNotBlank()) {
-                            val clean=rawText.replace("\\P","\n").replace("{","").replace("}","")
-                            val h=(value(40) ?: 2.5).coerceAtLeast(0.01); val rot=value(50) ?: 0.0
-                            val q=transform.apply(x,y)
-                            importedTextLabels.add(DxfTextLabel(q.first,q.second,h,rot,clean,entityColor()))
-                        }
-                    }
-                }
+                // Diagnostic DXF mode: skip TEXT/MTEXT/ATTRIB entirely.
+                // No text objects are parsed, stored, or rendered in this test build.
+                "TEXT", "MTEXT", "ATTRIB" -> { /* intentionally ignored for crash isolation */ }
                 "DIMENSION" -> {
                     // Prefer the anonymous dimension block: it contains the
                     // actual dimension line, extension lines, arrowheads and text.
@@ -1183,23 +1191,105 @@ class MainActivity : Activity() {
                 }
             }
         }
-        parseEntities(sections["ENTITIES"] ?: emptyList()).forEach { emit(it, Affine(), 0) }
+        // Parse one DXF entity at a time. A POLYLINE is kept together with
+        // its VERTEX/SEQEND records; all other entities are released after emit.
+        try {
+            entitySpool.bufferedReader(Charsets.UTF_8).use { entityReader ->
+                fun readEntityPair(): Pair<Int, String>? {
+                    val codeLine = entityReader.readLine() ?: return null
+                    val valueLine = entityReader.readLine() ?: return null
+                    val code = codeLine.trim().toIntOrNull() ?: return null
+                    return code to valueLine
+                }
+                var pending: Pair<Int, String>? = null
+                var entityCount = 0
+                while (true) {
+                    val first = pending ?: readEntityPair() ?: break
+                    pending = null
+                    if (first.first != 0) continue
+                    val type = first.second.uppercase(Locale.US)
+                    val entityData = ArrayList<Pair<Int, String>>(64)
+                    entityData.add(first)
+                    var pair = readEntityPair()
+                    if (type == "POLYLINE") {
+                        while (pair != null) {
+                            if (pair.first == 0 &&
+                                !pair.second.equals("VERTEX", true) &&
+                                !pair.second.equals("SEQEND", true)) {
+                                pending = pair
+                                break
+                            }
+                            entityData.add(pair)
+                            if (pair.first == 0 && pair.second.equals("SEQEND", true)) break
+                            pair = readEntityPair()
+                        }
+                    } else {
+                        while (pair != null && pair.first != 0) {
+                            entityData.add(pair)
+                            pair = readEntityPair()
+                        }
+                        pending = pair
+                    }
+                    if (entityData.size > 500000) {
+                        throw Exception("یک عارضه DXF بیش از حد بزرگ است؛ فایل احتمالاً خراب یا دارای HATCH غیرعادی است.")
+                    }
+                    parseEntities(entityData).forEach { emit(it, Affine(), 0) }
+                    entityCount++
+                    if (entityCount % 10000 == 0) {
+                        // Yield periodically so cancellation/GC can run during very large imports.
+                        Thread.yield()
+                    }
+                    if (expandedCount >= 250000) break
+                }
+            }
+        } finally {
+            entitySpool.delete()
+        }
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
-        // Publish parsed geometry on the UI thread only after parsing is complete.
-        runOnUiThread {
-            points.addAll(importedPoints)
-            lines.addAll(importedLines)
-            dxfTextLabels.addAll(importedTextLabels)
-            dxfCurves.addAll(importedCurves)
-            refresh(false)
-            persistDrawingsAsync()
-            // Frame the newly imported CAD geometry itself, not unrelated
-            // points or drawings that were already present in the workspace.
-            plot.fitToImportedData(importedPoints, importedLines, importedCurves)
-            status.text = "DXF وارد شد | POINT واقعی: ${importedPoints.size} | LINE/POLYLINE: ${importedLines.size} | متن: ${importedTextLabels.size} | قوس/دایره/بیضی: ${importedCurves.size}"
+        // Publish in small UI-thread batches so a huge addAll does not block Android's main thread.
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val batchSize = 400
+        val batchCount = maxOf(
+            (importedPoints.size + batchSize - 1) / batchSize,
+            (importedLines.size + 99) / 100,
+            (importedTextLabels.size + batchSize - 1) / batchSize,
+            (importedCurves.size + batchSize - 1) / batchSize
+        )
+        for (batch in 0 until batchCount) {
+            val from = batch * batchSize
+            val pointTo = minOf(from + batchSize, importedPoints.size)
+            val lineFrom = batch * 100
+            val lineTo = minOf(lineFrom + 100, importedLines.size)
+            val textTo = minOf(from + batchSize, importedTextLabels.size)
+            val curveTo = minOf(from + batchSize, importedCurves.size)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    if (from < pointTo) points.addAll(importedPoints.subList(from, pointTo))
+                    if (lineFrom < lineTo) lines.addAll(importedLines.subList(lineFrom, lineTo))
+                    if (from < textTo) dxfTextLabels.addAll(importedTextLabels.subList(from, textTo))
+                    if (from < curveTo) dxfCurves.addAll(importedCurves.subList(from, curveTo))
+                    status.text = "در حال آماده‌سازی نقشه: ${batch + 1}/${batchCount}"
+                } finally {
+                    latch.countDown()
+                }
+            }
+            latch.await()
         }
+        val finished = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            try {
+                refresh(false)
+                persistDrawingsAsync()
+                plot.fitToImportedData(importedPoints, importedLines, importedCurves)
+                status.text = "DXF وارد شد | POINT واقعی: ${importedPoints.size} | LINE/POLYLINE: ${importedLines.size} | متن: ${importedTextLabels.size} | قوس/دایره/بیضی: ${importedCurves.size}"
+            } finally {
+                finished.countDown()
+            }
+        }
+        finished.await()
     }
 
     private var gpsWebView: WebView? = null
@@ -1625,7 +1715,43 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun restoreDrawings() {
+    // Restoring a large CAD document must never run on the UI thread.
+    // This also prevents a previously imported heavy drawing from making the
+    // app appear permanently white after the user force-closes and reopens it.
+    private fun restoreDrawingsAsync() {
+        status.text = "در حال بازیابی نقشه‌ها؛ لطفاً صبر کن..."
+        plot.isEnabled = false
+        thread(name = "DXF-restore") {
+            try {
+                restoreDrawingsBlocking()
+                runOnUiThread {
+                    restoreAlignmentGroup()
+                    refresh(false)
+                    plot.isEnabled = true
+                    status.text = "نقشه‌ها بازیابی شدند."
+                }
+            } catch (e: OutOfMemoryError) {
+                points.clear()
+                lines.clear()
+                dxfTextLabels.clear()
+                dxfCurves.clear()
+                activeLine.clear()
+                drawings.clear()
+                runOnUiThread {
+                    refresh(false)
+                    plot.isEnabled = true
+                    status.text = "فایل ذخیره‌شده بسیار سنگین است و حافظه کافی نیست؛ داده ذخیره‌شده حذف نشده. برای بازیابی کامل، باید فایل را بهینه‌سازی و دوباره وارد کنیم."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    plot.isEnabled = true
+                    status.text = "بازیابی نقشه ناموفق بود: ${e.message ?: "خطای نامشخص"}"
+                }
+            }
+        }
+    }
+
+    private fun restoreDrawingsBlocking() {
         val prefs = getSharedPreferences("surveying_drawings", MODE_PRIVATE)
         val saved = prefs.getString("documents", null)
         if (saved.isNullOrBlank()) {
@@ -1703,7 +1829,7 @@ class MainActivity : Activity() {
             val first = DrawingDocument(java.util.UUID.randomUUID().toString(), "نقشه 1", points.toMutableList())
             drawings.add(first); activeDrawingId = first.id
             persistDrawings()
-            status.text = "بازیابی فهرست نقشه‌ها ناموفق بود؛ نقشه قبلی در نقشه ۱ نگهداری شد."
+            runOnUiThread { status.text = "بازیابی فهرست نقشه‌ها ناموفق بود؛ نقشه قبلی در نقشه ۱ نگهداری شد." }
         }
     }
 
@@ -2574,15 +2700,19 @@ class PlotView(context: Context) : View(context) {
     private var longPressRunnable: Runnable? = null
     private var longPressTriggered = false
     private var multiTouchGesture = false
+    // During pinch gestures draw a coarse preview; restore every vertex on release.
+    private var fastZoomGesture = false
 
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean = true
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean { fastZoomGesture = true; return true }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.0001f, 100_000_000f)
+                val safeScale = 1_000_000f
+                val maxSafeZoom = (safeScale / baseScale.coerceAtLeast(1e-9f)).coerceIn(1f, 100_000_000f)
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.0001f, maxSafeZoom)
                 val factor = zoom / oldZoom
                 panX = detector.focusX - (detector.focusX - panX) * factor
                 panY = detector.focusY - (detector.focusY - panY) * factor
@@ -2940,42 +3070,91 @@ class PlotView(context: Context) : View(context) {
         val bottomEdge = height + viewportPad
         val pathsByColor = HashMap<Int, Path>()
         val selectedPath = Path()
-        val drawLengths = showSegmentLengths && finishedLines.size <= 1500
+        // Segment-length labels are expensive: keep them for ordinary drawings,
+        // but avoid creating thousands of text backgrounds on dense CAD files.
+        val totalLineVertices = finishedLines.sumOf { it.size } + currentLine.size
+        val drawLengths = !fastZoomGesture && showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
+        // Bound per-frame path construction for very large CAD drawings. During
+        // pinch, use a coarser preview; after release restore up to 120k vertices.
+        val renderStride = if (fastZoomGesture) (totalLineVertices / 12000).coerceAtLeast(1)
+            else (totalLineVertices / 120000).coerceAtLeast(1)
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
-            var previousX = 0f
-            var previousY = 0f
-            var hasPrevious = false
-            var previousVertex: Vertex? = null
+            var anchorX = 0f
+            var anchorY = 0f
+            var anchorVertex: Vertex? = null
+            var hasAnchor = false
             val scale = baseScale * zoom
-            for (v in line) {
-                val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
-                val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
-                if (!hasPrevious) {
-                    previousX = x; previousY = y
-                    previousVertex = v
-                    hasPrevious = true
-                    continue
-                }
-                val visible = max(previousX, x) >= leftEdge && min(previousX, x) <= rightEdge &&
-                    max(previousY, y) >= topEdge && min(previousY, y) <= bottomEdge
-                if (visible) {
-                    path.moveTo(previousX, previousY)
-                    path.lineTo(x, y)
-                    if (drawLengths) {
-                        val length = hypot(v.e - previousVertex!!.e, v.n - previousVertex!!.n)
-                        drawMapLabel(canvas, "${fmt(length)} m", (previousX+x)/2f+5f, (previousY+y)/2f-8f)
+            val pixelTolerance = if (selected) 0.0f else 0.65f
+            // Clip each candidate segment to the viewport before adding it to
+            // Path. This prevents enormous off-screen coordinates at deep zoom
+            // from overflowing native Canvas/GPU path processing.
+            fun clipAndAppend(x0: Float, y0: Float, x1: Float, y1: Float): Boolean {
+                if (!x0.isFinite() || !y0.isFinite() || !x1.isFinite() || !y1.isFinite()) return false
+                val dx = x1 - x0
+                val dy = y1 - y0
+                var t0 = 0f
+                var t1 = 1f
+                val p = floatArrayOf(-dx, dx, -dy, dy)
+                val q = floatArrayOf(x0 - leftEdge, rightEdge - x0, y0 - topEdge, bottomEdge - y0)
+                for (k in 0..3) {
+                    if (abs(p[k]) < 1e-12f) {
+                        if (q[k] < 0f) return false
+                    } else {
+                        val r = q[k] / p[k]
+                        if (p[k] < 0f) { if (r > t1) return false; if (r > t0) t0 = r }
+                        else { if (r < t0) return false; if (r < t1) t1 = r }
                     }
                 }
-                previousX = x; previousY = y
-                previousVertex = v
+                if (t0 > t1) return false
+                val sx = (x0 + t0 * dx).coerceIn(leftEdge, rightEdge)
+                val sy = (y0 + t0 * dy).coerceIn(topEdge, bottomEdge)
+                val ex = (x0 + t1 * dx).coerceIn(leftEdge, rightEdge)
+                val ey = (y0 + t1 * dy).coerceIn(topEdge, bottomEdge)
+                path.moveTo(sx, sy)
+                path.lineTo(ex, ey)
+                return true
+            }
+            var previousIndex = -1
+            for (index in line.indices step renderStride) {
+                val v = line[index]
+                val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
+                val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
+                if (!hasAnchor) {
+                    anchorX = x; anchorY = y; anchorVertex = v
+                    hasAnchor = true
+                    previousIndex = index
+                    continue
+                }
+                val lastVertex = index + renderStride >= line.size
+                val pixelDistance = hypot(x - anchorX, y - anchorY)
+                if (pixelTolerance == 0.0f || pixelDistance >= pixelTolerance || lastVertex) {
+                    val clipped = clipAndAppend(anchorX, anchorY, x, y)
+                    if (clipped && drawLengths && anchorVertex != null) {
+                        val length = hypot(v.e - anchorVertex!!.e, v.n - anchorVertex.n)
+                        drawMapLabel(canvas, "${fmt(length)} m", (anchorX+x)/2f+5f, (anchorY+y)/2f-8f)
+                    }
+                    anchorX = x; anchorY = y
+                    anchorVertex = v
+                    previousIndex = index
+                }
+            }
+            // Ensure the exact final vertex is represented even when stride
+            // does not land on the last index.
+            if (hasAnchor && previousIndex != line.lastIndex) {
+                val v = line.last()
+                val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
+                val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
+                clipAndAppend(anchorX, anchorY, x, y)
             }
         }
         finishedLines.forEachIndexed { index, line ->
             appendVisibleLine(line, index in highlightedLineIndices)
         }
         appendVisibleLine(currentLine, false)
+        canvas.save()
+        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         dxfCurves.forEach { curve ->
             val samples = (0..8).map { step ->
                 val t = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 8.0
@@ -3002,6 +3181,7 @@ class PlotView(context: Context) : View(context) {
             canvas.drawPath(selectedPath, paint)
             paint.pathEffect = null
         }
+        canvas.restore()
 
         // Live polyline segment: visible before pressing Break/Finish.
         val polylineStart = currentLine.lastOrNull()
@@ -3161,9 +3341,15 @@ class PlotView(context: Context) : View(context) {
             }
             canvas.restore()
         }
-        // Red point markers with original point numbers
+        // DXF POINT entities are visual markers only: render tiny dots without
+        // allocating labels, text backgrounds, or heavyweight CAD point symbols.
+        // During pinch, thin the marker pass further for a stable frame rate.
         paint.style = Paint.Style.FILL
+        val pointRenderStride = if (fastZoomGesture) (surveyPoints.size / 5000).coerceAtLeast(1) else 1
+        var renderedPointIndex = 0
         surveyPoints.forEach { point ->
+            val currentPointIndex = renderedPointIndex++
+            if (currentPointIndex % pointRenderStride != 0) return@forEach
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
             val pt = screen(Vertex(e, n))
@@ -3184,6 +3370,22 @@ class PlotView(context: Context) : View(context) {
                     }
                     canvas.restore()
                 }
+                return@forEach
+            }
+            // DXF imported POINTs are deliberately graphics-only on the canvas.
+            // Their source XY remains unchanged; they are not expanded into labels.
+            if (point.id.startsWith("DXF")) {
+                paint.style = Paint.Style.FILL
+                paint.color = point.color
+                canvas.drawCircle(pt.x, pt.y, 2.0f, paint)
+                return@forEach
+            }
+            // Dense point clouds use compact dots at overview scale. All original
+            // points remain available for zoom, snap, selection and export.
+            if (surveyPoints.size > 5000) {
+                paint.style = Paint.Style.FILL
+                paint.color = point.color
+                canvas.drawCircle(pt.x, pt.y, 2.2f, paint)
                 return@forEach
             }
             // نقشه‌نگار استاندارد نقطه: دایره مرکزی + علامت بعلاوه؛
@@ -3364,6 +3566,7 @@ class PlotView(context: Context) : View(context) {
                 longPressRunnable = null
                 pointerX = event.x
                 pointerY = event.y
+                fastZoomGesture = false
                 if (multiTouchGesture) {
                     multiTouchGesture = false
                     longPressTriggered = false
@@ -3475,6 +3678,7 @@ class PlotView(context: Context) : View(context) {
                 longPressRunnable = null
                 longPressTriggered = false
                 multiTouchGesture = false
+                fastZoomGesture = false
                 boxSelecting = false
                 snapPreview = null
                 snapKind = ""
