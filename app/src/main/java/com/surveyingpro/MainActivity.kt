@@ -1033,23 +1033,72 @@ class MainActivity : Activity() {
                     }
                 }
                 "SPLINE" -> {
-                    val xs=all(10); val ys=all(20)
-                    val control=xs.zip(ys).map { vertex(it.first,it.second,value(30) ?: 0.0) }
-                    if(control.size>=2) {
-                        val closed=((value(70)?.toInt() ?: 0) and 1)!=0
-                        val pts=if(closed && control.size>2) control+control.first() else control
-                        val smooth=mutableListOf<Vertex>()
-                        for(k in 0 until pts.size-1) {
-                            val p0=pts[(k-1).coerceAtLeast(0)]; val p1=pts[k]; val p2=pts[k+1]; val p3=pts[(k+2).coerceAtMost(pts.lastIndex)]
-                            for(step in 0 until 8) {
-                                val t=step/8.0; val t2=t*t; val t3=t2*t
-                                val x=0.5*((2*p1.e)+(-p0.e+p2.e)*t+(2*p0.e-5*p1.e+4*p2.e-p3.e)*t2+(-p0.e+3*p1.e-3*p2.e+p3.e)*t3)
-                                val y=0.5*((2*p1.n)+(-p0.n+p2.n)*t+(2*p0.n-5*p1.n+4*p2.n-p3.n)*t2+(-p0.n+3*p1.n-3*p2.n+p3.n)*t3)
-                                smooth.add(Vertex(x,y,p1.h,entityColor()))
+                    // Evaluate the DXF NURBS definition from its actual degree,
+                    // knot vector and optional weights. Treating control points
+                    // as Catmull-Rom interpolation points draws geometry that
+                    // is not present in the source drawing.
+                    val xs = all(10)
+                    val ys = all(20)
+                    val control = xs.zip(ys)
+                    val degree = (value(71)?.toInt() ?: 3).coerceIn(1, 8)
+                    val knots = all(40)
+                    val weights = all(41)
+                    val last = control.lastIndex
+                    if (last >= degree && knots.size == control.size + degree + 1 &&
+                        knots.all { it.isFinite() } && knots.zipWithNext().all { it.first <= it.second }) {
+                        fun evaluateSpline(u: Double): Pair<Double, Double> {
+                            var span = when {
+                                u >= knots[last + 1] -> last
+                                u <= knots[degree] -> degree
+                                else -> {
+                                    var low = degree
+                                    var high = last + 1
+                                    var mid = (low + high) / 2
+                                    while (u < knots[mid] || u >= knots[mid + 1]) {
+                                        if (u < knots[mid]) high = mid else low = mid
+                                        mid = (low + high) / 2
+                                    }
+                                    mid
+                                }
+                            }
+                            val d = Array(degree + 1) { j ->
+                                val index = span - degree + j
+                                val w = weights.getOrElse(index) { 1.0 }
+                                doubleArrayOf(control[index].first * w, control[index].second * w, w)
+                            }
+                            for (r in 1..degree) {
+                                for (j in degree downTo r) {
+                                    val index = span - degree + j
+                                    val denominator = knots[index + degree - r + 1] - knots[index]
+                                    val alpha = if (abs(denominator) > 1e-12)
+                                        ((u - knots[index]) / denominator).coerceIn(0.0, 1.0) else 0.0
+                                    for (axis in 0..2)
+                                        d[j][axis] = (1.0 - alpha) * d[j - 1][axis] + alpha * d[j][axis]
+                                }
+                            }
+                            val w = d[degree][2]
+                            return if (abs(w) > 1e-12)
+                                (d[degree][0] / w) to (d[degree][1] / w)
+                            else control[span]
+                        }
+                        val splineLine = mutableListOf<Vertex>()
+                        for (span in degree..last) {
+                            val start = knots[span]
+                            val end = knots[span + 1]
+                            if (end <= start) continue
+                            if (splineLine.isEmpty()) {
+                                val first = evaluateSpline(start)
+                                splineLine.add(vertex(first.first, first.second, value(30) ?: 0.0))
+                            }
+                            // Eight samples per non-zero knot span; retain every
+                            // span boundary so the original spline remains connected.
+                            for (step in 1..8) {
+                                val u = start + (end - start) * step / 8.0
+                                val point = evaluateSpline(u)
+                                splineLine.add(vertex(point.first, point.second, value(30) ?: 0.0))
                             }
                         }
-                        smooth.add(pts.last())
-                        importedLines.add(smooth)
+                        if (splineLine.size >= 2) importedLines.add(splineLine)
                     }
                 }
                 // Diagnostic DXF mode: skip TEXT/MTEXT/ATTRIB entirely.
