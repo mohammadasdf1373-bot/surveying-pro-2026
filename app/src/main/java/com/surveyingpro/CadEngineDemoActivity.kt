@@ -100,7 +100,7 @@ class CadEngineDemoActivity : Activity() {
             }
         })
 
-        fun setMode(value: Mode) { mode = value; report("حالت \${if (value == Mode.MEASURE) "اندازه‌گیری" else if (value == Mode.SELECT) "انتخاب" else "جابجایی"} فعال است."); invalidate() }
+        fun setMode(value: Mode) { mode = value; report("حالت ${if (value == Mode.MEASURE) "اندازه‌گیری" else if (value == Mode.SELECT) "انتخاب" else "جابجایی"} فعال است."); invalidate() }
         fun layerVisibility() = arrayOf("Survey", "Road", "Boundary", "Blocks", "Annotations").map { visible[it] == true }.toBooleanArray()
         fun setLayer(name: String, on: Boolean) { visible[name] = on; invalidate() }
         fun clearSelection() { selected = -1; measureStart = null; report("انتخاب و اندازه‌گیری پاک شد."); invalidate() }
@@ -172,15 +172,15 @@ class CadEngineDemoActivity : Activity() {
                     when (mode) {
                         Mode.SELECT -> {
                             selected = entities.indices.filter { visible[entities[it].layer] == true }
-                                .minByOrNull { idx -> entities[idx].pts.minOf { hypot(sx(it.first)-event.x, sy(it.second)-event.y) } } ?: -1
-                            report(if (selected >= 0) "عارضه انتخاب شد: \${entities[selected].kind.uppercase()} روی لایه \${entities[selected].layer}" else "عارضه‌ای انتخاب نشد.")
+                                .minByOrNull { idx -> entities[idx].pts.minOf { hypot((sx(it.first)-event.x).toDouble(), (sy(it.second)-event.y).toDouble()) } } ?: -1
+                            report(if (selected >= 0) "عارضه انتخاب شد: ${entities[selected].kind.uppercase()} روی لایه ${entities[selected].layer}" else "عارضه‌ای انتخاب نشد.")
                         }
                         Mode.MEASURE -> {
                             val start = measureStart
                             if (start == null) { measureStart = p; report("نقطه اول اندازه‌گیری ثبت شد؛ نقطه دوم را انتخاب کن.") }
                             else {
-                                val d = hypot(p.first-start.first, p.second-start.second)
-                                report("فاصله دو نقطه: \${"%.3f".format(d)} واحد نقشه")
+                                val d = hypot((p.first-start.first).toDouble(), (p.second-start.second).toDouble())
+                                report("فاصله دو نقطه: ${"%.3f".format(d)} واحد نقشه")
                                 measureStart = null
                             }
                         }
