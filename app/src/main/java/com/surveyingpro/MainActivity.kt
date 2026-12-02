@@ -914,13 +914,9 @@ class MainActivity : Activity() {
                 return Vertex(q.first, q.second, 0.0, entityColor())
             }
             when (entity.type) {
-                "POINT" -> {
-                    val x=value(10); val y=value(20)
-                    if (x != null && y != null) {
-                        val v=vertex(x,y,value(30) ?: 0.0)
-                        importedPoints.add(SurveyPoint("DXF${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF"))
-                    }
-                }
+                // Diagnostic DXF mode: skip POINT entities entirely.
+                // This prevents DXF point objects from entering the survey point store.
+                "POINT" -> { /* intentionally ignored for crash isolation */ }
                 "LINE" -> {
                     val x1=value(10); val y1=value(20); val x2=value(11); val y2=value(21)
                     if (x1!=null && y1!=null && x2!=null && y2!=null)
@@ -1032,18 +1028,9 @@ class MainActivity : Activity() {
                         importedLines.add(smooth)
                     }
                 }
-                "TEXT", "MTEXT", "ATTRIB" -> {
-                    val x=value(10); val y=value(20)
-                    if(x!=null && y!=null) {
-                        val rawText=if(entity.type=="MTEXT") entity.data.filter { it.first==3 || it.first==1 }.joinToString("") { it.second } else entity.data.firstOrNull { it.first==1 }?.second.orEmpty()
-                        if(rawText.isNotBlank()) {
-                            val clean=rawText.replace("\\P","\n").replace("{","").replace("}","")
-                            val h=(value(40) ?: 2.5).coerceAtLeast(0.01); val rot=value(50) ?: 0.0
-                            val q=transform.apply(x,y)
-                            importedTextLabels.add(DxfTextLabel(q.first,q.second,h,rot,clean,entityColor()))
-                        }
-                    }
-                }
+                // Diagnostic DXF mode: skip TEXT/MTEXT/ATTRIB entirely.
+                // No text objects are parsed, stored, or rendered in this test build.
+                "TEXT", "MTEXT", "ATTRIB" -> { /* intentionally ignored for crash isolation */ }
                 "DIMENSION" -> {
                     // Prefer the anonymous dimension block: it contains the
                     // actual dimension line, extension lines, arrowheads and text.
