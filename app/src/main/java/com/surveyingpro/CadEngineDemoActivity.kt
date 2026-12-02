@@ -43,7 +43,7 @@ class CadEngineDemoActivity : Activity() {
             setTextColor(Color.rgb(175, 215, 230)); textSize = 12f; setPadding(8, 8, 8, 8)
         }
         root.addView(info)
-        cadView = DemoCadView { message -> runOnUiThread { info.text = message } }
+        cadView = DemoCadView(this) { message -> runOnUiThread { info.text = message } }
         root.addView(cadView, LinearLayout.LayoutParams(-1, 0, 1f))
         fun tool(label: String, action: () -> Unit) {
             tools.addView(Button(this).apply {
