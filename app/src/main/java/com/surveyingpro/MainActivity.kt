@@ -2785,7 +2785,10 @@ class PlotView(context: Context) : View(context) {
                 val oldZoom = zoom
                 val safeScale = 1_000_000f
                 val maxSafeZoom = (safeScale / baseScale.coerceAtLeast(1e-9f)).coerceIn(1f, 100_000_000f)
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.0001f, maxSafeZoom)
+                // Increase pinch sensitivity substantially: one normal pinch should
+                // cover much more ground, instead of requiring many repeated gestures.
+                val responsiveFactor = detector.scaleFactor.toDouble().pow(20.0).toFloat()
+                zoom = (zoom * responsiveFactor).coerceIn(0.0001f, maxSafeZoom)
                 val factor = zoom / oldZoom
                 panX = detector.focusX - (detector.focusX - panX) * factor
                 panY = detector.focusY - (detector.focusY - panY) * factor
@@ -3151,8 +3154,13 @@ class PlotView(context: Context) : View(context) {
         // vertices creates false diagonals and corrupts the visible drawing.
         // During pinch preview we may omit complete entities, but every
         // rendered entity keeps its original vertex sequence.
-        val previewEntityStride = if (fastZoomGesture && finishedLines.size > 800)
-            (finishedLines.size / 800).coerceAtLeast(1) else 1
+        // During pinch, render only complete entities within a strict vertex
+        // budget. Never skip vertices inside a rendered polyline (that creates
+        // false diagonal connections on CAD drawings).
+        val previewVertexBudget = 12000
+        var previewVerticesUsed = 0
+        val previewEntityStride = if (fastZoomGesture && finishedLines.size > 1)
+            max(1, ceil(finishedLines.sumOf { it.size }.toDouble() / previewVertexBudget).toInt()) else 1
         val renderStride = 1
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
@@ -3236,8 +3244,13 @@ class PlotView(context: Context) : View(context) {
         }
         finishedLines.forEachIndexed { index, line ->
             // Preview may omit whole polylines, never vertices within one.
-            if (!fastZoomGesture || index in highlightedLineIndices || index % previewEntityStride == 0) {
-                appendVisibleLine(line, index in highlightedLineIndices)
+            val selected = index in highlightedLineIndices
+            val eligible = !fastZoomGesture || selected || index % previewEntityStride == 0
+            if (eligible && (!fastZoomGesture || selected ||
+                    (line.size <= previewVertexBudget &&
+                     previewVerticesUsed + line.size <= previewVertexBudget))) {
+                appendVisibleLine(line, selected)
+                if (fastZoomGesture && !selected) previewVerticesUsed += line.size
             }
         }
         appendVisibleLine(currentLine, false)
