@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
@@ -99,8 +98,8 @@ class CadEngineDemoActivity : Activity() {
                 try {
                     val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                         ?: throw IllegalStateException("امکان خواندن فایل وجود ندارد")
-                    val imported = cadView.importDxf(content)
                     runOnUiThread {
+                        val imported = cadView.importDxf(content)
                         cadView.fit()
                         info.text = if (imported > 0) "$imported عارضه از فایل وارد شد." else "عارضه قابل پشتیبانی در فایل پیدا نشد؛ فعلاً LINE، LWPOLYLINE، CIRCLE و TEXT پشتیبانی می‌شوند."
                     }
