@@ -1226,6 +1226,12 @@ class MainActivity : Activity() {
                     var pair = readEntityPair()
                     if (type == "POLYLINE") {
                         while (pair != null) {
+                            if (pair.first == 0 &&
+                                !pair.second.equals("VERTEX", true) &&
+                                !pair.second.equals("SEQEND", true)) {
+                                pending = pair
+                                break
+                            }
                             entityData.add(pair)
                             if (pair.first == 0 && pair.second.equals("SEQEND", true)) break
                             pair = readEntityPair()
