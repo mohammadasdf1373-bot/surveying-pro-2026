@@ -2812,9 +2812,13 @@ class PlotView(context: Context) : View(context) {
                 val oldZoom = zoom
                 val safeScale = 1_000_000f
                 val maxSafeZoom = (safeScale / baseScale.coerceAtLeast(1e-9f)).coerceIn(1f, 100_000_000f)
-                // Increase pinch sensitivity substantially: one normal pinch should
-                // cover much more ground, instead of requiring many repeated gestures.
-                val responsiveFactor = detector.scaleFactor.toDouble().pow(20.0).toFloat()
+                // Keep pinch response strong but bounded. Raising scaleFactor to
+                // the 20th power caused exponential jumps near the drawing, which
+                // made the viewport appear to lock or the app to crash at high zoom.
+                // A squared, per-event-clamped factor remains responsive while
+                // preserving precise control for detailed CAD inspection.
+                val boundedScale = detector.scaleFactor.coerceIn(0.85f, 1.18f)
+                val responsiveFactor = boundedScale.toDouble().pow(2.0).toFloat()
                 zoom = (zoom * responsiveFactor).coerceIn(0.0001f, maxSafeZoom)
                 val factor = zoom / oldZoom
                 panX = detector.focusX - (detector.focusX - panX) * factor
