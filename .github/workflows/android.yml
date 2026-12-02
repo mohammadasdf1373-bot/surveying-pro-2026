@@ -2,7 +2,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "feature/advanced-dxf-engine", "dxf-large-files-2x", "dxf-stability-no-synthetic-points", "dxf-large-file-performance"]
+    branches: ["main", "feature/advanced-dxf-engine", "dxf-large-files-2x", "dxf-stability-no-synthetic-points", "dxf-large-file-performance", "dxf-memory-headroom"]
   pull_request:
     branches: ["dxf-stability-no-synthetic-points"]
   workflow_dispatch:
