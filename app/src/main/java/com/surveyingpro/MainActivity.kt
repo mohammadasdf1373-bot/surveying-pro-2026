@@ -1261,19 +1261,48 @@ class MainActivity : Activity() {
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
-        // Publish parsed geometry on the UI thread only after parsing is complete.
-        runOnUiThread {
-            points.addAll(importedPoints)
-            lines.addAll(importedLines)
-            dxfTextLabels.addAll(importedTextLabels)
-            dxfCurves.addAll(importedCurves)
-            refresh(false)
-            persistDrawingsAsync()
-            // Frame the newly imported CAD geometry itself, not unrelated
-            // points or drawings that were already present in the workspace.
-            plot.fitToImportedData(importedPoints, importedLines, importedCurves)
-            status.text = "DXF وارد شد | POINT واقعی: ${importedPoints.size} | LINE/POLYLINE: ${importedLines.size} | متن: ${importedTextLabels.size} | قوس/دایره/بیضی: ${importedCurves.size}"
+        // Publish in small UI-thread batches so a huge addAll does not block Android's main thread.
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val batchSize = 400
+        val batchCount = maxOf(
+            (importedPoints.size + batchSize - 1) / batchSize,
+            (importedLines.size + 99) / 100,
+            (importedTextLabels.size + batchSize - 1) / batchSize,
+            (importedCurves.size + batchSize - 1) / batchSize
+        )
+        for (batch in 0 until batchCount) {
+            val from = batch * batchSize
+            val pointTo = minOf(from + batchSize, importedPoints.size)
+            val lineFrom = batch * 100
+            val lineTo = minOf(lineFrom + 100, importedLines.size)
+            val textTo = minOf(from + batchSize, importedTextLabels.size)
+            val curveTo = minOf(from + batchSize, importedCurves.size)
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    if (from < pointTo) points.addAll(importedPoints.subList(from, pointTo))
+                    if (lineFrom < lineTo) lines.addAll(importedLines.subList(lineFrom, lineTo))
+                    if (from < textTo) dxfTextLabels.addAll(importedTextLabels.subList(from, textTo))
+                    if (from < curveTo) dxfCurves.addAll(importedCurves.subList(from, curveTo))
+                    status.text = "در حال آماده‌سازی نقشه: ${batch + 1}/${batchCount}"
+                } finally {
+                    latch.countDown()
+                }
+            }
+            latch.await()
         }
+        val finished = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            try {
+                refresh(false)
+                persistDrawingsAsync()
+                plot.fitToImportedData(importedPoints, importedLines, importedCurves)
+                status.text = "DXF وارد شد | POINT واقعی: ${importedPoints.size} | LINE/POLYLINE: ${importedLines.size} | متن: ${importedTextLabels.size} | قوس/دایره/بیضی: ${importedCurves.size}"
+            } finally {
+                finished.countDown()
+            }
+        }
+        finished.await()
     }
 
     private var gpsWebView: WebView? = null
