@@ -765,51 +765,68 @@ class MainActivity : Activity() {
         // Read only the DXF sections that can produce geometry. The previous
         // implementation retained every code/value pair and then copied the
         // ENTITIES/BLOCKS sections again, multiplying memory use on large files.
+        // ENTITIES are spooled to disk instead of being retained as millions of
+        // Kotlin Pair/String objects. This keeps peak parser memory bounded for
+        // large drawings. BLOCKS remain indexed for INSERT resolution.
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
-        val input = contentResolver.openInputStream(uri)
-            ?: throw Exception("فایل DXF خوانده نشد.")
-        input.use { raw ->
-            val buffered = java.io.BufferedInputStream(raw)
-            val sample = ByteArray(64 * 1024)
-            buffered.mark(sample.size + 1)
-            val sampleSize = buffered.read(sample)
-            buffered.reset()
-            if (sampleSize < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-            // DWG is a binary database format, not an ASCII DXF stream.
-            // Do not misread its binary bytes as DXF group codes and show
-            // accidental POINT-like fragments as if they were the drawing.
-            val signature = String(sample, 0, minOf(sampleSize, 6), Charsets.US_ASCII)
-            if (signature.startsWith("AC10")) {
-                throw Exception("این فایل DWG باینری است، نه DXF متنی. ابتدا از نرم‌افزار CAD با گزینه Save As / Export به DXF تبدیلش کن؛ واردکننده فعلی فقط DXF متنی را می‌خواند.")
-            }
-            val sampleText = String(sample, 0, sampleSize, Charsets.UTF_8)
-            val charset = if (sampleText.count { it == '\uFFFD' } > 3)
-                java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
-            val reader = buffered.reader(charset).buffered()
-            fun nextPair(): Pair<Int, String>? {
-                val codeLine = reader.readLine() ?: return null
-                val valueLine = reader.readLine() ?: return null
-                val code = codeLine.trim().removePrefix("\uFEFF").trim().toIntOrNull() ?: return null
-                return code to valueLine.trim()
-            }
-            var currentSection = ""
-            while (true) {
-                val pair = nextPair() ?: break
-                if (pair.first == 0 && pair.second.equals("SECTION", true)) {
-                    val sectionHeader = nextPair()
-                    currentSection = if (sectionHeader?.first == 2) sectionHeader.second.uppercase(Locale.US) else ""
-                    continue
+        val entitySpool = java.io.File.createTempFile("surveyingpro-dxf-", ".entities", cacheDir)
+        var hasEntityData = false
+        try {
+            val input = contentResolver.openInputStream(uri)
+                ?: throw Exception("فایل DXF خوانده نشد.")
+            input.use { raw ->
+                val buffered = java.io.BufferedInputStream(raw)
+                val sample = ByteArray(64 * 1024)
+                buffered.mark(sample.size + 1)
+                val sampleSize = buffered.read(sample)
+                buffered.reset()
+                if (sampleSize < 10) throw Exception("فایل DXF خالی یا ناقص است.")
+                val signature = String(sample, 0, minOf(sampleSize, 6), Charsets.US_ASCII)
+                if (signature.startsWith("AC10")) {
+                    throw Exception("این فایل DWG باینری است، نه DXF متنی. ابتدا آن را به DXF متنی تبدیل کن.")
                 }
-                if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
-                    currentSection = ""
-                    continue
+                val sampleText = String(sample, 0, sampleSize, Charsets.UTF_8)
+                val charset = if (sampleText.count { it == '\uFFFD' } > 3)
+                    java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
+                val reader = buffered.reader(charset).buffered()
+                fun nextPair(): Pair<Int, String>? {
+                    val codeLine = reader.readLine() ?: return null
+                    val valueLine = reader.readLine() ?: return null
+                    val code = codeLine.trim().removePrefix("\uFEFF").trim().toIntOrNull() ?: return null
+                    return code to valueLine.trim()
                 }
-                if (currentSection == "ENTITIES" || currentSection == "BLOCKS") {
-                    sections.getOrPut(currentSection) { mutableListOf() }.add(pair)
+                java.io.BufferedWriter(java.io.OutputStreamWriter(entitySpool.outputStream(), Charsets.UTF_8), 64 * 1024).use { spool ->
+                    var currentSection = ""
+                    while (true) {
+                        val pair = nextPair() ?: break
+                        if (pair.first == 0 && pair.second.equals("SECTION", true)) {
+                            val sectionHeader = nextPair()
+                            currentSection = if (sectionHeader?.first == 2) sectionHeader.second.uppercase(Locale.US) else ""
+                            continue
+                        }
+                        if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
+                            currentSection = ""
+                            continue
+                        }
+                        when (currentSection) {
+                            "BLOCKS" -> sections.getOrPut("BLOCKS") { mutableListOf() }.add(pair)
+                            "ENTITIES" -> {
+                                spool.write(pair.first.toString())
+                                spool.newLine()
+                                spool.write(pair.second)
+                                spool.newLine()
+                                hasEntityData = true
+                            }
+                        }
+                    }
                 }
             }
+        } catch (e: Exception) {
+            entitySpool.delete()
+            throw e
         }
-        if (sections["ENTITIES"].isNullOrEmpty() && sections["BLOCKS"].isNullOrEmpty()) {
+        if (!hasEntityData && sections["BLOCKS"].isNullOrEmpty()) {
+            entitySpool.delete()
             throw Exception("در فایل DXF بخش هندسی ENTITIES پیدا نشد؛ فرمت فایل را بررسی کن.")
         }
         var i = 0
@@ -888,7 +905,13 @@ class MainActivity : Activity() {
                 }
             }
             fun vertex(x: Double, y: Double, z: Double = 0.0): Vertex {
-                val q = transform.apply(x, y); return Vertex(q.first, q.second, 0.0, entityColor())
+                // Preserve DXF model-space X/Y exactly for top-level entities.
+                // Only entities expanded from INSERT/DIMENSION blocks receive
+                // the standard block placement transform; never normalize,
+                // recenter, scale, round, or swap the source XY coordinates.
+                if (depth == 0) return Vertex(x, y, 0.0, entityColor())
+                val q = transform.apply(x, y)
+                return Vertex(q.first, q.second, 0.0, entityColor())
             }
             when (entity.type) {
                 "POINT" -> {
@@ -1181,7 +1204,54 @@ class MainActivity : Activity() {
                 }
             }
         }
-        parseEntities(sections["ENTITIES"] ?: emptyList()).forEach { emit(it, Affine(), 0) }
+        // Parse one DXF entity at a time. A POLYLINE is kept together with
+        // its VERTEX/SEQEND records; all other entities are released after emit.
+        try {
+            entitySpool.bufferedReader(Charsets.UTF_8).use { entityReader ->
+                fun readEntityPair(): Pair<Int, String>? {
+                    val codeLine = entityReader.readLine() ?: return null
+                    val valueLine = entityReader.readLine() ?: return null
+                    val code = codeLine.trim().toIntOrNull() ?: return null
+                    return code to valueLine
+                }
+                var pending: Pair<Int, String>? = null
+                var entityCount = 0
+                while (true) {
+                    val first = pending ?: readEntityPair() ?: break
+                    pending = null
+                    if (first.first != 0) continue
+                    val type = first.second.uppercase(Locale.US)
+                    val entityData = ArrayList<Pair<Int, String>>(64)
+                    entityData.add(first)
+                    var pair = readEntityPair()
+                    if (type == "POLYLINE") {
+                        while (pair != null) {
+                            entityData.add(pair)
+                            if (pair.first == 0 && pair.second.equals("SEQEND", true)) break
+                            pair = readEntityPair()
+                        }
+                    } else {
+                        while (pair != null && pair.first != 0) {
+                            entityData.add(pair)
+                            pair = readEntityPair()
+                        }
+                        pending = pair
+                    }
+                    if (entityData.size > 500000) {
+                        throw Exception("یک عارضه DXF بیش از حد بزرگ است؛ فایل احتمالاً خراب یا دارای HATCH غیرعادی است.")
+                    }
+                    parseEntities(entityData).forEach { emit(it, Affine(), 0) }
+                    entityCount++
+                    if (entityCount % 10000 == 0) {
+                        // Yield periodically so cancellation/GC can run during very large imports.
+                        Thread.yield()
+                    }
+                    if (expandedCount >= 250000) break
+                }
+            }
+        } finally {
+            entitySpool.delete()
+        }
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
