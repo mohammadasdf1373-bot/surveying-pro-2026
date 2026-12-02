@@ -2903,8 +2903,6 @@ class PlotView(context: Context) : View(context) {
         }
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
-        canvas.save()
-        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         dxfCurves.forEach { curve ->
             for (step in 0..16) {
                 val angle = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 16.0
@@ -3168,6 +3166,8 @@ class PlotView(context: Context) : View(context) {
             appendVisibleLine(line, index in highlightedLineIndices)
         }
         appendVisibleLine(currentLine, false)
+        canvas.save()
+        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         dxfCurves.forEach { curve ->
             val samples = (0..8).map { step ->
                 val t = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 8.0
