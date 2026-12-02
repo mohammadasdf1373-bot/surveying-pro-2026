@@ -179,7 +179,13 @@ class MainActivity : Activity() {
             }
             visibility = View.GONE
         }
-        root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
+        val toolsScroll = ScrollView(this).apply {
+            isFillViewport = false
+            visibility = View.GONE
+            addView(toolsPanel)
+        }
+        root.addView(toolsScroll, LinearLayout.LayoutParams(-1, dp(230)))
+        val cadLabGroups = mutableListOf<Pair<String, List<Pair<String, () -> Unit>>>>()
 
         fun toolGroup(title: String, actions: List<Pair<String, () -> Unit>>) {
             val active = toolsPanel.tag == title
@@ -220,17 +226,8 @@ class MainActivity : Activity() {
             }
         }
         fun category(title: String, color: Int, actions: List<Pair<String, () -> Unit>>) {
-            categoryRow.addView(Button(this).apply {
-                text = title
-                textSize = 12f
-                isAllCaps = false
-                minHeight = dp(44)
-                setTextColor(Color.WHITE)
-                backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-                setOnClickListener { toolGroup(title, actions) }
-            }, LinearLayout.LayoutParams(dp(92), dp(44)).apply {
-                setMargins(dp(3), 0, dp(3), 0)
-            })
+            // Keep every original tool group and callback intact; CAD LAB is their single container.
+            cadLabGroups.add(title to actions)
         }
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
@@ -330,6 +327,62 @@ class MainActivity : Activity() {
                 status.text = "گروه ALIGN لغو شد؛ مختصات هیچ عارضه‌ای تغییر نکرد."
             }
         ))
+
+        category("CAD LAB", Color.rgb(35, 115, 145), listOf(
+            "دموی قابلیت‌های CAD" to {
+                startActivity(Intent(this, CadEngineDemoActivity::class.java))
+            }
+        ))
+
+        categoryRow.addView(Button(this).apply {
+            text = "CAD LAB"
+            textSize = 13f
+            isAllCaps = false
+            minHeight = dp(44)
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(35, 115, 145))
+            setOnClickListener {
+                if (toolsScroll.visibility == View.VISIBLE) {
+                    toolsScroll.visibility = View.GONE
+                } else {
+                    toolsPanel.removeAllViews()
+                    cadLabGroups.forEach { section ->
+                        val heading = TextView(this@MainActivity).apply {
+                            text = section.first
+                            setTextColor(Color.rgb(0, 210, 190))
+                            textSize = 13f
+                            typeface = Typeface.DEFAULT_BOLD
+                            setPadding(dp(5), dp(8), dp(5), dp(5))
+                        }
+                        toolsPanel.addView(heading)
+                        section.second.chunked(3).forEach { group ->
+                            val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                            group.forEach { item ->
+                                row.addView(Button(this@MainActivity).apply {
+                                    text = item.first
+                                    textSize = 11f
+                                    isAllCaps = false
+                                    minHeight = dp(42)
+                                    setTextColor(Color.WHITE)
+                                    backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(34, 91, 126))
+                                    setOnClickListener { item.second.invoke() }
+                                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                                    setMargins(dp(3), dp(2), dp(3), dp(2))
+                                })
+                            }
+                            repeat(3 - group.size) {
+                                row.addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(44), 1f))
+                            }
+                            toolsPanel.addView(row)
+                        }
+                    }
+                    toolsPanel.visibility = View.VISIBLE
+                    toolsScroll.visibility = View.VISIBLE
+                }
+            }
+        }, LinearLayout.LayoutParams(dp(112), dp(44)).apply {
+            setMargins(dp(3), 0, dp(3), 0)
+        })
 
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
@@ -721,11 +774,14 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        // Stream the document instead of keeping a second full-size byte array in memory.
+        val utf = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: throw Exception("فایل DXF خوانده نشد.")
-        if (bytes.size < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-        val utf = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-        val source = if (utf.count { it == '\uFFFD' } > 3) String(bytes, java.nio.charset.Charset.forName("windows-1256")) else utf
+        if (utf.length < 10) throw Exception("فایل DXF خالی یا ناقص است.")
+        val source = if (utf.count { it == '\uFFFD' } > 3) {
+            contentResolver.openInputStream(uri)?.bufferedReader(java.nio.charset.Charset.forName("windows-1256"))?.use { it.readText() }
+                ?: throw Exception("فایل DXF خوانده نشد.")
+        } else utf.removePrefix("\uFEFF")
         val rows = source.replace("\r", "").lines()
         val pairs = mutableListOf<Pair<Int, String>>()
         var i = 0
@@ -890,12 +946,15 @@ class MainActivity : Activity() {
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
-        points.addAll(importedPoints)
-        lines.addAll(importedLines)
-        persistPoints()
-        refresh()
-        plot.resetView()
-        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        // Parsing above is worker-thread only. Commit the completed drawing atomically on UI.
+        runOnUiThread {
+            points.addAll(importedPoints)
+            lines.addAll(importedLines)
+            persistPoints()
+            refresh()
+            plot.resetView()
+            status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        }
     }
 
     private var gpsWebView: WebView? = null
@@ -1028,15 +1087,34 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        try {
-            when (requestCode) {
-                PICK_GSI -> importGsi(uri)
-                PICK_DXF -> importDxf(uri)
-                SAVE_CSV -> writeUri(uri, makeCsv())
-                SAVE_DXF -> writeUri(uri, makeDxf())
+        // File parsing and serialization must never run on Android's UI thread.
+        when (requestCode) {
+            PICK_GSI, PICK_DXF -> {
+                status.text = if (requestCode == PICK_DXF) "در حال خواندن و پردازش DXF در پس‌زمینه…" else "در حال خواندن فایل GSI در پس‌زمینه…"
+                thread(name = "survey-file-import") {
+                    try {
+                        if (requestCode == PICK_DXF) importDxf(uri) else importGsi(uri)
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            status.text = "خطا در ورود فایل: ${e.message ?: "نامشخص"}"
+                        }
+                    }
+                }
             }
-        } catch (e: Exception) {
-            status.text = "خطا: ${e.message}"
+            SAVE_CSV, SAVE_DXF -> {
+                status.text = "در حال آماده‌سازی خروجی در پس‌زمینه…"
+                thread(name = "survey-file-export") {
+                    try {
+                        val content = if (requestCode == SAVE_CSV) makeCsv() else makeDxf()
+                        contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                            it.write(content)
+                        } ?: throw Exception("امکان نوشتن در محل انتخاب‌شده وجود ندارد.")
+                        runOnUiThread { status.text = "فایل با موفقیت ذخیره شد." }
+                    } catch (e: Exception) {
+                        runOnUiThread { status.text = "خطا در خروجی: ${e.message ?: "نامشخص"}" }
+                    }
+                }
+            }
         }
     }
 
@@ -1074,15 +1152,17 @@ class MainActivity : Activity() {
             parseSurveyPoint(record)?.let { imported.add(it) }
         }
         if (imported.isEmpty()) {
-            status.text = "در فایل AA هیچ رکورد کامل دارای شناسه Word 11 و مختصات 81/82/83 پیدا نشد."
+            runOnUiThread { status.text = "در فایل AA هیچ رکورد کامل دارای شناسه Word 11 و مختصات 81/82/83 پیدا نشد." }
             return
         }
-        points.addAll(imported)
-        persistPoints()
-        surfaceControlActive = false
-        refresh()
-        plot.resetView()
-        status.text = "${imported.size} نقطه از AA.gsi ثبت شد | مجموع نقاط: ${points.size}"
+        runOnUiThread {
+            points.addAll(imported)
+            persistPoints()
+            surfaceControlActive = false
+            refresh()
+            plot.resetView()
+            status.text = "${imported.size} نقطه از AA.gsi ثبت شد | مجموع نقاط: ${points.size}"
+        }
     }
     private fun newDrawing() {
         saveActiveDrawing()
@@ -2160,9 +2240,11 @@ class PlotView(context: Context) : View(context) {
     )
 
     fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
-        surveyPoints = points.toList()
-        finishedLines = lines.map { it.toList() }
-        currentLine = active.toList()
+        // PlotView is updated and drawn on the UI thread; retain the live collections
+        // instead of cloning every point and every polyline on each refresh.
+        surveyPoints = points
+        finishedLines = lines
+        currentLine = active
         designSurface = surface
 
         // Keep the current pan/zoom while incoming points remain visible.
