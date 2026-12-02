@@ -2,7 +2,9 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "feature/advanced-dxf-engine", "dxf-large-files-2x", "dxf-stability-no-synthetic-points"]
+    branches: ["main", "feature/advanced-dxf-engine", "dxf-large-files-2x", "dxf-stability-no-synthetic-points", "dxf-large-file-performance", "dxf-memory-headroom"]
+  pull_request:
+    branches: ["dxf-stability-no-synthetic-points"]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
