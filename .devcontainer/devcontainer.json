@@ -1,0 +1,6 @@
+{
+  "name": "JADX APK Workbench",
+  "image": "mcr.microsoft.com/devcontainers/java:1-17-bullseye",
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "customizations": {"vscode": {"settings": {"files.autoSave": "afterDelay"}}}
+}
