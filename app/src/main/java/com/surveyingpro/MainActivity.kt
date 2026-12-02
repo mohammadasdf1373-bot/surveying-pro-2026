@@ -927,13 +927,37 @@ class MainActivity : Activity() {
                     // segments are tessellated as arcs instead of straight chords.
                     val rawVertices: List<Triple<Double, Double, Double>> =
                         if (entity.type == "LWPOLYLINE") {
-                            val xs = all(10)
-                            val ys = all(20)
-                            val bulges = all(42)
-                            val z = value(38) ?: 0.0
-                            xs.zip(ys).mapIndexed { index, pair ->
-                                Triple(pair.first, pair.second, bulges.getOrElse(index) { 0.0 })
+                            // LWPOLYLINE group 42 (bulge) is optional per vertex.
+                            // Read it in sequence with its owning 10/20 vertex;
+                            // collecting all 42 values separately shifts bulges
+                            // onto the wrong vertices and creates false arcs/lines.
+                            val raw = mutableListOf<Triple<Double, Double, Double>>()
+                            var currentX: Double? = null
+                            var currentY: Double? = null
+                            var currentBulge = 0.0
+                            fun flushVertex() {
+                                val x = currentX
+                                val y = currentY
+                                if (x != null && y != null) raw.add(Triple(x, y, currentBulge))
                             }
+                            entity.data.forEach { (code, rawValue) ->
+                                when (code) {
+                                    10 -> {
+                                        flushVertex()
+                                        currentX = rawValue.toDoubleOrNull()
+                                        currentY = null
+                                        currentBulge = 0.0
+                                    }
+                                    20 -> if (currentX != null && currentY == null) {
+                                        currentY = rawValue.toDoubleOrNull()
+                                    }
+                                    42 -> if (currentX != null) {
+                                        currentBulge = rawValue.toDoubleOrNull() ?: 0.0
+                                    }
+                                }
+                            }
+                            flushVertex()
+                            raw
                         } else {
                             entity.children.filter { it.type == "VERTEX" }.mapNotNull { child ->
                                 val x = child.data.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull()
