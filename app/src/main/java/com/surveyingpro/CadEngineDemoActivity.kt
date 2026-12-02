@@ -70,7 +70,7 @@ class CadEngineDemoActivity : Activity() {
             .setPositiveButton("بستن", null).show()
     }
 
-    private class DemoCadView(val report: (String) -> Unit) : View(this@CadEngineDemoActivity) {
+    private class DemoCadView(context: android.content.Context, val report: (String) -> Unit) : View(context) {
         enum class Mode { SELECT, PAN, MEASURE }
         private data class CadEntity(val layer: String, val kind: String, val pts: List<Pair<Float, Float>>, val text: String = "")
         private val entities = listOf(
