@@ -1117,7 +1117,7 @@ class MainActivity : Activity() {
                         }
                         if (rawText.isNotBlank()) {
                             val clean = rawText
-                                .replace("\\\\P", "\\n")
+                                .replace("\\P", "\n")
                                 .replace("{", "")
                                 .replace("}", "")
                             val anchor = vertex(x, y, value(30) ?: 0.0)
