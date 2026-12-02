@@ -331,6 +331,12 @@ class MainActivity : Activity() {
             }
         ))
 
+        category("CAD LAB", Color.rgb(35, 115, 145), listOf(
+            "دموی قابلیت‌های CAD" to {
+                startActivity(Intent(this, CadEngineDemoActivity::class.java))
+            }
+        ))
+
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
         plot.onPasteTap = { target -> pasteClipboardAt(target) }
