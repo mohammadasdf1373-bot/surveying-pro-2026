@@ -197,7 +197,7 @@ class CadEngineDemoActivity : Activity() {
                         val ys = data["20"].orEmpty().mapNotNull { it.toFloatOrNull() }
                         val pts = xs.zip(ys)
                         if (pts.size >= 2) {
-                            val closed = (number("70")?.toInt() ?: 0) and 1 == 1
+                            val closed = ((number("70")?.toInt() ?: 0) and 1) == 1
                             imported.add(CadEntity("Survey", "poly", if (closed && pts.first() != pts.last()) pts + pts.first() else pts))
                         }
                     }
