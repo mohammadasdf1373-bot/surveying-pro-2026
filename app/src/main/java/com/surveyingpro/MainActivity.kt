@@ -2193,9 +2193,11 @@ class PlotView(context: Context) : View(context) {
     )
 
     fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
-        surveyPoints = points.toList()
-        finishedLines = lines.map { it.toList() }
-        currentLine = active.toList()
+        // PlotView is updated and drawn on the UI thread; retain the live collections
+        // instead of cloning every point and every polyline on each refresh.
+        surveyPoints = points
+        finishedLines = lines
+        currentLine = active
         designSurface = surface
 
         // Keep the current pan/zoom while incoming points remain visible.
