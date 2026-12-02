@@ -2713,11 +2713,13 @@ class PlotView(context: Context) : View(context) {
     private var longPressRunnable: Runnable? = null
     private var longPressTriggered = false
     private var multiTouchGesture = false
+    // During pinch gestures draw a coarse preview; restore every vertex on release.
+    private var fastZoomGesture = false
 
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean = true
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean { fastZoomGesture = true; return true }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
@@ -3082,7 +3084,8 @@ class PlotView(context: Context) : View(context) {
         // Segment-length labels are expensive: keep them for ordinary drawings,
         // but avoid creating thousands of text backgrounds on dense CAD files.
         val totalLineVertices = finishedLines.sumOf { it.size } + currentLine.size
-        val drawLengths = showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
+        val drawLengths = !fastZoomGesture && showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
+        val renderStride = if (fastZoomGesture) (totalLineVertices / 10000).coerceAtLeast(1) else 1
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
@@ -3096,7 +3099,7 @@ class PlotView(context: Context) : View(context) {
             // Display-only sub-pixel thinning. Original DXF vertices remain
             // untouched for snapping, selection, editing and export.
             val pixelTolerance = if (selected) 0.0f else 0.65f
-            for (index in line.indices) {
+            for (index in line.indices step renderStride) {
                 val v = line[index]
                 val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
                 val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
@@ -3316,9 +3319,15 @@ class PlotView(context: Context) : View(context) {
             }
             canvas.restore()
         }
-        // Red point markers with original point numbers
+        // DXF POINT entities are visual markers only: render tiny dots without
+        // allocating labels, text backgrounds, or heavyweight CAD point symbols.
+        // During pinch, thin the marker pass further for a stable frame rate.
         paint.style = Paint.Style.FILL
+        val pointRenderStride = if (fastZoomGesture) (surveyPoints.size / 5000).coerceAtLeast(1) else 1
+        var renderedPointIndex = 0
         surveyPoints.forEach { point ->
+            val currentPointIndex = renderedPointIndex++
+            if (currentPointIndex % pointRenderStride != 0) return@forEach
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
             val pt = screen(Vertex(e, n))
@@ -3339,6 +3348,14 @@ class PlotView(context: Context) : View(context) {
                     }
                     canvas.restore()
                 }
+                return@forEach
+            }
+            // DXF imported POINTs are deliberately graphics-only on the canvas.
+            // Their source XY remains unchanged; they are not expanded into labels.
+            if (point.id.startsWith("DXF")) {
+                paint.style = Paint.Style.FILL
+                paint.color = point.color
+                canvas.drawCircle(pt.x, pt.y, 2.0f, paint)
                 return@forEach
             }
             // Dense point clouds use compact dots at overview scale. All original
@@ -3527,6 +3544,7 @@ class PlotView(context: Context) : View(context) {
                 longPressRunnable = null
                 pointerX = event.x
                 pointerY = event.y
+                fastZoomGesture = false
                 if (multiTouchGesture) {
                     multiTouchGesture = false
                     longPressTriggered = false
@@ -3638,6 +3656,7 @@ class PlotView(context: Context) : View(context) {
                 longPressRunnable = null
                 longPressTriggered = false
                 multiTouchGesture = false
+                fastZoomGesture = false
                 boxSelecting = false
                 snapPreview = null
                 snapKind = ""
