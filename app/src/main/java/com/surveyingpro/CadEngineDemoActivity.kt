@@ -54,7 +54,8 @@ class CadEngineDemoActivity : Activity() {
                 setOnClickListener { action() }
             }, LinearLayout.LayoutParams(-2, 44).apply { setMargins(3, 2, 3, 2) })
         }
-        tool("فایل") { showFileMenu() }\n        tool("انتخاب") { cadView.setMode(DemoCadView.Mode.SELECT) }
+        tool("فایل") { showFileMenu() }
+        tool("انتخاب") { cadView.setMode(DemoCadView.Mode.SELECT) }
         tool("جابجایی نقشه") { cadView.setMode(DemoCadView.Mode.PAN) }
         tool("اندازه‌گیری") { cadView.setMode(DemoCadView.Mode.MEASURE) }
         tool("لایه‌ها") { showLayers() }
@@ -118,7 +119,9 @@ class CadEngineDemoActivity : Activity() {
             .setPositiveButton("بستن", null).show()
     }
 
-    companion object { private const val REQUEST_OPEN_CAD_FILE = 4107 }\n\n    private class DemoCadView(context: android.content.Context, val report: (String) -> Unit) : View(context) {
+    companion object { private const val REQUEST_OPEN_CAD_FILE = 4107 }
+
+    private class DemoCadView(context: android.content.Context, val report: (String) -> Unit) : View(context) {
         enum class Mode { SELECT, PAN, MEASURE }
         private data class CadEntity(val layer: String, val kind: String, val pts: List<Pair<Float, Float>>, val text: String = "")
         private val entities = mutableListOf(
