@@ -1101,9 +1101,36 @@ class MainActivity : Activity() {
                         if (splineLine.size >= 2) importedLines.add(splineLine)
                     }
                 }
-                // Diagnostic DXF mode: skip TEXT/MTEXT/ATTRIB entirely.
-                // No text objects are parsed, stored, or rendered in this test build.
-                "TEXT", "MTEXT", "ATTRIB" -> { /* intentionally ignored for crash isolation */ }
+                // Keep CAD annotations in their own collection. They must never be
+                // converted into survey points: doing so pollutes point counts, snapping,
+                // GSI exports and survey calculations. This also restores the text carried
+                // by anonymous DIMENSION blocks.
+                "TEXT", "MTEXT", "ATTRIB" -> {
+                    val x = value(10)
+                    val y = value(20)
+                    if (x != null && y != null) {
+                        val rawText = if (entity.type == "MTEXT") {
+                            entity.data.filter { it.first == 3 || it.first == 1 }
+                                .joinToString("") { it.second }
+                        } else {
+                            entity.data.firstOrNull { it.first == 1 }?.second.orEmpty()
+                        }
+                        if (rawText.isNotBlank()) {
+                            val clean = rawText
+                                .replace("\\P", "\n")
+                                .replace("{", "")
+                                .replace("}", "")
+                            val anchor = vertex(x, y, value(30) ?: 0.0)
+                            val blockScale = if (depth == 0) 1.0 else hypot(transform.a, transform.b)
+                            val blockRotation = if (depth == 0) 0.0 else Math.toDegrees(atan2(transform.b, transform.a))
+                            val height = ((value(40) ?: 2.5) * blockScale).coerceAtLeast(0.01)
+                            val rotation = (value(50) ?: 0.0) + blockRotation
+                            importedTextLabels.add(
+                                DxfTextLabel(anchor.e, anchor.n, height, rotation, clean, entityColor())
+                            )
+                        }
+                    }
+                }
                 "DIMENSION" -> {
                     // Prefer the anonymous dimension block: it contains the
                     // actual dimension line, extension lines, arrowheads and text.
