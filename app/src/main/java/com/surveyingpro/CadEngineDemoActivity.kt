@@ -78,9 +78,9 @@ class CadEngineDemoActivity : Activity() {
             CadEntity("Boundary", "poly", listOf(-95f,-85f, 80f,-85f, 115f,95f,-70f,115f,-95f,-85f).chunked(2).map { it[0] to it[1] }),
             CadEntity("Survey", "line", listOf(-120f,0f, 110f,0f).chunked(2).map { it[0] to it[1] }),
             CadEntity("Survey", "line", listOf(0f,-120f, 0f,120f).chunked(2).map { it[0] to it[1] }),
-            CadEntity("Blocks", "block", listOf(25f,30f, 65f,70f)),
-            CadEntity("Blocks", "circle", listOf(-45f,35f, 18f,0f)),
-            CadEntity("Annotations", "text", listOf(-145f,135f), "CAD / SURVEY DEMO")
+            CadEntity("Blocks", "block", listOf(25f,30f, 65f,70f).chunked(2).map { it[0] to it[1] }),
+            CadEntity("Blocks", "circle", listOf(-45f,35f, 18f,0f).chunked(2).map { it[0] to it[1] }),
+            CadEntity("Annotations", "text", listOf(-145f,135f).chunked(2).map { it[0] to it[1] }, "CAD / SURVEY DEMO")
         )
         private val visible = mutableMapOf("Survey" to true, "Road" to true, "Boundary" to true, "Blocks" to true, "Annotations" to true)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
