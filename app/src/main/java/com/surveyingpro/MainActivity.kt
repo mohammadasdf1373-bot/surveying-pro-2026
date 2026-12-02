@@ -2723,7 +2723,9 @@ class PlotView(context: Context) : View(context) {
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.0001f, 100_000_000f)
+                val safeScale = 1_000_000f
+                val maxSafeZoom = (safeScale / baseScale.coerceAtLeast(1e-9f)).coerceIn(1f, 100_000_000f)
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.0001f, maxSafeZoom)
                 val factor = zoom / oldZoom
                 panX = detector.focusX - (detector.focusX - panX) * factor
                 panY = detector.focusY - (detector.focusY - panY) * factor
@@ -2901,6 +2903,8 @@ class PlotView(context: Context) : View(context) {
         }
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
+        canvas.save()
+        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         dxfCurves.forEach { curve ->
             for (step in 0..16) {
                 val angle = curve.startAngle + (curve.endAngle - curve.startAngle) * step / 16.0
@@ -3085,49 +3089,79 @@ class PlotView(context: Context) : View(context) {
         // but avoid creating thousands of text backgrounds on dense CAD files.
         val totalLineVertices = finishedLines.sumOf { it.size } + currentLine.size
         val drawLengths = !fastZoomGesture && showSegmentLengths && finishedLines.size <= 1500 && totalLineVertices <= 12000
-        val renderStride = if (fastZoomGesture) (totalLineVertices / 10000).coerceAtLeast(1) else 1
+        // Bound per-frame path construction for very large CAD drawings. During
+        // pinch, use a coarser preview; after release restore up to 120k vertices.
+        val renderStride = if (fastZoomGesture) (totalLineVertices / 12000).coerceAtLeast(1)
+            else (totalLineVertices / 120000).coerceAtLeast(1)
         fun appendVisibleLine(line: List<Vertex>, selected: Boolean) {
             if (line.size < 2) return
             val path = if (selected) selectedPath else pathsByColor.getOrPut(line[0].color) { Path() }
-            var previousX = 0f
-            var previousY = 0f
-            var hasPrevious = false
             var anchorX = 0f
             var anchorY = 0f
             var anchorVertex: Vertex? = null
+            var hasAnchor = false
             val scale = baseScale * zoom
-            // Display-only sub-pixel thinning. Original DXF vertices remain
-            // untouched for snapping, selection, editing and export.
             val pixelTolerance = if (selected) 0.0f else 0.65f
+            // Clip each candidate segment to the viewport before adding it to
+            // Path. This prevents enormous off-screen coordinates at deep zoom
+            // from overflowing native Canvas/GPU path processing.
+            fun clipAndAppend(x0: Float, y0: Float, x1: Float, y1: Float): Boolean {
+                if (!x0.isFinite() || !y0.isFinite() || !x1.isFinite() || !y1.isFinite()) return false
+                val dx = x1 - x0
+                val dy = y1 - y0
+                var t0 = 0f
+                var t1 = 1f
+                val p = floatArrayOf(-dx, dx, -dy, dy)
+                val q = floatArrayOf(x0 - leftEdge, rightEdge - x0, y0 - topEdge, bottomEdge - y0)
+                for (k in 0..3) {
+                    if (abs(p[k]) < 1e-12f) {
+                        if (q[k] < 0f) return false
+                    } else {
+                        val r = q[k] / p[k]
+                        if (p[k] < 0f) { if (r > t1) return false; if (r > t0) t0 = r }
+                        else { if (r < t0) return false; if (r < t1) t1 = r }
+                    }
+                }
+                if (t0 > t1) return false
+                val sx = (x0 + t0 * dx).coerceIn(leftEdge, rightEdge)
+                val sy = (y0 + t0 * dy).coerceIn(topEdge, bottomEdge)
+                val ex = (x0 + t1 * dx).coerceIn(leftEdge, rightEdge)
+                val ey = (y0 + t1 * dy).coerceIn(topEdge, bottomEdge)
+                path.moveTo(sx, sy)
+                path.lineTo(ex, ey)
+                return true
+            }
+            var previousIndex = -1
             for (index in line.indices step renderStride) {
                 val v = line[index]
                 val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
                 val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
-                if (!hasPrevious) {
-                    previousX = x; previousY = y
-                    anchorX = x; anchorY = y
-                    anchorVertex = v
-                    hasPrevious = true
+                if (!hasAnchor) {
+                    anchorX = x; anchorY = y; anchorVertex = v
+                    hasAnchor = true
+                    previousIndex = index
                     continue
                 }
-                val lastVertex = index == line.lastIndex
+                val lastVertex = index + renderStride >= line.size
                 val pixelDistance = hypot(x - anchorX, y - anchorY)
-                val shouldEmit = pixelTolerance == 0.0f || pixelDistance >= pixelTolerance || lastVertex
-                if (shouldEmit) {
-                    val visible = max(anchorX, x) >= leftEdge && min(anchorX, x) <= rightEdge &&
-                        max(anchorY, y) >= topEdge && min(anchorY, y) <= bottomEdge
-                    if (visible) {
-                        path.moveTo(anchorX, anchorY)
-                        path.lineTo(x, y)
-                        if (drawLengths) {
-                            val length = hypot(v.e - anchorVertex!!.e, v.n - anchorVertex.n)
-                            drawMapLabel(canvas, "${fmt(length)} m", (anchorX+x)/2f+5f, (anchorY+y)/2f-8f)
-                        }
+                if (pixelTolerance == 0.0f || pixelDistance >= pixelTolerance || lastVertex) {
+                    val clipped = clipAndAppend(anchorX, anchorY, x, y)
+                    if (clipped && drawLengths && anchorVertex != null) {
+                        val length = hypot(v.e - anchorVertex!!.e, v.n - anchorVertex.n)
+                        drawMapLabel(canvas, "${fmt(length)} m", (anchorX+x)/2f+5f, (anchorY+y)/2f-8f)
                     }
                     anchorX = x; anchorY = y
                     anchorVertex = v
+                    previousIndex = index
                 }
-                previousX = x; previousY = y
+            }
+            // Ensure the exact final vertex is represented even when stride
+            // does not land on the last index.
+            if (hasAnchor && previousIndex != line.lastIndex) {
+                val v = line.last()
+                val x = width / 2f + ((v.e - centerE) * scale).toFloat() + panX
+                val y = height / 2f - ((v.n - centerN) * scale).toFloat() + panY
+                clipAndAppend(anchorX, anchorY, x, y)
             }
         }
         finishedLines.forEachIndexed { index, line ->
@@ -3160,6 +3194,7 @@ class PlotView(context: Context) : View(context) {
             canvas.drawPath(selectedPath, paint)
             paint.pathEffect = null
         }
+        canvas.restore()
 
         // Live polyline segment: visible before pressing Break/Finish.
         val polylineStart = currentLine.lastOrNull()
