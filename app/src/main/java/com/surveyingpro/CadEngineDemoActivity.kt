@@ -211,6 +211,7 @@ class CadEngineDemoActivity : Activity() {
                             imported.add(CadEntity("Annotations", "text", listOf(x to y), label))
                     }
                 }
+                p++
                 while (p < pairs.size && pairs[p].first != "0") p++
             }
             entities.addAll(imported)
