@@ -179,7 +179,13 @@ class MainActivity : Activity() {
             }
             visibility = View.GONE
         }
-        root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
+        val toolsScroll = ScrollView(this).apply {
+            isFillViewport = false
+            visibility = View.GONE
+            addView(toolsPanel)
+        }
+        root.addView(toolsScroll, LinearLayout.LayoutParams(-1, dp(230)))
+        val cadLabGroups = mutableListOf<Pair<String, List<Pair<String, () -> Unit>>>>()
 
         fun toolGroup(title: String, actions: List<Pair<String, () -> Unit>>) {
             val active = toolsPanel.tag == title
@@ -220,17 +226,8 @@ class MainActivity : Activity() {
             }
         }
         fun category(title: String, color: Int, actions: List<Pair<String, () -> Unit>>) {
-            categoryRow.addView(Button(this).apply {
-                text = title
-                textSize = 12f
-                isAllCaps = false
-                minHeight = dp(44)
-                setTextColor(Color.WHITE)
-                backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-                setOnClickListener { toolGroup(title, actions) }
-            }, LinearLayout.LayoutParams(dp(92), dp(44)).apply {
-                setMargins(dp(3), 0, dp(3), 0)
-            })
+            // Keep every original tool group and callback intact; CAD LAB is their single container.
+            cadLabGroups.add(title to actions)
         }
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
@@ -336,6 +333,56 @@ class MainActivity : Activity() {
                 startActivity(Intent(this, CadEngineDemoActivity::class.java))
             }
         ))
+
+        categoryRow.addView(Button(this).apply {
+            text = "CAD LAB"
+            textSize = 13f
+            isAllCaps = false
+            minHeight = dp(44)
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(35, 115, 145))
+            setOnClickListener {
+                if (toolsScroll.visibility == View.VISIBLE) {
+                    toolsScroll.visibility = View.GONE
+                } else {
+                    toolsPanel.removeAllViews()
+                    cadLabGroups.forEach { section ->
+                        val heading = TextView(this@MainActivity).apply {
+                            text = section.first
+                            setTextColor(Color.rgb(0, 210, 190))
+                            textSize = 13f
+                            typeface = Typeface.DEFAULT_BOLD
+                            setPadding(dp(5), dp(8), dp(5), dp(5))
+                        }
+                        toolsPanel.addView(heading)
+                        section.second.chunked(3).forEach { group ->
+                            val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                            group.forEach { item ->
+                                row.addView(Button(this@MainActivity).apply {
+                                    text = item.first
+                                    textSize = 11f
+                                    isAllCaps = false
+                                    minHeight = dp(42)
+                                    setTextColor(Color.WHITE)
+                                    backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(34, 91, 126))
+                                    setOnClickListener { item.second.invoke() }
+                                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                                    setMargins(dp(3), dp(2), dp(3), dp(2))
+                                })
+                            }
+                            repeat(3 - group.size) {
+                                row.addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(44), 1f))
+                            }
+                            toolsPanel.addView(row)
+                        }
+                    }
+                    toolsPanel.visibility = View.VISIBLE
+                    toolsScroll.visibility = View.VISIBLE
+                }
+            }
+        }, LinearLayout.LayoutParams(dp(112), dp(44)).apply {
+            setMargins(dp(3), 0, dp(3), 0)
+        })
 
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
