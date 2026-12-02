@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
@@ -52,7 +54,7 @@ class CadEngineDemoActivity : Activity() {
                 setOnClickListener { action() }
             }, LinearLayout.LayoutParams(-2, 44).apply { setMargins(3, 2, 3, 2) })
         }
-        tool("انتخاب") { cadView.setMode(DemoCadView.Mode.SELECT) }
+        tool("فایل") { showFileMenu() }\n        tool("انتخاب") { cadView.setMode(DemoCadView.Mode.SELECT) }
         tool("جابجایی نقشه") { cadView.setMode(DemoCadView.Mode.PAN) }
         tool("اندازه‌گیری") { cadView.setMode(DemoCadView.Mode.MEASURE) }
         tool("لایه‌ها") { showLayers() }
@@ -60,6 +62,52 @@ class CadEngineDemoActivity : Activity() {
         tool("پاک‌کردن انتخاب") { cadView.clearSelection() }
         tool("بازگشت") { finish() }
         setContentView(root)
+    }
+
+    private fun showFileMenu() {
+        AlertDialog.Builder(this)
+            .setTitle("مدیریت نقشه")
+            .setItems(arrayOf("افزودن فایل نقشه (DXF)", "نقشه جدید")) { _, which ->
+                when (which) {
+                    0 -> {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/dxf", "application/octet-stream", "text/plain"))
+                        }
+                        startActivityForResult(intent, REQUEST_OPEN_CAD_FILE)
+                    }
+                    1 -> AlertDialog.Builder(this)
+                        .setTitle("ایجاد نقشه جدید")
+                        .setMessage("تمام عارضه‌های نقشه فعلی پاک می‌شوند. این کار قابل بازگشت نیست. ادامه می‌دهید؟")
+                        .setNegativeButton("انصراف", null)
+                        .setPositiveButton("ایجاد نقشه") { _, _ -> cadView.newMap(); info.text = "نقشه جدید ایجاد شد؛ صفحه ترسیم خالی است." }
+                        .show()
+                }
+            }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
+    @Deprecated("Deprecated in Android API, retained for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_OPEN_CAD_FILE && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            Thread {
+                try {
+                    val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: throw IllegalStateException("امکان خواندن فایل وجود ندارد")
+                    val imported = cadView.importDxf(content)
+                    runOnUiThread {
+                        cadView.fit()
+                        info.text = if (imported > 0) "$imported عارضه از فایل وارد شد." else "عارضه قابل پشتیبانی در فایل پیدا نشد؛ فعلاً LINE، LWPOLYLINE، CIRCLE و TEXT پشتیبانی می‌شوند."
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread { info.text = "خطا در خواندن فایل: ${e.message ?: "نامشخص"}" }
+                }
+            }.start()
+        }
     }
 
     private fun showLayers() {
@@ -70,10 +118,10 @@ class CadEngineDemoActivity : Activity() {
             .setPositiveButton("بستن", null).show()
     }
 
-    private class DemoCadView(context: android.content.Context, val report: (String) -> Unit) : View(context) {
+    companion object { private const val REQUEST_OPEN_CAD_FILE = 4107 }\n\n    private class DemoCadView(context: android.content.Context, val report: (String) -> Unit) : View(context) {
         enum class Mode { SELECT, PAN, MEASURE }
         private data class CadEntity(val layer: String, val kind: String, val pts: List<Pair<Float, Float>>, val text: String = "")
-        private val entities = listOf(
+        private val entities = mutableListOf(
             CadEntity("Road", "poly", listOf(-150f,-25f, 150f,-25f, 150f,25f,-150f,25f,-150f,-25f).chunked(2).map { it[0] to it[1] }),
             CadEntity("Boundary", "poly", listOf(-95f,-85f, 80f,-85f, 115f,95f,-70f,115f,-95f,-85f).chunked(2).map { it[0] to it[1] }),
             CadEntity("Survey", "line", listOf(-120f,0f, 110f,0f).chunked(2).map { it[0] to it[1] }),
@@ -99,6 +147,76 @@ class CadEngineDemoActivity : Activity() {
                 invalidate(); return true
             }
         })
+
+        fun newMap() {
+            entities.clear()
+            selected = -1
+            measureStart = null
+            scale = 2.2f
+            tx = 0f
+            ty = 0f
+            invalidate()
+            report("نقشه جدید ایجاد شد؛ تمام عارضه‌های نقشه قبلی پاک شدند.")
+        }
+
+        fun importDxf(source: String): Int {
+            val lines = source.lineSequence().map { it.trim() }.toList()
+            if (lines.size < 2) return 0
+            val pairs = mutableListOf<Pair<String, String>>()
+            var i = 0
+            while (i + 1 < lines.size) {
+                pairs.add(lines[i] to lines[i + 1])
+                i += 2
+            }
+            fun values(start: Int): Map<String, MutableList<String>> {
+                val result = mutableMapOf<String, MutableList<String>>()
+                var p = start
+                while (p < pairs.size && pairs[p].first != "0") {
+                    result.getOrPut(pairs[p].first) { mutableListOf() }.add(pairs[p].second)
+                    p++
+                }
+                return result
+            }
+            val imported = mutableListOf<CadEntity>()
+            var p = 0
+            while (p < pairs.size) {
+                if (pairs[p].first != "0") { p++; continue }
+                val type = pairs[p].second.uppercase()
+                val data = values(p + 1)
+                fun number(code: String, index: Int = 0) = data[code]?.getOrNull(index)?.toFloatOrNull()
+                when (type) {
+                    "LINE" -> {
+                        val x1 = number("10"); val y1 = number("20"); val x2 = number("11"); val y2 = number("21")
+                        if (x1 != null && y1 != null && x2 != null && y2 != null)
+                            imported.add(CadEntity("Survey", "line", listOf(x1 to y1, x2 to y2)))
+                    }
+                    "LWPOLYLINE" -> {
+                        val xs = data["10"].orEmpty().mapNotNull { it.toFloatOrNull() }
+                        val ys = data["20"].orEmpty().mapNotNull { it.toFloatOrNull() }
+                        val pts = xs.zip(ys)
+                        if (pts.size >= 2) {
+                            val closed = (number("70")?.toInt() ?: 0) and 1 == 1
+                            imported.add(CadEntity("Survey", "poly", if (closed && pts.first() != pts.last()) pts + pts.first() else pts))
+                        }
+                    }
+                    "CIRCLE" -> {
+                        val x = number("10"); val y = number("20"); val r = number("40")
+                        if (x != null && y != null && r != null && r > 0f)
+                            imported.add(CadEntity("Survey", "circle", listOf(x to y, r to 0f)))
+                    }
+                    "TEXT", "MTEXT" -> {
+                        val x = number("10"); val y = number("20")
+                        val label = data["1"]?.firstOrNull()
+                        if (x != null && y != null && !label.isNullOrBlank())
+                            imported.add(CadEntity("Annotations", "text", listOf(x to y), label))
+                    }
+                }
+                while (p < pairs.size && pairs[p].first != "0") p++
+            }
+            entities.addAll(imported)
+            invalidate()
+            return imported.size
+        }
 
         fun setMode(value: Mode) { mode = value; report("حالت ${if (value == Mode.MEASURE) "اندازه‌گیری" else if (value == Mode.SELECT) "انتخاب" else "جابجایی"} فعال است."); invalidate() }
         fun layerVisibility() = arrayOf("Survey", "Road", "Boundary", "Blocks", "Annotations").map { visible[it] == true }.toBooleanArray()
