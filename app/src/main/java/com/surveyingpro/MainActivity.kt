@@ -764,8 +764,8 @@ class MainActivity : Activity() {
             while (true) {
                 val codeLine = reader.readLine() ?: break
                 val valueLine = reader.readLine() ?: break
-                val code = codeLine.trim().toIntOrNull() ?: continue
-                val value = valueLine.trim()
+                val code = codeLine.trim().trimStart('\uFEFF').toIntOrNull() ?: continue
+                val value = valueLine.trim().trimStart('\uFEFF')
                 pairCount++
                 if (code == 0 && value.equals("SECTION", true)) {
                     val nextCode = reader.readLine()?.trim()?.toIntOrNull()
@@ -800,7 +800,6 @@ class MainActivity : Activity() {
                 a*child.tx + c*child.ty + tx, b*child.tx + d*child.ty + ty
             )
         }
-        var i = 0
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
             val result = mutableListOf<DxfEntity>()
             var at = 0
