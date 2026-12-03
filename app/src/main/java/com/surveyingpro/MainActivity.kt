@@ -738,7 +738,7 @@ class MainActivity : Activity() {
                     status.text = "خطا در ورود DXF: ${e.message ?: "فایل قابل‌خواندن نیست"}"
                 }
             } finally {
-                dxfImportInProgress = false
+                runOnUiThread { dxfImportInProgress = false }
             }
         }
     }
