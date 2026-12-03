@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     private val drawings = mutableListOf<DrawingDocument>()
     private var activeDrawingId: String = ""
     private var loadingDrawing = false
+    @Volatile private var dxfImportInProgress = false
     private val lines = mutableListOf<MutableList<Vertex>>()
     // Selected points and complete polylines that move together during ALIGN.
     private val alignmentGroupIndices = mutableSetOf<Int>()
@@ -720,21 +721,76 @@ class MainActivity : Activity() {
         startActivityForResult(intent, PICK_DXF)
     }
 
-    private fun importDxf(uri: Uri) {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw Exception("فایل DXF خوانده نشد.")
-        if (bytes.size < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-        val utf = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-        val source = if (utf.count { it == '\uFFFD' } > 3) String(bytes, java.nio.charset.Charset.forName("windows-1256")) else utf
-        val rows = source.replace("\r", "").lines()
-        val pairs = mutableListOf<Pair<Int, String>>()
-        var i = 0
-        while (i + 1 < rows.size) {
-            val code = rows[i].trim().toIntOrNull()
-            if (code != null) pairs.add(code to rows[i + 1].trim())
-            i += 2
+    // DXF parsing can be expensive for 50–60 MB drawings. Keep file I/O and
+    // entity expansion off the UI thread; only publish parsed geometry on UI.
+    private fun importDxfAsync(uri: Uri) {
+        if (dxfImportInProgress) {
+            status.text = "یک فایل DXF در حال پردازش است؛ لطفاً صبر کنید."
+            return
         }
-        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
+        dxfImportInProgress = true
+        status.text = "در حال خواندن و پردازش DXF در پس‌زمینه..."
+        thread(name = "DXF-Import") {
+            try {
+                importDxf(uri)
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "خطا در ورود DXF: ${e.message ?: "فایل قابل‌خواندن نیست"}"
+                }
+            } finally {
+                runOnUiThread { dxfImportInProgress = false }
+            }
+        }
+    }
+
+    private fun importDxf(uri: Uri) {
+        // Read DXF as a stream. The old implementation duplicated a large file
+        // into byte[], String, line list, pair list and section lists at once.
+        val input = contentResolver.openInputStream(uri)
+            ?: throw Exception("فایل DXF خوانده نشد.")
+        val buffered = java.io.BufferedInputStream(input)
+        buffered.mark(8192)
+        val sample = ByteArray(8192)
+        val sampleSize = buffered.read(sample).coerceAtLeast(0)
+        buffered.reset()
+        val sampleText = String(sample, 0, sampleSize, Charsets.UTF_8)
+        val charset = if (sampleText.count { it == '\uFFFD' } > 3)
+            java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
+        val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
+        var sectionName = ""
+        var inSection = false
+        var pairCount = 0
+        buffered.bufferedReader(charset).use { reader ->
+            while (true) {
+                val codeLine = reader.readLine() ?: break
+                val valueLine = reader.readLine() ?: break
+                val code = codeLine.trim().trimStart('\uFEFF').toIntOrNull() ?: continue
+                val value = valueLine.trim().trimStart('\uFEFF')
+                pairCount++
+                if (code == 0 && value.equals("SECTION", true)) {
+                    val nextCode = reader.readLine()?.trim()?.toIntOrNull()
+                    val nextValue = reader.readLine()?.trim()
+                    sectionName = if (nextCode == 2) nextValue.orEmpty().uppercase(Locale.US) else ""
+                    inSection = true
+                    if (sectionName == "BLOCKS" || sectionName == "ENTITIES") {
+                        sections.getOrPut(sectionName) { mutableListOf() }
+                    }
+                    continue
+                }
+                if (code == 0 && value.equals("ENDSEC", true)) {
+                    inSection = false
+                    sectionName = ""
+                    continue
+                }
+                // This importer currently consumes only BLOCKS and ENTITIES.
+                if (inSection && (sectionName == "BLOCKS" || sectionName == "ENTITIES")) {
+                    sections.getOrPut(sectionName) { mutableListOf() }.add(code to value)
+                }
+            }
+        }
+        if (pairCount == 0 || sections["ENTITIES"].isNullOrEmpty()) {
+            throw Exception("ساختار DXF معتبر نیست یا بخش ENTITIES خالی است.")
+        }
         data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
             fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
@@ -743,21 +799,6 @@ class MainActivity : Activity() {
                 a*child.c + c*child.d, b*child.c + d*child.d,
                 a*child.tx + c*child.ty + tx, b*child.tx + d*child.ty + ty
             )
-        }
-        val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
-        var sectionName = ""
-        var inSection = false
-        i = 0
-        while (i < pairs.size) {
-            val p = pairs[i]
-            if (p.first == 0 && p.second.equals("SECTION", true)) {
-                sectionName = if (i + 1 < pairs.size && pairs[i+1].first == 2) pairs[i+1].second.uppercase(Locale.US) else ""
-                sections.getOrPut(sectionName) { mutableListOf() }
-                inSection = true; i += 2; continue
-            }
-            if (p.first == 0 && p.second.equals("ENDSEC", true)) { inSection = false; sectionName = ""; i++; continue }
-            if (inSection) sections.getOrPut(sectionName) { mutableListOf() }.add(p)
-            i++
         }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
             val result = mutableListOf<DxfEntity>()
@@ -890,12 +931,15 @@ class MainActivity : Activity() {
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
-        points.addAll(importedPoints)
-        lines.addAll(importedLines)
-        persistPoints()
-        refresh()
-        plot.resetView()
-        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        runOnUiThread {
+            points.addAll(importedPoints)
+            lines.addAll(importedLines)
+            persistPoints()
+            refresh()
+            // Preserve the user's current viewport; explicit Zoom Extents remains
+            // available through resetView/fitToDataPublic.
+            status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        }
     }
 
     private var gpsWebView: WebView? = null
@@ -1031,7 +1075,7 @@ class MainActivity : Activity() {
         try {
             when (requestCode) {
                 PICK_GSI -> importGsi(uri)
-                PICK_DXF -> importDxf(uri)
+                PICK_DXF -> importDxfAsync(uri)
                 SAVE_CSV -> writeUri(uri, makeCsv())
                 SAVE_DXF -> writeUri(uri, makeDxf())
             }
@@ -2165,23 +2209,9 @@ class PlotView(context: Context) : View(context) {
         currentLine = active.toList()
         designSurface = surface
 
-        // Keep the current pan/zoom while incoming points remain visible.
-        // If a newly received point falls outside the current CAD viewport,
-        // refit all data so the point is actually drawn instead of being off-screen.
-        val latest = surveyPoints.lastOrNull()
-        val latestVisible = if (latest == null || !initialized || width <= 0 || height <= 0) {
-            false
-        } else {
-            val e = latest.e.toDoubleOrNull()
-            val n = latest.n.toDoubleOrNull()
-            if (e == null || n == null) false else {
-                val p = screen(Vertex(e, n))
-                p.x >= 24f && p.x <= width - 24f && p.y >= 24f && p.y <= height - 24f
-            }
-        }
-        if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
-            fitToData()
-        }
+        // Never steal the user's viewport when a new survey point arrives.
+        // Initial fitting happens once; explicit reset/Zoom Extents performs a refit.
+        if (!initialized) fitToData()
         invalidate()
     }
 
@@ -2221,10 +2251,25 @@ class PlotView(context: Context) : View(context) {
 
         if (coords.isEmpty() || width <= 0 || height <= 0) return
 
-        val minE = coords.minOf { it.e }
-        val maxE = coords.maxOf { it.e }
-        val minN = coords.minOf { it.n }
-        val maxN = coords.maxOf { it.n }
+        // Robust initial extent: a handful of stray kilometre-scale coordinates
+        // must not shrink the working drawing to a dot. Geometry is NOT deleted;
+        // this only chooses the initial camera bounds. Full extents can be requested.
+        fun median(values: List<Double>): Double {
+            val sorted = values.sorted()
+            val mid = sorted.size / 2
+            return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) / 2.0 else sorted[mid]
+        }
+        val medE = median(coords.map { it.e })
+        val medN = median(coords.map { it.n })
+        val madE = median(coords.map { abs(it.e - medE) }).coerceAtLeast(0.5)
+        val madN = median(coords.map { abs(it.n - medN) }).coerceAtLeast(0.5)
+        val visibleCoords = coords.filter {
+            abs(it.e - medE) <= madE * 12.0 && abs(it.n - medN) <= madN * 12.0
+        }.let { if (it.size >= 2) it else coords }
+        val minE = visibleCoords.minOf { it.e }
+        val maxE = visibleCoords.maxOf { it.e }
+        val minN = visibleCoords.minOf { it.n }
+        val maxN = visibleCoords.maxOf { it.n }
         centerE = (minE + maxE) / 2.0
         centerN = (minN + maxN) / 2.0
 
@@ -2809,15 +2854,12 @@ class PlotView(context: Context) : View(context) {
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
         data class Candidate(val vertex: Vertex, val kind: String)
         val candidates = mutableListOf<Candidate>()
+        // The pointer's world coordinate is constant for this snap query.
+        val cursorWorld = world(x, y)
         surveyPoints.forEach { p ->
             val e = p.e.toDoubleOrNull() ?: return@forEach
             val n = p.n.toDoubleOrNull() ?: return@forEach
             candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
-        }
-        surveyPoints.forEach { point ->
-            val e = point.e.toDoubleOrNull() ?: return@forEach
-            val n = point.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
         }
         val allLines = finishedLines + listOf(currentLine)
         allLines.forEach { line ->
@@ -2829,7 +2871,7 @@ class PlotView(context: Context) : View(context) {
                 val dx=b.e-a.e; val dy=b.n-a.n
                 val len2=dx*dx+dy*dy
                 if (len2 > 1e-18) {
-                    val raw=((world(x,y).e-a.e)*dx+(world(x,y).n-a.n)*dy)/len2
+                    val raw=((cursorWorld.e-a.e)*dx+(cursorWorld.n-a.n)*dy)/len2
                     val t=raw.coerceIn(0.0,1.0)
                     candidates.add(Candidate(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)), "NEAR"))
                 }
@@ -2844,9 +2886,23 @@ class PlotView(context: Context) : View(context) {
             if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
             return Vertex(a.e+t*rx,a.n+t*ry,a.h+t*(b.h-a.h))
         }
-        val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
-        for (i in segments.indices) for (j in i+1 until segments.size) {
-            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)
+        val snapRadius = dpLocal(42f)
+        // Only test intersections between segments whose screen bounds are near
+        // the cursor. This avoids the previous all-segments O(n²) scan on huge DXFs.
+        val nearbySegments = allLines.flatMap { line ->
+            (0 until line.size - 1).mapNotNull { index ->
+                val a = line[index]; val b = line[index + 1]
+                val sa = screen(a); val sb = screen(b)
+                val near = max(sa.x, sb.x) >= x - snapRadius &&
+                    min(sa.x, sb.x) <= x + snapRadius &&
+                    max(sa.y, sb.y) >= y - snapRadius &&
+                    min(sa.y, sb.y) <= y + snapRadius
+                if (near) a to b else null
+            }
+        }
+        for (i in nearbySegments.indices) for (j in i + 1 until nearbySegments.size) {
+            intersection(nearbySegments[i].first, nearbySegments[i].second,
+                nearbySegments[j].first, nearbySegments[j].second)
                 ?.let { candidates.add(Candidate(it, "INT")) }
         }
         val best = candidates.mapNotNull { candidate ->
