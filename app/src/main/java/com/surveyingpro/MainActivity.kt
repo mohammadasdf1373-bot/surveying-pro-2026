@@ -179,7 +179,13 @@ class MainActivity : Activity() {
             }
             visibility = View.GONE
         }
-        root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
+        val toolsScroll = ScrollView(this).apply {
+            isFillViewport = false
+            visibility = View.GONE
+            addView(toolsPanel)
+        }
+        root.addView(toolsScroll, LinearLayout.LayoutParams(-1, dp(230)))
+        val cadLabGroups = mutableListOf<Pair<String, List<Pair<String, () -> Unit>>>>()
 
         fun toolGroup(title: String, actions: List<Pair<String, () -> Unit>>) {
             val active = toolsPanel.tag == title
@@ -220,17 +226,8 @@ class MainActivity : Activity() {
             }
         }
         fun category(title: String, color: Int, actions: List<Pair<String, () -> Unit>>) {
-            categoryRow.addView(Button(this).apply {
-                text = title
-                textSize = 12f
-                isAllCaps = false
-                minHeight = dp(44)
-                setTextColor(Color.WHITE)
-                backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-                setOnClickListener { toolGroup(title, actions) }
-            }, LinearLayout.LayoutParams(dp(92), dp(44)).apply {
-                setMargins(dp(3), 0, dp(3), 0)
-            })
+            // Keep every original tool group and callback intact; CAD LAB is their single container.
+            cadLabGroups.add(title to actions)
         }
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
@@ -330,6 +327,62 @@ class MainActivity : Activity() {
                 status.text = "گروه ALIGN لغو شد؛ مختصات هیچ عارضه‌ای تغییر نکرد."
             }
         ))
+
+        category("CAD LAB", Color.rgb(35, 115, 145), listOf(
+            "دموی قابلیت‌های CAD" to {
+                startActivity(Intent(this, CadEngineDemoActivity::class.java))
+            }
+        ))
+
+        categoryRow.addView(Button(this).apply {
+            text = "CAD LAB"
+            textSize = 13f
+            isAllCaps = false
+            minHeight = dp(44)
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(35, 115, 145))
+            setOnClickListener {
+                if (toolsScroll.visibility == View.VISIBLE) {
+                    toolsScroll.visibility = View.GONE
+                } else {
+                    toolsPanel.removeAllViews()
+                    cadLabGroups.forEach { section ->
+                        val heading = TextView(this@MainActivity).apply {
+                            text = section.first
+                            setTextColor(Color.rgb(0, 210, 190))
+                            textSize = 13f
+                            typeface = Typeface.DEFAULT_BOLD
+                            setPadding(dp(5), dp(8), dp(5), dp(5))
+                        }
+                        toolsPanel.addView(heading)
+                        section.second.chunked(3).forEach { group ->
+                            val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                            group.forEach { item ->
+                                row.addView(Button(this@MainActivity).apply {
+                                    text = item.first
+                                    textSize = 11f
+                                    isAllCaps = false
+                                    minHeight = dp(42)
+                                    setTextColor(Color.WHITE)
+                                    backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(34, 91, 126))
+                                    setOnClickListener { item.second.invoke() }
+                                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                                    setMargins(dp(3), dp(2), dp(3), dp(2))
+                                })
+                            }
+                            repeat(3 - group.size) {
+                                row.addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(44), 1f))
+                            }
+                            toolsPanel.addView(row)
+                        }
+                    }
+                    toolsPanel.visibility = View.VISIBLE
+                    toolsScroll.visibility = View.VISIBLE
+                }
+            }
+        }, LinearLayout.LayoutParams(dp(112), dp(44)).apply {
+            setMargins(dp(3), 0, dp(3), 0)
+        })
 
         plot = PlotView(this)
         plot.snapEnabled = snapEnabled
@@ -721,20 +774,22 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw Exception("فایل DXF خوانده نشد.")
-        if (bytes.size < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-        val utf = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-        val source = if (utf.count { it == '\uFFFD' } > 3) String(bytes, java.nio.charset.Charset.forName("windows-1256")) else utf
-        val rows = source.replace("\r", "").lines()
+        // Stream code/value pairs directly, avoiding a full source String and split line array.
         val pairs = mutableListOf<Pair<Int, String>>()
-        var i = 0
-        while (i + 1 < rows.size) {
-            val code = rows[i].trim().toIntOrNull()
-            if (code != null) pairs.add(code to rows[i + 1].trim())
-            i += 2
+        val input = contentResolver.openInputStream(uri)
+            ?: throw Exception("فایل DXF خوانده نشد.")
+        input.use { stream ->
+            val reader = java.io.BufferedReader(
+                java.io.InputStreamReader(stream, Charsets.UTF_8), 64 * 1024
+            )
+            while (true) {
+                val codeLine = reader.readLine() ?: break
+                val valueLine = reader.readLine() ?: break
+                val code = codeLine.trim().removePrefix("\uFEFF").toIntOrNull()
+                if (code != null) pairs.add(code to valueLine.trim())
+            }
         }
-        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
+        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII یا UTF-8 باشد.")
         data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
             fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
@@ -747,7 +802,7 @@ class MainActivity : Activity() {
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
         var sectionName = ""
         var inSection = false
-        i = 0
+        var i = 0
         while (i < pairs.size) {
             val p = pairs[i]
             if (p.first == 0 && p.second.equals("SECTION", true)) {
@@ -890,12 +945,15 @@ class MainActivity : Activity() {
         if (importedPoints.isEmpty() && importedLines.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
-        points.addAll(importedPoints)
-        lines.addAll(importedLines)
-        persistPoints()
-        refresh()
-        plot.resetView()
-        status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        // Parsing above is worker-thread only. Commit the completed drawing atomically on UI.
+        runOnUiThread {
+            points.addAll(importedPoints)
+            lines.addAll(importedLines)
+            persistPoints()
+            refresh()
+            plot.resetView()
+            status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+        }
     }
 
     private var gpsWebView: WebView? = null
@@ -1028,15 +1086,34 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        try {
-            when (requestCode) {
-                PICK_GSI -> importGsi(uri)
-                PICK_DXF -> importDxf(uri)
-                SAVE_CSV -> writeUri(uri, makeCsv())
-                SAVE_DXF -> writeUri(uri, makeDxf())
+        // File parsing and serialization must never run on Android's UI thread.
+        when (requestCode) {
+            PICK_GSI, PICK_DXF -> {
+                status.text = if (requestCode == PICK_DXF) "در حال خواندن و پردازش DXF در پس‌زمینه…" else "در حال خواندن فایل GSI در پس‌زمینه…"
+                thread(name = "survey-file-import") {
+                    try {
+                        if (requestCode == PICK_DXF) importDxf(uri) else importGsi(uri)
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            status.text = "خطا در ورود فایل: ${e.message ?: "نامشخص"}"
+                        }
+                    }
+                }
             }
-        } catch (e: Exception) {
-            status.text = "خطا: ${e.message}"
+            SAVE_CSV, SAVE_DXF -> {
+                status.text = "در حال آماده‌سازی خروجی در پس‌زمینه…"
+                thread(name = "survey-file-export") {
+                    try {
+                        val content = if (requestCode == SAVE_CSV) makeCsv() else makeDxf()
+                        contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                            it.write(content)
+                        } ?: throw Exception("امکان نوشتن در محل انتخاب‌شده وجود ندارد.")
+                        runOnUiThread { status.text = "فایل با موفقیت ذخیره شد." }
+                    } catch (e: Exception) {
+                        runOnUiThread { status.text = "خطا در خروجی: ${e.message ?: "نامشخص"}" }
+                    }
+                }
+            }
         }
     }
 
@@ -1074,15 +1151,17 @@ class MainActivity : Activity() {
             parseSurveyPoint(record)?.let { imported.add(it) }
         }
         if (imported.isEmpty()) {
-            status.text = "در فایل AA هیچ رکورد کامل دارای شناسه Word 11 و مختصات 81/82/83 پیدا نشد."
+            runOnUiThread { status.text = "در فایل AA هیچ رکورد کامل دارای شناسه Word 11 و مختصات 81/82/83 پیدا نشد." }
             return
         }
-        points.addAll(imported)
-        persistPoints()
-        surfaceControlActive = false
-        refresh()
-        plot.resetView()
-        status.text = "${imported.size} نقطه از AA.gsi ثبت شد | مجموع نقاط: ${points.size}"
+        runOnUiThread {
+            points.addAll(imported)
+            persistPoints()
+            surfaceControlActive = false
+            refresh()
+            plot.resetView()
+            status.text = "${imported.size} نقطه از AA.gsi ثبت شد | مجموع نقاط: ${points.size}"
+        }
     }
     private fun newDrawing() {
         saveActiveDrawing()
@@ -2160,9 +2239,11 @@ class PlotView(context: Context) : View(context) {
     )
 
     fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
-        surveyPoints = points.toList()
-        finishedLines = lines.map { it.toList() }
-        currentLine = active.toList()
+        // PlotView is updated and drawn on the UI thread; retain the live collections
+        // instead of cloning every point and every polyline on each refresh.
+        surveyPoints = points
+        finishedLines = lines
+        currentLine = active
         designSurface = surface
 
         // Keep the current pan/zoom while incoming points remain visible.
@@ -2292,13 +2373,45 @@ class PlotView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.rgb(13, 22, 37))
+        canvas.drawColor(Color.rgb(13, 21, 34))
         if (!initialized) fitToData()
 
-        paint.color = Color.rgb(38, 55, 76)
+        // Shared CAD-style adaptive grid: spacing stays readable at every zoom level.
+        val viewScale = (baseScale * zoom).coerceAtLeast(1e-12f)
+        val rawWorldStep = 42f / viewScale
+        val magnitude = 10.0.pow(floor(log10(rawWorldStep.toDouble().coerceAtLeast(1e-12))))
+        val normalized = rawWorldStep / magnitude.toFloat()
+        val niceFactor = when {
+            normalized < 1.5f -> 1f
+            normalized < 3.5f -> 2f
+            normalized < 7.5f -> 5f
+            else -> 10f
+        }
+        val gridStepPx = (niceFactor * magnitude.toFloat() * viewScale).coerceIn(18f, 110f)
+        val gridOriginX = width / 2f + panX
+        val gridOriginY = height / 2f + panY
+        val firstGridX = ((gridOriginX % gridStepPx) + gridStepPx) % gridStepPx
+        val firstGridY = ((gridOriginY % gridStepPx) + gridStepPx) % gridStepPx
+        paint.style = Paint.Style.STROKE
+        paint.pathEffect = null
+        paint.color = Color.rgb(29, 43, 59)
         paint.strokeWidth = 1f
-        canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
-        canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
+        var gx = firstGridX
+        while (gx <= width) {
+            canvas.drawLine(gx, 0f, gx, height.toFloat(), paint)
+            gx += gridStepPx
+        }
+        var gy = firstGridY
+        while (gy <= height) {
+            canvas.drawLine(0f, gy, width.toFloat(), gy, paint)
+            gy += gridStepPx
+        }
+
+        // Preserve the existing viewport center axes and pan/zoom behavior.
+        paint.color = Color.rgb(58, 78, 101)
+        paint.strokeWidth = 1.3f
+        canvas.drawLine(gridOriginX, 0f, gridOriginX, height.toFloat(), paint)
+        canvas.drawLine(0f, gridOriginY, width.toFloat(), gridOriginY, paint)
 
         val surface = designSurface
         if (surface != null) {
@@ -2336,7 +2449,7 @@ class PlotView(context: Context) : View(context) {
         paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
-        (finishedLines + listOf(currentLine)).forEach { line ->
+        (finishedLines + listOf(currentLine)).forEachIndexed { lineIndex, line ->
             if (line.size >= 2) {
                 // Always render imported lines and polylines as outlines.
                 // Labels use FILL, so restore STROKE before each new path.
@@ -2350,7 +2463,6 @@ class PlotView(context: Context) : View(context) {
                     if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                 }
                 canvas.drawPath(path, paint)
-                val lineIndex = (finishedLines + listOf(currentLine)).indexOf(line)
                 if (lineIndex in highlightedLineIndices) {
                     paint.style = Paint.Style.STROKE
                     paint.color = Color.WHITE
@@ -2807,55 +2919,79 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
-        data class Candidate(val vertex: Vertex, val kind: String)
+        data class Candidate(val vertex: Vertex, val kind: String, val distance: Float)
+        val captureRadius = dpLocal(42f)
         val candidates = mutableListOf<Candidate>()
-        surveyPoints.forEach { p ->
-            val e = p.e.toDoubleOrNull() ?: return@forEach
-            val n = p.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
+        fun addIfNear(vertex: Vertex, kind: String) {
+            val p = screen(vertex)
+            val distance = hypot(p.x - x, p.y - y)
+            if (distance <= captureRadius) candidates.add(Candidate(vertex, kind, distance))
         }
+
+        // Only inspect nearby survey points. Avoid rebuilding a duplicate point list on every move.
         surveyPoints.forEach { point ->
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
+            addIfNear(Vertex(e, n, point.elev()), "NODE")
         }
+
         val allLines = finishedLines + listOf(currentLine)
+        data class Segment(val a: Vertex, val b: Vertex)
+        val nearbySegments = mutableListOf<Segment>()
+        val worldCursor = world(x, y)
         allLines.forEach { line ->
-            line.forEach { candidates.add(Candidate(it, "END")) }
+            line.forEach { addIfNear(it, "END") }
             for (i in 0 until line.size - 1) {
-                val a = line[i]; val b = line[i + 1]
-                candidates.add(Candidate(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0), "MID"))
-                // Nearest point on each segment (orthogonal projection, clamped to segment).
-                val dx=b.e-a.e; val dy=b.n-a.n
-                val len2=dx*dx+dy*dy
-                if (len2 > 1e-18) {
-                    val raw=((world(x,y).e-a.e)*dx+(world(x,y).n-a.n)*dy)/len2
-                    val t=raw.coerceIn(0.0,1.0)
-                    candidates.add(Candidate(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)), "NEAR"))
+                val a = line[i]
+                val b = line[i + 1]
+                val midpoint = Vertex((a.e + b.e) / 2.0, (a.n + b.n) / 2.0, (a.h + b.h) / 2.0)
+                addIfNear(midpoint, "MID")
+
+                // Reject segments whose screen-space bounds cannot reach the snap cursor.
+                val sa = screen(a)
+                val sb = screen(b)
+                if (max(sa.x, sb.x) >= x - captureRadius &&
+                    min(sa.x, sb.x) <= x + captureRadius &&
+                    max(sa.y, sb.y) >= y - captureRadius &&
+                    min(sa.y, sb.y) <= y + captureRadius) {
+                    nearbySegments.add(Segment(a, b))
+                }
+
+                val dx = b.e - a.e
+                val dy = b.n - a.n
+                val lengthSquared = dx * dx + dy * dy
+                if (lengthSquared > 1e-18) {
+                    val raw = ((worldCursor.e - a.e) * dx + (worldCursor.n - a.n) * dy) / lengthSquared
+                    val t = raw.coerceIn(0.0, 1.0)
+                    addIfNear(Vertex(a.e + t * dx, a.n + t * dy, a.h + t * (b.h - a.h)), "NEAR")
                 }
             }
         }
+
         fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
-            val rx=b.e-a.e; val ry=b.n-a.n; val sx=d.e-c.e; val sy=d.n-c.n
-            val den=rx*sy-ry*sx
-            if (abs(den)<1e-10) return null
-            val t=((c.e-a.e)*sy-(c.n-a.n)*sx)/den
-            val u=((c.e-a.e)*ry-(c.n-a.n)*rx)/den
+            val rx = b.e - a.e; val ry = b.n - a.n
+            val sx = d.e - c.e; val sy = d.n - c.n
+            val denominator = rx * sy - ry * sx
+            if (abs(denominator) < 1e-10) return null
+            val t = ((c.e - a.e) * sy - (c.n - a.n) * sx) / denominator
+            val u = ((c.e - a.e) * ry - (c.n - a.n) * rx) / denominator
             if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
-            return Vertex(a.e+t*rx,a.n+t*ry,a.h+t*(b.h-a.h))
+            return Vertex(a.e + t * rx, a.n + t * ry, a.h + t * (b.h - a.h))
         }
-        val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
-        for (i in segments.indices) for (j in i+1 until segments.size) {
-            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)
-                ?.let { candidates.add(Candidate(it, "INT")) }
+
+        // Intersections are evaluated only among segments close to the cursor,
+        // instead of comparing every segment in the entire drawing (quadratic global scan).
+        for (i in nearbySegments.indices) {
+            for (j in i + 1 until nearbySegments.size) {
+                val first = nearbySegments[i]
+                val second = nearbySegments[j]
+                intersection(first.a, first.b, second.a, second.b)?.let { addIfNear(it, "INT") }
+            }
         }
-        val best = candidates.mapNotNull { candidate ->
-            val p = screen(candidate.vertex)
-            val d = hypot(p.x-x, p.y-y)
-            if (d <= dpLocal(42f)) Triple(candidate.vertex, d, candidate.kind) else null
-        }.minByOrNull { it.second }
-        snapKind = best?.third ?: ""
-        return best?.first
+
+        val best = candidates.minByOrNull { it.distance }
+        snapKind = best?.kind ?: ""
+        return best?.vertex
     }
 
     private fun handleTap(x: Float, y: Float) {
