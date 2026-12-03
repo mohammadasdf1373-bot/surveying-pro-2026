@@ -721,43 +721,47 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw Exception("فایل DXF خوانده نشد.")
-        if (bytes.size < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-        val utf = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-        val source = if (utf.count { it == '\uFFFD' } > 3) String(bytes, java.nio.charset.Charset.forName("windows-1256")) else utf
-        val rows = source.replace("\r", "").lines()
-        val pairs = mutableListOf<Pair<Int, String>>()
-        var i = 0
-        while (i + 1 < rows.size) {
-            val code = rows[i].trim().toIntOrNull()
-            if (code != null) pairs.add(code to rows[i + 1].trim())
-            i += 2
-        }
-        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
-        data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
-        data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
-            fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
-            fun then(child: Affine): Affine = Affine(
-                a*child.a + c*child.b, b*child.a + d*child.b,
-                a*child.c + c*child.d, b*child.c + d*child.d,
-                a*child.tx + c*child.ty + tx, b*child.tx + d*child.ty + ty
-            )
-        }
+        // Read DXF as a stream. Avoid readBytes() + String + lines() + a second
+        // full-file pair list, which multiplied peak memory on 50-60 MB drawings.
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
         var sectionName = ""
         var inSection = false
-        i = 0
-        while (i < pairs.size) {
-            val p = pairs[i]
-            if (p.first == 0 && p.second.equals("SECTION", true)) {
-                sectionName = if (i + 1 < pairs.size && pairs[i+1].first == 2) pairs[i+1].second.uppercase(Locale.US) else ""
-                sections.getOrPut(sectionName) { mutableListOf() }
-                inSection = true; i += 2; continue
+        var expectSectionName = false
+        var pairCount = 0
+        val input = contentResolver.openInputStream(uri)
+            ?: throw Exception("فایل DXF خوانده نشد.")
+        input.bufferedReader(Charsets.UTF_8).use { reader ->
+            while (true) {
+                val codeLine = reader.readLine() ?: break
+                val valueLine = reader.readLine() ?: break
+                val code = codeLine.trim().removePrefix("\uFEFF").toIntOrNull() ?: continue
+                val value = valueLine.trim().trimEnd('\u0000')
+                pairCount++
+                if (code == 0 && value.equals("SECTION", true)) {
+                    expectSectionName = true
+                    inSection = false
+                    sectionName = ""
+                    continue
+                }
+                if (expectSectionName) {
+                    if (code == 2) {
+                        sectionName = value.uppercase(Locale.US)
+                        sections.getOrPut(sectionName) { mutableListOf() }
+                        inSection = true
+                        expectSectionName = false
+                    }
+                    continue
+                }
+                if (code == 0 && value.equals("ENDSEC", true)) {
+                    inSection = false
+                    sectionName = ""
+                    continue
+                }
+                if (inSection) sections.getOrPut(sectionName) { mutableListOf() }.add(code to value)
             }
-            if (p.first == 0 && p.second.equals("ENDSEC", true)) { inSection = false; sectionName = ""; i++; continue }
-            if (inSection) sections.getOrPut(sectionName) { mutableListOf() }.add(p)
-            i++
+        }
+        if (pairCount < 5 || sections.isEmpty()) {
+            throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII یا UTF-8 باشد.")
         }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
             val result = mutableListOf<DxfEntity>()
