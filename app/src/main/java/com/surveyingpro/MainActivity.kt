@@ -774,50 +774,45 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
-        // Read DXF code/value pairs incrementally. Do not materialize the whole file,
-        // split it into lines, or retain irrelevant sections (HEADER/TABLES/etc.).
-        // BLOCKS and ENTITIES are the only sections needed by the current renderer.
-        val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
+        // Stream code/value pairs directly, avoiding a full source String and split line array.
+        val pairs = mutableListOf<Pair<Int, String>>()
         val input = contentResolver.openInputStream(uri)
             ?: throw Exception("فایل DXF خوانده نشد.")
         input.use { stream ->
             val reader = java.io.BufferedReader(
-                java.io.InputStreamReader(stream, Charsets.UTF_8),
-                64 * 1024
+                java.io.InputStreamReader(stream, Charsets.UTF_8), 64 * 1024
             )
-            fun readPair(): Pair<Int, String>? {
-                val codeLine = reader.readLine() ?: return null
-                val valueLine = reader.readLine() ?: return null
+            while (true) {
+                val codeLine = reader.readLine() ?: break
+                val valueLine = reader.readLine() ?: break
                 val code = codeLine.trim().removePrefix("\uFEFF").toIntOrNull()
-                return if (code == null) null else code to valueLine.trim()
+                if (code != null) pairs.add(code to valueLine.trim())
             }
-            var sectionName = ""
-            var pair = readPair()
-            var pairCount = 0L
-            while (pair != null) {
-                pairCount++
-                if (pair.first == 0 && pair.second.equals("SECTION", true)) {
-                    val header = readPair()
-                    pairCount++
-                    sectionName = if (header?.first == 2) header.second.uppercase(Locale.US) else ""
-                    pair = readPair()
-                    continue
-                }
-                if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
-                    sectionName = ""
-                    pair = readPair()
-                    continue
-                }
-                if (sectionName == "BLOCKS" || sectionName == "ENTITIES") {
-                    sections.getOrPut(sectionName) { mutableListOf() }.add(pair)
-                }
-                pair = readPair()
-            }
-            if (pairCount < 5L) throw Exception("ساختار DXF خالی یا ناقص است.")
         }
-        if ((sections["ENTITIES"] == null || sections["ENTITIES"]!!.isEmpty()) &&
-            (sections["BLOCKS"] == null || sections["BLOCKS"]!!.isEmpty())) {
-            throw Exception("ساختار DXF معتبر نیست یا بخش‌های BLOCKS و ENTITIES پیدا نشدند.")
+        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII یا UTF-8 باشد.")
+        data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
+        data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
+            fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
+            fun then(child: Affine): Affine = Affine(
+                a*child.a + c*child.b, b*child.a + d*child.b,
+                a*child.c + c*child.d, b*child.c + d*child.d,
+                a*child.tx + c*child.ty + tx, b*child.tx + d*child.ty + ty
+            )
+        }
+        val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
+        var sectionName = ""
+        var inSection = false
+        i = 0
+        while (i < pairs.size) {
+            val p = pairs[i]
+            if (p.first == 0 && p.second.equals("SECTION", true)) {
+                sectionName = if (i + 1 < pairs.size && pairs[i+1].first == 2) pairs[i+1].second.uppercase(Locale.US) else ""
+                sections.getOrPut(sectionName) { mutableListOf() }
+                inSection = true; i += 2; continue
+            }
+            if (p.first == 0 && p.second.equals("ENDSEC", true)) { inSection = false; sectionName = ""; i++; continue }
+            if (inSection) sections.getOrPut(sectionName) { mutableListOf() }.add(p)
+            i++
         }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
             val result = mutableListOf<DxfEntity>()
