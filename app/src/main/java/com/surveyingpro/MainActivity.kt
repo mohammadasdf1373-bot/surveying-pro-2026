@@ -2450,7 +2450,7 @@ class PlotView(context: Context) : View(context) {
         paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
-        (finishedLines + listOf(currentLine)).forEach { line ->
+        (finishedLines + listOf(currentLine)).forEachIndexed { lineIndex, line ->
             if (line.size >= 2) {
                 // Always render imported lines and polylines as outlines.
                 // Labels use FILL, so restore STROKE before each new path.
@@ -2464,7 +2464,6 @@ class PlotView(context: Context) : View(context) {
                     if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                 }
                 canvas.drawPath(path, paint)
-                val lineIndex = (finishedLines + listOf(currentLine)).indexOf(line)
                 if (lineIndex in highlightedLineIndices) {
                     paint.style = Paint.Style.STROKE
                     paint.color = Color.WHITE
