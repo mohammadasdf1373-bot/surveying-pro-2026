@@ -1151,6 +1151,7 @@ class MainActivity : Activity() {
         }
     }
     private fun newDrawing() {
+        // Save the current document first; a new map must never inherit its geometry.
         saveActiveDrawing()
         val nextNumber = (drawings.size + 1).coerceAtLeast(1)
         val doc = DrawingDocument(
@@ -1159,7 +1160,15 @@ class MainActivity : Activity() {
         )
         drawings.add(doc)
         activateDrawing(doc.id)
-        status.text = "نقشه جدید ساخته شد؛ نقشه‌های قبلی محفوظ هستند."
+        // Hard reset the active drawing collections as a final guard against stale overlays.
+        points.clear()
+        lines.clear()
+        activeLine.clear()
+        designSurface = null
+        plot.clearDrawingState()
+        refresh()
+        plot.resetView()
+        status.text = "نقشه جدید و خالی ساخته شد؛ نقشه‌های قبلی محفوظ هستند."
     }
 
     private fun showDrawingManager() {
@@ -1226,6 +1235,7 @@ class MainActivity : Activity() {
         pendingGsiRecord.clear()
         surfaceControlActive = false
         plot.clearPastePreview()
+        plot.clearDrawingState()
         plot.alignRubberAnchor = null
         plot.alignInstruction = ""
         plot.mode = PlotView.Mode.POINTS
@@ -2177,6 +2187,26 @@ class PlotView(context: Context) : View(context) {
     fun setLayerVisibility(name: String, visible: Boolean) { layerVisibility[name] = visible; invalidate() }
     fun clearDimensions() { dimensionMarks.clear(); dimensionStart = null; invalidate() }
 
+    fun clearDrawingState() {
+        dimensionMarks.clear()
+        dimensionStart = null
+        layerVisibility.clear()
+        pastePreviewPoints = emptyList()
+        pastePreviewLines = emptyList()
+        pasteAnchor = null
+        highlightedLineIndices = emptySet()
+        selectedVertex = null
+        selectedPointId = null
+        snapPreview = null
+        snapKind = ""
+        polylinePreview = null
+        boxSelecting = false
+        longPressTriggered = false
+        alignRubberAnchor = null
+        alignCursorInitialized = false
+        invalidate()
+    }
+
     fun appendDimensionEntities(out: StringBuilder) {
         dimensionMarks.forEach { mark ->
             val dx = mark.b.e - mark.a.e
@@ -2258,10 +2288,14 @@ class PlotView(context: Context) : View(context) {
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.15f, 100f)
+                // Permit deep CAD inspection (centimeter-scale gaps on large drawings).
+                zoom = (zoom * detector.scaleFactor).coerceIn(0.15f, 100000f)
                 val factor = zoom / oldZoom
-                panX = detector.focusX - (detector.focusX - panX) * factor
-                panY = detector.focusY - (detector.focusY - panY) * factor
+                // Keep the world coordinate under the pinch focus fixed while zooming.
+                val centerX = width / 2f
+                val centerY = height / 2f
+                panX = detector.focusX - centerX - (detector.focusX - centerX - panX) * factor
+                panY = detector.focusY - centerY - (detector.focusY - centerY - panY) * factor
                 postInvalidateOnAnimation()
                 return true
             }
