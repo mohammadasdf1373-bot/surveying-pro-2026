@@ -68,7 +68,7 @@ object DxfStreamReader {
                     val name = field(2)?.ifBlank { "0" } ?: "0"
                     val index = field(62)?.toIntOrNull()
                     val trueColor = field(420)?.toLongOrNull()?.toInt()
-                    val color = trueColor ?: index?.let { aciColor(abs(it)) }
+                    val color = trueColor?.let { 0xFF000000.toInt() or (it and 0x00FFFFFF) } ?: index?.let { aciColor(abs(it)) }
                     if (color != null) layerColors[name.lowercase()] = color
                 }
                 "POLYLINE" -> if (inEntities) {
