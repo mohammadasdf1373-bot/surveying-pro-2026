@@ -7,23 +7,30 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Geometry plus the source DXF layer and resolved ARGB color.
- * The trailing defaults preserve compatibility with existing constructors.
+ * A lightweight CAD primitive. Hatch metadata is optional and does not change
+ * the constructor contract for existing point/line/polyline entities.
  */
 data class CadEntity(
     val xy: DoubleArray,
     val closed: Boolean = false,
     val layer: String = "0",
-    val colorArgb: Int? = null
+    val colorArgb: Int? = null,
+    val hatchLoops: List<DoubleArray> = emptyList(),
+    val hatchSolid: Boolean = false,
+    val hatchAngleDegrees: Double = 45.0,
+    val hatchSpacing: Double = 1.0
 ) {
     val vertexCount: Int get() = xy.size / 2
     private val cachedBounds: DoubleArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        var ax = Double.POSITIVE_INFINITY; var ay = Double.POSITIVE_INFINITY
-        var bx = Double.NEGATIVE_INFINITY; var by = Double.NEGATIVE_INFINITY
+        var ax = Double.POSITIVE_INFINITY
+        var ay = Double.POSITIVE_INFINITY
+        var bx = Double.NEGATIVE_INFINITY
+        var by = Double.NEGATIVE_INFINITY
         var i = 0
         while (i + 1 < xy.size) {
             ax = min(ax, xy[i]); bx = max(bx, xy[i])
-            ay = min(ay, xy[i + 1]); by = max(by, xy[i + 1]); i += 2
+            ay = min(ay, xy[i + 1]); by = max(by, xy[i + 1])
+            i += 2
         }
         doubleArrayOf(ax, ay, bx, by)
     }
@@ -41,6 +48,7 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         val centerX get() = (minX + maxX) / 2.0
         val centerY get() = (minY + maxY) / 2.0
     }
+
     private val entities = ArrayList<CadEntity>()
     private val cells = HashMap<Long, MutableList<Int>>()
     private val overflow = ArrayList<Int>()
@@ -60,23 +68,49 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
             val slot = (sampler.nextDouble() * entitiesSeen).toLong()
             if (slot < MAX_FIT_SAMPLES) fitSamples[slot.toInt()] = sample
         }
-        val x0 = floor(b[0] / cellSize).toLong(); val x1 = floor(b[2] / cellSize).toLong()
-        val y0 = floor(b[1] / cellSize).toLong(); val y1 = floor(b[3] / cellSize).toLong()
-        val count = (x1 - x0 + 1) * (y1 - y0 + 1)
-        if (count > 4096) { overflow.add(id); return }
+        val x0 = floor(b[0] / cellSize).toLong()
+        val x1 = floor(b[2] / cellSize).toLong()
+        val y0 = floor(b[1] / cellSize).toLong()
+        val y1 = floor(b[3] / cellSize).toLong()
+        val cellsWide = (x1 - x0 + 1).coerceAtLeast(0)
+        val cellsHigh = (y1 - y0 + 1).coerceAtLeast(0)
+        if (cellsWide == 0L || cellsHigh == 0L || cellsWide > 4096L / cellsHigh) {
+            overflow.add(id)
+            return
+        }
         var x = x0
-        while (x <= x1) { var y = y0; while (y <= y1) { cells.getOrPut(key(x,y)) { ArrayList() }.add(id); y++ }; x++ }
+        while (x <= x1) {
+            var y = y0
+            while (y <= y1) {
+                cells.getOrPut(key(x, y)) { ArrayList() }.add(id)
+                y++
+            }
+            x++
+        }
     }
 
     @Synchronized fun query(r: WorldRect): List<CadEntity> {
         val found = LinkedHashSet<Int>()
-        val x0 = floor(r.minX / cellSize).toLong(); val x1 = floor(r.maxX / cellSize).toLong()
-        val y0 = floor(r.minY / cellSize).toLong(); val y1 = floor(r.maxY / cellSize).toLong()
-        if ((x1-x0+1)*(y1-y0+1) > 10000) return entities.filter { intersects(it, r) }
-        var x=x0
-        while(x<=x1){ var y=y0; while(y<=y1){ cells[key(x,y)]?.let { found.addAll(it) }; y++ }; x++ }
+        val x0 = floor(r.minX / cellSize).toLong()
+        val x1 = floor(r.maxX / cellSize).toLong()
+        val y0 = floor(r.minY / cellSize).toLong()
+        val y1 = floor(r.maxY / cellSize).toLong()
+        val cellsWide = (x1 - x0 + 1).coerceAtLeast(0)
+        val cellsHigh = (y1 - y0 + 1).coerceAtLeast(0)
+        if (cellsWide == 0L || cellsHigh == 0L || cellsWide > 10000L / cellsHigh) {
+            return entities.filter { intersects(it, r) }
+        }
+        var x = x0
+        while (x <= x1) {
+            var y = y0
+            while (y <= y1) {
+                cells[key(x, y)]?.let { found.addAll(it) }
+                y++
+            }
+            x++
+        }
         found.addAll(overflow)
-        return found.asSequence().map { entities[it] }.filter { intersects(it,r) }.toList()
+        return found.asSequence().map { entities[it] }.filter { intersects(it, r) }.toList()
     }
 
     @Synchronized fun fitTarget(): DoubleArray? {
@@ -84,7 +118,8 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         val cxValues = fitSamples.map { it.centerX }.sorted()
         val cyValues = fitSamples.map { it.centerY }.sorted()
         fun median(values: List<Double>) = values[(values.size - 1) / 2]
-        val cx = median(cxValues); val cy = median(cyValues)
+        val cx = median(cxValues)
+        val cy = median(cyValues)
         val radii = fitSamples.map { s ->
             max(max(abs(s.minX - cx), abs(s.maxX - cx)), max(abs(s.minY - cy), abs(s.maxY - cy)))
         }.sorted()
@@ -93,14 +128,22 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     }
 
     @Synchronized fun all(): List<CadEntity> = entities.toList()
+
     @Synchronized fun clear() {
-        entities.clear(); cells.clear(); overflow.clear()
-        fitSamples.clear(); entitiesSeen = 0L
+        entities.clear()
+        cells.clear()
+        overflow.clear()
+        fitSamples.clear()
+        entitiesSeen = 0L
     }
+
     @Synchronized fun size(): Int = entities.size
-    private fun key(x:Long,y:Long)= (x shl 32) xor (y and 0xffffffffL)
-    private fun intersects(e:CadEntity,r:WorldRect):Boolean {
-        val b=e.bounds(); return b[2]>=r.minX && b[0]<=r.maxX && b[3]>=r.minY && b[1]<=r.maxY
+    private fun key(x: Long, y: Long) = (x shl 32) xor (y and 0xffffffffL)
+
+    private fun intersects(e: CadEntity, r: WorldRect): Boolean {
+        val b = e.bounds()
+        return b[2] >= r.minX && b[0] <= r.maxX && b[3] >= r.minY && b[1] <= r.maxY
     }
+
     private companion object { const val MAX_FIT_SAMPLES = 2048 }
 }
