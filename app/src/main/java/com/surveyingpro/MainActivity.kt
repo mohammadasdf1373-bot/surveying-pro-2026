@@ -1113,7 +1113,7 @@ class MainActivity : Activity() {
         val lat = Math.toRadians(latitude)
         val lon = Math.toRadians(longitude)
         val zone = kotlin.math.floor((longitude + 180.0) / 6.0).toInt() + 1
-        val lonOrigin = Math.toRadians((zone - 1) * 6 - 180 + 3)
+        val lonOrigin = Math.toRadians((zone - 1) * 6.0 - 180.0 + 3.0)
         val ep2 = eccentricitySquared / (1.0 - eccentricitySquared)
         val sinLat = kotlin.math.sin(lat)
         val cosLat = kotlin.math.cos(lat)
