@@ -2573,8 +2573,8 @@ class PlotView(context: Context) : View(context) {
         canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
         canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
 
-        dxfHatches.filter { isLayerVisible(it.layer) }.forEach { hatch ->
-            if(hatch.boundary.size>=3) {
+        dxfHatches.forEach { hatch ->
+            if(isLayerVisible(hatch.layer) && hatch.boundary.size>=3) {
                 val pts=hatch.boundary.map { screen(it) }
                 val clip=Path().apply { moveTo(pts[0].x,pts[0].y); for(k in 1 until pts.size) lineTo(pts[k].x,pts[k].y); close() }
                 canvas.save()
@@ -2670,7 +2670,8 @@ class PlotView(context: Context) : View(context) {
         finishedLines.forEachIndexed { index, line -> drawSurveyLine(line, index) }
         drawSurveyLine(currentLine, finishedLines.size)
 
-        dxfTexts.filter { isLayerVisible(it.layer) }.forEach { label ->
+        dxfTexts.forEach { label ->
+            if (!isLayerVisible(label.layer)) return@forEach
             val p=screen(Vertex(label.e,label.n,label.z))
             val px=(label.height*baseScale*zoom).toFloat()
             if(px>=1f && p.x.isFinite() && p.y.isFinite() &&
