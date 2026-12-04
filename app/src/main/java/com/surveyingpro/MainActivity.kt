@@ -474,7 +474,7 @@ class MainActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             // Reserve the left edge for the red close button (the panel is LTR).
             // Keep X and Y fully visible to its right.
-            setPadding(dp(50), dp(7), dp(8), dp(7))
+            setPadding(dp(64), dp(7), dp(8), dp(7))
         }
         fun coordinateCell(axis: String): LinearLayout {
             val cell = LinearLayout(this).apply {
@@ -3559,7 +3559,14 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2.5f)
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawLine(x + dpLocal(13f), y + dpLocal(19f), x + dpLocal(15f), y + dpLocal(50f), paint)
+            // The tether starts at the arrow's visual centre and runs into
+            // the top of the circular cursor body. Paint it first so the arrow
+            // remains crisp and the connector appears to emerge from its centre.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2.5f)
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawLine(x + dpLocal(12f), y + dpLocal(13f), x + dpLocal(15f), y + dpLocal(50f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
             canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
@@ -3567,6 +3574,12 @@ class PlotView(context: Context) : View(context) {
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
             canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawPath(marker, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(1.5f)
+            paint.color = Color.WHITE
             canvas.drawPath(marker, paint)
         }
     }
