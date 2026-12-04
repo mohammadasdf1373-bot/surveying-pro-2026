@@ -508,7 +508,6 @@ class MainActivity : Activity() {
         val yCell = coordinateCell("Y")
         coordinateRow.addView(xCell, LinearLayout.LayoutParams(0, -2, 1f))
         coordinateRow.addView(yCell, LinearLayout.LayoutParams(0, -2, 1f))
-        coordinateReadout = coordinateRow.getChildAt(0) as TextView
         coordinatePanel = FrameLayout(this).apply {
             visibility = View.GONE
             background = GradientDrawable().apply {
