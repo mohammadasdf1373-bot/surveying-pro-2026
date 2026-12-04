@@ -76,6 +76,42 @@ data class DrawingDocument(
     val hatches: MutableList<HatchRegion> = mutableListOf()
 )
 
+/**
+ * The single in-memory drawing model consumed by the production PlotView.
+ * Survey observations, imported CAD geometry, annotations and design surface
+ * are published as one atomic snapshot. Lists are retained by reference to
+ * avoid duplicating large drawings during UI refresh.
+ */
+class UnifiedDrawingEngine {
+    data class Snapshot(
+        val points: List<SurveyPoint>,
+        val lines: List<List<Vertex>>,
+        val activeLine: List<Vertex>,
+        val surface: DesignSurface?,
+        val texts: List<DxfText>,
+        val hatches: List<HatchRegion>,
+        val revision: Long
+    )
+
+    @Volatile
+    private var current = Snapshot(emptyList(), emptyList(), emptyList(), null, emptyList(), emptyList(), 0L)
+
+    fun publish(
+        points: List<SurveyPoint>,
+        lines: List<List<Vertex>>,
+        activeLine: List<Vertex>,
+        surface: DesignSurface?,
+        texts: List<DxfText>,
+        hatches: List<HatchRegion>
+    ): Snapshot {
+        val next = Snapshot(points, lines, activeLine, surface, texts, hatches, current.revision + 1L)
+        current = next
+        return next
+    }
+
+    fun snapshot(): Snapshot = current
+}
+
 class MainActivity : Activity() {
 
     private lateinit var usb: UsbManager
@@ -143,7 +179,7 @@ class MainActivity : Activity() {
         }
 
         val header = TextView(this).apply {
-            text = "SURVEYING PRO  |  نقشه‌برداری"
+            text = "SURVEYING PRO  |  نقشه‌برداری + CAD"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
@@ -355,22 +391,22 @@ class MainActivity : Activity() {
             }
         ))
 
-        category("CAD LAB", Color.rgb(35, 115, 145), listOf(
+        // CAD tools operate on the same production PlotView as survey tools.
+        // There is deliberately no separate CAD demo canvas or duplicate document.
+        category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
+            "ورود فایل DXF" to { openDxf() },
             "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
             "انتخاب کادری عوارض" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر انتخاب را دور خطوط و عوارض موردنظر بکش."
+                status.text = "کادر انتخاب را روی همان نقشه مشترک بکش."
             },
             "اندازه‌گیری فاصله" to {
                 plot.mode = PlotView.Mode.DIMENSION
-                status.text = "نقطه اول و سپس نقطه دوم را برای اندازه‌گیری انتخاب کن."
+                status.text = "دو نقطه را روی نقشه مشترک انتخاب کن."
             },
             "نمایش کامل نقشه" to {
                 plot.fitToDataPublic()
-                status.text = "نمای کامل نقشه نمایش داده شد."
-            },
-            "دموی آموزشی مستقل" to {
-                startActivity(Intent(this, CadEngineDemoActivity::class.java))
+                status.text = "نمای کامل نقشه مشترک نمایش داده شد."
             }
         ))
 
@@ -806,6 +842,10 @@ class MainActivity : Activity() {
             )
         }
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
+        // Keep the potentially huge ENTITIES section on disk instead of retaining
+        // millions of Kotlin Pair/String objects in the Android heap.
+        val entitiesTempFile = java.io.File.createTempFile("surveying-dxf-entities-", ".tmp", cacheDir)
+        val entitiesSpool = entitiesTempFile.bufferedWriter(Charsets.UTF_8)
         var sectionName = ""
         var inSection = false
         fun nextPair(): Pair<Int, String>? {
@@ -826,15 +866,23 @@ class MainActivity : Activity() {
                 } else if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
                     inSection = false
                     sectionName = ""
-                } else if (inSection && (sectionName == "BLOCKS" || sectionName == "ENTITIES")) {
-                    sections.getOrPut(sectionName) { mutableListOf() }.add(pair)
+                } else if (inSection && sectionName == "BLOCKS") {
+                    sections.getOrPut("BLOCKS") { mutableListOf() }.add(pair)
+                } else if (inSection && sectionName == "ENTITIES") {
+                    entitiesSpool.write(pair.first.toString())
+                    entitiesSpool.newLine()
+                    entitiesSpool.write(pair.second)
+                    entitiesSpool.newLine()
                 }
                 pair = nextPair()
             }
+            entitiesSpool.flush()
         } finally {
+            try { entitiesSpool.close() } catch (_: Exception) {}
             pairReader.close()
         }
-        if ((sections["ENTITIES"]?.isEmpty() != false) && (sections["BLOCKS"]?.isEmpty() != false)) {
+        if (entitiesTempFile.length() == 0L && (sections["BLOCKS"]?.isEmpty() != false)) {
+            try { entitiesTempFile.delete() } catch (_: Exception) { }
             throw Exception("در فایل DXF بخش‌های ENTITIES یا BLOCKS قابل‌خواندن پیدا نشد.")
         }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
@@ -882,8 +930,15 @@ class MainActivity : Activity() {
         val importedHatches = mutableListOf<HatchRegion>()
         var pointNumber = 1
         var expandedCount = 0
+        fun directLayerColor(layer: String): Int {
+            val palette = intArrayOf(Color.rgb(52,164,255), Color.rgb(255,171,64), Color.rgb(67,190,145),
+                Color.rgb(186,120,235), Color.rgb(238,95,125), Color.rgb(225,205,90))
+            return palette[(layer.hashCode() and Int.MAX_VALUE) % palette.size]
+        }
+        fun directVertex(x: Double, y: Double, z: Double, layer: String): Vertex =
+            Vertex(x, y, z, directLayerColor(layer), layer)
         fun emit(entity: DxfEntity, transform: Affine, depth: Int) {
-            if (depth > 8 || expandedCount > 50000) return
+            if (depth > 8 || expandedCount > 500000) return
             expandedCount++
             fun value(code: Int): Double? = entity.data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
             fun all(code: Int): List<Double> = entity.data.filter { it.first == code }.mapNotNull { it.second.toDoubleOrNull() }
@@ -1020,7 +1075,111 @@ class MainActivity : Activity() {
                 }
             }
         }
-        parseEntities(sections["ENTITIES"] ?: emptyList()).forEach { emit(it, Affine(), 0) }
+        // Parse the large ENTITIES spool one record at a time. This avoids
+        // constructing a second full in-memory entity tree before geometry creation.
+        entitiesTempFile.bufferedReader(Charsets.UTF_8).use { reader ->
+            var pendingPair: Pair<Int, String>? = null
+            fun readPair(): Pair<Int, String>? {
+                val codeLine = reader.readLine() ?: return null
+                val valueLine = reader.readLine() ?: return null
+                val code = codeLine.trim().toIntOrNull() ?: return null
+                return code to valueLine.trim()
+            }
+            fun takePair(): Pair<Int, String>? {
+                val result = pendingPair ?: readPair()
+                pendingPair = null
+                return result
+            }
+            while (true) {
+                val start = takePair() ?: break
+                if (start.first != 0) continue
+                val type = start.second.uppercase(Locale.US)
+                if (type == "ENDSEC" || type == "EOF") break
+
+                // LWPOLYLINE is commonly the largest single DXF entity. Read its
+                // coordinates directly into final Vertex objects instead of
+                // retaining a second giant List<Pair<Int,String>> for that entity.
+                if (type == "LWPOLYLINE") {
+                    var layer = "0"
+                    var elevation = 0.0
+                    var flags = 0
+                    var pendingX: Double? = null
+                    var pendingY: Double? = null
+                    val vertices = mutableListOf<Vertex>()
+                    while (true) {
+                        val pair = readPair() ?: break
+                        if (pair.first == 0) { pendingPair = pair; break }
+                        when (pair.first) {
+                            8 -> layer = pair.second.ifBlank { "0" }
+                            38 -> elevation = pair.second.toDoubleOrNull() ?: elevation
+                            70 -> flags = pair.second.toIntOrNull() ?: flags
+                            10 -> pendingX = pair.second.toDoubleOrNull()
+                            20 -> pendingY = pair.second.toDoubleOrNull()
+                        }
+                        if (pendingX != null && pendingY != null) {
+                            vertices.add(directVertex(pendingX!!, pendingY!!, elevation, layer))
+                            pendingX = null
+                            pendingY = null
+                        }
+                    }
+                    if (vertices.size >= 2) {
+                        if ((flags and 1) != 0 && vertices.first() != vertices.last()) vertices.add(vertices.first())
+                        importedLines.add(vertices)
+                    }
+                    continue
+                }
+
+                val body = mutableListOf<Pair<Int, String>>()
+                while (true) {
+                    val next = readPair() ?: break
+                    if (next.first == 0) { pendingPair = next; break }
+                    body.add(next)
+                }
+
+                // Legacy POLYLINE stores each coordinate as a separate VERTEX
+                // entity. Stream those records one at a time; don't retain a
+                // second entity tree containing every vertex.
+                if (type == "POLYLINE") {
+                    val layer = body.firstOrNull { it.first == 8 }?.second?.ifBlank { "0" } ?: "0"
+                    val elevation = body.firstOrNull { it.first == 30 }?.second?.toDoubleOrNull() ?: 0.0
+                    val flags = body.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0
+                    val vertices = mutableListOf<Vertex>()
+                    while (true) {
+                        val next = takePair() ?: break
+                        if (next.first != 0 || !next.second.equals("VERTEX", true)) {
+                            if (next.first == 0 && next.second.equals("SEQEND", true)) {
+                                while (true) {
+                                    val tail = readPair() ?: break
+                                    if (tail.first == 0) { pendingPair = tail; break }
+                                }
+                            } else pendingPair = next
+                            break
+                        }
+                        var x: Double? = null
+                        var y: Double? = null
+                        var z = elevation
+                        while (true) {
+                            val part = readPair() ?: break
+                            if (part.first == 0) { pendingPair = part; break }
+                            when (part.first) {
+                                10 -> x = part.second.toDoubleOrNull()
+                                20 -> y = part.second.toDoubleOrNull()
+                                30 -> z = part.second.toDoubleOrNull() ?: z
+                            }
+                        }
+                        if (x != null && y != null) vertices.add(directVertex(x!!, y!!, z, layer))
+                    }
+                    if (vertices.size >= 2) {
+                        if ((flags and 1) != 0 && vertices.first() != vertices.last()) vertices.add(vertices.first())
+                        importedLines.add(vertices)
+                    }
+                    continue
+                }
+
+                emit(DxfEntity(type, body), Affine(), 0)
+            }
+        }
+        try { entitiesTempFile.delete() } catch (_: Exception) { }
         if (importedPoints.isEmpty() && importedLines.isEmpty() && importedTexts.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
@@ -1592,8 +1751,8 @@ class MainActivity : Activity() {
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
-        plot.setData(points, lines, activeLine, designSurface)
-        plot.setAnnotations(dxfTexts, dxfHatches)
+        // Publish every geometry family together: survey + CAD + surface.
+        plot.setDocument(points, lines, activeLine, designSurface, dxfTexts, dxfHatches)
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size} | متن‌ها: ${dxfTexts.size} | هاشورها: ${dxfHatches.size}"
     }
 
@@ -2337,7 +2496,11 @@ class PlotView(context: Context) : View(context) {
     var onQuickSelection: ((AlignGroupSelection) -> Unit)? = null
     var onColorGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
     var highlightedLineIndices: Set<Int> = emptySet()
-        set(value) { field = value; invalidate() }
+        set(value) {
+            field = value
+            scheduleLinePathBuild()
+            invalidate()
+        }
     var onAlignPointTap: ((Vertex) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
     var alignInstruction: String = "برای شروع، نقطه اولِ گروه مبدأ را انتخاب کنید"
@@ -2432,10 +2595,190 @@ class PlotView(context: Context) : View(context) {
     private var dxfTexts: List<DxfText> = emptyList()
     private var dxfHatches: List<HatchRegion> = emptyList()
 
-    fun setAnnotations(texts: List<DxfText>, hatches: List<HatchRegion>) {
-        dxfTexts = texts
-        dxfHatches = hatches
+    private val drawingEngine = UnifiedDrawingEngine()
+
+    // Cached world-space paths keep large DXF polylines from being rebuilt on
+    // every frame. Path generation runs off the UI thread; rendering only applies
+    // the current pan/zoom matrix and draws a small number of cached paths.
+    private val pathCacheLock = Any()
+    @Volatile private var cachedLinePaths: Map<Pair<String, Int>, Path> = emptyMap()
+    @Volatile private var cachedSelectedPaths: Map<String, Path> = emptyMap()
+    @Volatile private var cachedOriginE = 0.0
+    @Volatile private var cachedOriginN = 0.0
+    private var pathBuildVersion = 0
+    private var lastScheduledLineSignature = Long.MIN_VALUE
+    private var lastScheduledSelection: Set<Int> = emptySet()
+    private var lastScheduledOriginE = Double.NaN
+    private var lastScheduledOriginN = Double.NaN
+
+    /** All survey and CAD entities are published to one shared drawing snapshot. */
+    fun setDocument(
+        points: List<SurveyPoint>,
+        lines: List<List<Vertex>>,
+        active: List<Vertex>,
+        surface: DesignSurface? = null,
+        texts: List<DxfText> = dxfTexts,
+        hatches: List<HatchRegion> = dxfHatches
+    ) {
+        val document = drawingEngine.publish(points, lines, active, surface, texts, hatches)
+        surveyPoints = document.points
+        finishedLines = document.lines
+        currentLine = document.activeLine
+        designSurface = document.surface
+        dxfTexts = document.texts
+        dxfHatches = document.hatches
+
+        val latest = surveyPoints.lastOrNull()
+        val latestVisible = if (latest == null || !initialized || width <= 0 || height <= 0) {
+            false
+        } else {
+            val e = latest.e.toDoubleOrNull()
+            val n = latest.n.toDoubleOrNull()
+            if (e == null || n == null) false else {
+                val p = screen(Vertex(e, n))
+                p.x >= 24f && p.x <= width - 24f && p.y >= 24f && p.y <= height - 24f
+            }
+        }
+        if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
+            fitToData()
+        }
+        scheduleLinePathBuild()
         invalidate()
+    }
+
+    fun setAnnotations(texts: List<DxfText>, hatches: List<HatchRegion>) {
+        setDocument(surveyPoints, finishedLines, currentLine, designSurface, texts, hatches)
+    }
+
+    private fun lineGeometrySignature(): Long {
+        var signature = 1125899906842597L
+        signature = signature * 31L + System.identityHashCode(finishedLines).toLong()
+        signature = signature * 31L + finishedLines.size.toLong()
+        finishedLines.forEach { line ->
+            signature = signature * 31L + System.identityHashCode(line).toLong()
+            signature = signature * 31L + line.size.toLong()
+            val first = line.firstOrNull()
+            val middle = line.getOrNull(line.size / 2)
+            val last = line.lastOrNull()
+            signature = signature * 31L + (first?.color ?: 0).toLong()
+            signature = signature * 31L + (first?.layer?.hashCode() ?: 0).toLong()
+            signature = signature * 31L + (middle?.hashCode() ?: 0).toLong()
+            signature = signature * 31L + (last?.hashCode() ?: 0).toLong()
+        }
+        return signature
+    }
+
+    private fun scheduleLinePathBuild() {
+        val signature = lineGeometrySignature()
+        val selection = highlightedLineIndices.toSet()
+        val originE = centerE
+        val originN = centerN
+        if (signature == lastScheduledLineSignature &&
+            selection == lastScheduledSelection &&
+            originE == lastScheduledOriginE && originN == lastScheduledOriginN) return
+
+        lastScheduledLineSignature = signature
+        lastScheduledSelection = selection
+        lastScheduledOriginE = originE
+        lastScheduledOriginN = originN
+
+        val snapshot = finishedLines
+        val version = synchronized(pathCacheLock) {
+            pathBuildVersion += 1
+            pathBuildVersion
+        }
+        if (snapshot.isEmpty()) {
+            cachedLinePaths = emptyMap()
+            cachedSelectedPaths = emptyMap()
+            cachedOriginE = originE
+            cachedOriginN = originN
+            postInvalidateOnAnimation()
+            return
+        }
+
+        kotlin.concurrent.thread(name = "SurveyingPro-CAD-PathCache") {
+            try {
+                val paths = HashMap<Pair<String, Int>, Path>()
+                val selectedPaths = HashMap<String, Path>()
+                snapshot.forEachIndexed { index, line ->
+                    if (line.size < 2) return@forEachIndexed
+                    val layer = line.first().layer
+                    val target = if (index in selection) {
+                        selectedPaths.getOrPut(layer) { Path() }
+                    } else {
+                        paths.getOrPut(layer to line.first().color) { Path() }
+                    }
+                    var started = false
+                    line.forEach { vertex ->
+                        if (!vertex.e.isFinite() || !vertex.n.isFinite()) return@forEach
+                        val x = (vertex.e - originE).toFloat()
+                        val y = (vertex.n - originN).toFloat()
+                        if (!started) {
+                            target.moveTo(x, y)
+                            started = true
+                        } else {
+                            target.lineTo(x, y)
+                        }
+                    }
+                }
+                synchronized(pathCacheLock) {
+                    if (version == pathBuildVersion) {
+                        cachedLinePaths = paths
+                        cachedSelectedPaths = selectedPaths
+                        cachedOriginE = originE
+                        cachedOriginN = originN
+                    }
+                }
+                postInvalidateOnAnimation()
+            } catch (_: Exception) {
+                // Keep the last complete cache visible if a rebuild is interrupted.
+            }
+        }
+    }
+
+    private fun drawCachedFinishedLines(canvas: Canvas) {
+        if (cachedLinePaths.isEmpty() && cachedSelectedPaths.isEmpty()) return
+        val scale = (baseScale * zoom).coerceAtLeast(1e-8f)
+        canvas.save()
+        canvas.translate(
+            width / 2f + ((cachedOriginE - centerE) * scale).toFloat() + panX,
+            height / 2f - ((cachedOriginN - centerN) * scale).toFloat() + panY
+        )
+        canvas.scale(scale, -scale)
+        paint.style = Paint.Style.STROKE
+        paint.pathEffect = null
+        paint.strokeWidth = 3f / scale
+        cachedLinePaths.forEach { (key, path) ->
+            if (!isLayerVisible(key.first)) return@forEach
+            paint.color = key.second
+            canvas.drawPath(path, paint)
+        }
+        cachedSelectedPaths.forEach { (layer, path) ->
+            if (!isLayerVisible(layer)) return@forEach
+            paint.color = Color.WHITE
+            paint.strokeWidth = 5f / scale
+            paint.pathEffect = DashPathEffect(
+                floatArrayOf(dpLocal(9f) / scale, dpLocal(7f) / scale), 0f
+            )
+            canvas.drawPath(path, paint)
+            paint.pathEffect = null
+        }
+        canvas.restore()
+
+        // Preserve the optional segment-length labels without burdening every frame
+        // for large drawings; the normal CAD path rendering above remains cached.
+        if (showSegmentLengths && finishedLines.size <= 1500) {
+            finishedLines.forEach { line ->
+                if (!isLayerVisible(line.firstOrNull()?.layer ?: "0")) return@forEach
+                for (i in 0 until line.size - 1) {
+                    val a = screen(line[i])
+                    val b = screen(line[i + 1])
+                    val length = hypot(line[i + 1].e - line[i].e, line[i + 1].n - line[i].n)
+                    drawMapLabel(canvas, "${fmt(length)} m",
+                        (a.x + b.x) / 2f + 5f, (a.y + b.y) / 2f - 8f)
+                }
+            }
+        }
     }
 
     // World/screen transform. Coordinates stay raw; only screen rendering is scaled.
@@ -2484,31 +2827,9 @@ class PlotView(context: Context) : View(context) {
     )
 
     fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
-        // PlotView is updated and drawn on the UI thread; retain the live collections
-        // instead of cloning every point and every polyline on each refresh.
-        surveyPoints = points
-        finishedLines = lines
-        currentLine = active
-        designSurface = surface
-
-        // Keep the current pan/zoom while incoming points remain visible.
-        // If a newly received point falls outside the current CAD viewport,
-        // refit all data so the point is actually drawn instead of being off-screen.
-        val latest = surveyPoints.lastOrNull()
-        val latestVisible = if (latest == null || !initialized || width <= 0 || height <= 0) {
-            false
-        } else {
-            val e = latest.e.toDoubleOrNull()
-            val n = latest.n.toDoubleOrNull()
-            if (e == null || n == null) false else {
-                val p = screen(Vertex(e, n))
-                p.x >= 24f && p.x <= width - 24f && p.y >= 24f && p.y <= height - 24f
-            }
-        }
-        if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
-            fitToData()
-        }
-        invalidate()
+        // Keep one document model for survey points, polylines, CAD annotations
+        // and design surfaces. The engine retains references to avoid large copies.
+        setDocument(points, lines, active, surface, dxfTexts, dxfHatches)
     }
 
     fun setPastePreview(points: List<Vertex>, lines: List<List<Vertex>>, anchor: Vertex) {
@@ -2531,6 +2852,7 @@ class PlotView(context: Context) : View(context) {
         panX = 0f
         panY = 0f
         fitToData()
+        scheduleLinePathBuild()
         invalidate()
     }
 
@@ -2539,17 +2861,36 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun fitToData() {
-        val coords = surveyPoints.mapNotNull {
-            val e = it.e.toDoubleOrNull()
-            val n = it.n.toDoubleOrNull()
-            if (e != null && n != null) Vertex(e, n) else null
-        } + finishedLines.flatten() + currentLine + surfaceCorners().map { Vertex(it.e, it.n) }
-        if (coords.isEmpty() || width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return
 
-        val minE = coords.minOf { it.e }
-        val maxE = coords.maxOf { it.e }
-        val minN = coords.minOf { it.n }
-        val maxN = coords.maxOf { it.n }
+        // Compute extents in one pass. Do not flatten every polyline or allocate
+        // a second list containing every DXF vertex just to calculate the view.
+        var minE = Double.POSITIVE_INFINITY
+        var maxE = Double.NEGATIVE_INFINITY
+        var minN = Double.POSITIVE_INFINITY
+        var maxN = Double.NEGATIVE_INFINITY
+        var coordinateCount = 0
+
+        fun include(e: Double, n: Double) {
+            if (!e.isFinite() || !n.isFinite()) return
+            minE = kotlin.math.min(minE, e)
+            maxE = kotlin.math.max(maxE, e)
+            minN = kotlin.math.min(minN, n)
+            maxN = kotlin.math.max(maxN, n)
+            coordinateCount++
+        }
+
+        surveyPoints.forEach { point ->
+            val e = point.e.toDoubleOrNull()
+            val n = point.n.toDoubleOrNull()
+            if (e != null && n != null) include(e, n)
+        }
+        finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
+        currentLine.forEach { include(it.e, it.n) }
+        surfaceCorners().forEach { include(it.e, it.n) }
+
+        if (coordinateCount == 0) return
+
         centerE = (minE + maxE) / 2.0
         centerN = (minN + maxN) / 2.0
 
@@ -2613,6 +2954,7 @@ class PlotView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!initialized) fitToData()
+        scheduleLinePathBuild()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -2680,6 +3022,9 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
+        // Finished survey/DXF polylines use the off-thread world-space cache.
+        drawCachedFinishedLines(canvas)
+
         paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
@@ -2719,7 +3064,8 @@ class PlotView(context: Context) : View(context) {
                 }
             }
         }
-        finishedLines.forEachIndexed { index, line -> drawSurveyLine(line, index) }
+        // The active line is short and changes with every survey observation,
+        // so it remains directly rendered while completed lines stay cached.
         drawSurveyLine(currentLine, finishedLines.size)
 
         dxfTexts.forEach { label ->
