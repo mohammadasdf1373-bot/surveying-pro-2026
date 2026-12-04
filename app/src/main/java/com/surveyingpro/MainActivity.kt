@@ -697,7 +697,6 @@ class MainActivity : Activity() {
         val dy = b.n - a.n
         val length = hypot(dx, dy)
         if (length < 0.001) return "خطای سطح طراحی: طول محور صفر است."
-
         val pe = point.east() - a.e
         val pn = point.north() - a.n
         val stationRatio = (pe * dx + pn * dy) / (length * length)
@@ -783,7 +782,6 @@ class MainActivity : Activity() {
             java.io.ByteArrayInputStream(probe, 0, probeCount), rawInput
         )
         val pairReader = combinedInput.bufferedReader(charset)
-        data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
             fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
@@ -1397,8 +1395,7 @@ class MainActivity : Activity() {
                 obj.put("texts",ta)
                 val ha = JSONArray()
                 doc.hatches.forEach { h -> ha.put(JSONObject().apply {
-                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba)
-                    put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
+                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba)                    put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
                 }) }
                 obj.put("hatches",ha)
                 val ds = doc.surface
@@ -2097,7 +2094,6 @@ class MainActivity : Activity() {
     private fun flushPendingRecord() {
         val record = buffer.toString().trim()
         if (record.isBlank()) return
-
         // A USB read can split the "*11" marker across packets. Do not flush
         // arbitrary fragments until a point marker has arrived, unless a
         // previous packet already started a GSI point record.
@@ -2797,8 +2793,7 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.2f
             paint.color = Color.rgb(80, 225, 180)
-            pastePreviewLines.forEach { line ->
-                if (line.isNotEmpty()) {
+            pastePreviewLines.forEach { line ->                if (line.isNotEmpty()) {
                     val path = Path()
                     line.forEachIndexed { i, v -> val p = screen(Vertex(v.e+de,v.n+dn,v.h)); if (i==0) path.moveTo(p.x,p.y) else path.lineTo(p.x,p.y) }
                     canvas.drawPath(path, paint)
