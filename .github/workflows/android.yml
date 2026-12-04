@@ -1,4 +1,5 @@
 name: Build Surveying Pro APK
+# Rebuild after the GPS overlay compile fix.
 
 on:
   push:
