@@ -22,6 +22,7 @@ import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.util.Locale
 import kotlin.concurrent.thread
+import java.util.concurrent.Executors
 import kotlin.math.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -101,6 +102,8 @@ class MainActivity : Activity() {
     private var activeLine = mutableListOf<Vertex>()
     private val buffer = StringBuilder()
     private val pendingGsiRecord = StringBuilder()
+    // Serialize large drawing snapshots away from the UI thread, in order.
+    private val persistenceExecutor = Executors.newSingleThreadExecutor()
 
     // سطح طراحی: محور بین دو نقطه سه‌بعدی؛ تراز در عرض ثابت است.
     private var designSurface: DesignSurface? = null
@@ -771,14 +774,17 @@ class MainActivity : Activity() {
             contentResolver.openInputStream(uri)?.bufferedReader(java.nio.charset.Charset.forName("windows-1256"))?.use { it.readText() }
                 ?: throw Exception("فایل DXF خوانده نشد.")
         } else utf.removePrefix("\uFEFF")
-        val rows = source.replace("\r", "").lines()
+        // Read group-code/value pairs line by line. Avoid creating a second
+        // giant String plus a full rows[] array for large survey drawings.
         val pairs = mutableListOf<Pair<Int, String>>()
-        var i = 0
-        while (i + 1 < rows.size) {
-            val code = rows[i].trim().toIntOrNull()
-            if (code != null) pairs.add(code to rows[i + 1].trim())
-            i += 2
+        val pairReader = source.reader().buffered()
+        while (true) {
+            val codeLine = pairReader.readLine() ?: break
+            val valueLine = pairReader.readLine() ?: break
+            val code = codeLine.trim().toIntOrNull()
+            if (code != null) pairs.add(code to valueLine.trim())
         }
+        pairReader.close()
         if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
         data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
@@ -1324,57 +1330,73 @@ class MainActivity : Activity() {
 
     private fun persistDrawings() {
         if (loadingDrawing) return
+        // Copy mutable UI state now; JSON encoding and disk scheduling happen
+        // serially on a worker so large DXFs cannot freeze the map screen.
         if (activeDrawingId.isNotBlank()) {
-            val doc = drawings.firstOrNull { it.id == activeDrawingId }
-            if (doc != null) {
-                doc.points.clear(); doc.points.addAll(points)
-                doc.lines.clear(); lines.forEach { doc.lines.add(it.toMutableList()) }
-                doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
-                doc.surface = designSurface
-                doc.texts.clear(); doc.texts.addAll(dxfTexts)
-                doc.hatches.clear(); doc.hatches.addAll(dxfHatches)
+            val active = drawings.firstOrNull { it.id == activeDrawingId }
+            if (active != null) {
+                active.points.clear(); active.points.addAll(points)
+                active.lines.clear(); lines.forEach { active.lines.add(it.toMutableList()) }
+                active.activeLine.clear(); active.activeLine.addAll(activeLine)
+                active.surface = designSurface
+                active.texts.clear(); active.texts.addAll(dxfTexts)
+                active.hatches.clear(); active.hatches.addAll(dxfHatches)
             }
         }
-        val array = JSONArray()
-        drawings.forEach { doc ->
-            val obj = JSONObject()
-            obj.put("id", doc.id); obj.put("name", doc.name)
-            val pa = JSONArray()
-            doc.points.forEach { p -> pa.put(JSONObject().apply {
-                put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h)
-                put("raw", p.raw); put("description", p.description); put("color", p.color)
-            }) }
-            obj.put("points", pa)
-            fun vertexJson(v: Vertex) = JSONObject().apply { put("e",v.e); put("n",v.n); put("h",v.h); put("color",v.color); put("layer",v.layer) }
-            val la = JSONArray()
-            doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
-            obj.put("lines", la)
-            val aa = JSONArray(); doc.activeLine.forEach { aa.put(vertexJson(it)) }; obj.put("activeLine", aa)
-            val ta = JSONArray()
-            doc.texts.forEach { t -> ta.put(JSONObject().apply {
-                put("text",t.text); put("e",t.e); put("n",t.n); put("z",t.z); put("height",t.height)
-                put("rotation",t.rotation); put("widthFactor",t.widthFactor); put("hAlign",t.horizontalAlign)
-                put("vAlign",t.verticalAlign); put("color",t.color); put("layer",t.layer)
-            }) }
-            obj.put("texts",ta)
-            val ha = JSONArray()
-            doc.hatches.forEach { h -> ha.put(JSONObject().apply {
-                val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba)
-                put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
-            }) }
-            obj.put("hatches",ha)
-            val ds = doc.surface
-            if (ds != null) obj.put("surface", JSONObject().apply {
-                put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
-                put("leftWidth",ds.leftWidth); put("rightWidth",ds.rightWidth)
-                put("leftCrossSlope",ds.leftCrossSlope); put("rightCrossSlope",ds.rightCrossSlope)
-            })
-            array.put(obj)
+        val snapshot = drawings.map { doc ->
+            DrawingDocument(
+                doc.id, doc.name,
+                doc.points.toMutableList(),
+                doc.lines.map { it.toMutableList() }.toMutableList(),
+                doc.activeLine.toMutableList(),
+                doc.surface,
+                doc.texts.toMutableList(),
+                doc.hatches.map { it.copy(boundary = it.boundary.toList()) }.toMutableList()
+            )
         }
-        getSharedPreferences("surveying_drawings", MODE_PRIVATE).edit()
-            .putString("documents", array.toString())
-            .putString("active_id", activeDrawingId)
-            .apply()
+        val savedActiveId = activeDrawingId
+        persistenceExecutor.execute {
+            val array = JSONArray()
+            snapshot.forEach { doc ->
+                val obj = JSONObject()
+                obj.put("id", doc.id); obj.put("name", doc.name)
+                val pa = JSONArray()
+                doc.points.forEach { p -> pa.put(JSONObject().apply {
+                    put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h)
+                    put("raw", p.raw); put("description", p.description); put("color", p.color)
+                }) }
+                obj.put("points", pa)
+                fun vertexJson(v: Vertex) = JSONObject().apply { put("e",v.e); put("n",v.n); put("h",v.h); put("color",v.color); put("layer",v.layer) }
+                val la = JSONArray()
+                doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
+                obj.put("lines", la)
+                val aa = JSONArray(); doc.activeLine.forEach { aa.put(vertexJson(it)) }; obj.put("activeLine", aa)
+                val ta = JSONArray()
+                doc.texts.forEach { t -> ta.put(JSONObject().apply {
+                    put("text",t.text); put("e",t.e); put("n",t.n); put("z",t.z); put("height",t.height)
+                    put("rotation",t.rotation); put("widthFactor",t.widthFactor); put("hAlign",t.horizontalAlign)
+                    put("vAlign",t.verticalAlign); put("color",t.color); put("layer",t.layer)
+                }) }
+                obj.put("texts",ta)
+                val ha = JSONArray()
+                doc.hatches.forEach { h -> ha.put(JSONObject().apply {
+                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba)
+                    put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
+                }) }
+                obj.put("hatches",ha)
+                val ds = doc.surface
+                if (ds != null) obj.put("surface", JSONObject().apply {
+                    put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
+                    put("leftWidth",ds.leftWidth); put("rightWidth",ds.rightWidth)
+                    put("leftCrossSlope",ds.leftCrossSlope); put("rightCrossSlope",ds.rightCrossSlope)
+                })
+                array.put(obj)
+            }
+            getSharedPreferences("surveying_drawings", MODE_PRIVATE).edit()
+                .putString("documents", array.toString())
+                .putString("active_id", savedActiveId)
+                .apply()
+        }
     }
 
     private fun restoreDrawings() {
@@ -1509,7 +1531,8 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        persistDrawings()
+        // Persistence is scheduled by editing operations; never serialize the
+        // entire drawing as a side effect of a visual refresh.
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
@@ -2137,14 +2160,17 @@ class MainActivity : Activity() {
     }
 
     private fun persistPoints() {
-        val array = JSONArray()
-        points.forEach { p ->
-            array.put(JSONObject().apply {
-                put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h); put("raw", p.raw); put("description", p.description)
-            })
+        val pointSnapshot = points.toList()
+        persistenceExecutor.execute {
+            val array = JSONArray()
+            pointSnapshot.forEach { p ->
+                array.put(JSONObject().apply {
+                    put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h); put("raw", p.raw); put("description", p.description)
+                })
+            }
+            getSharedPreferences("surveying_points", MODE_PRIVATE).edit()
+                .putString("points", array.toString()).apply()
         }
-        getSharedPreferences("surveying_points", MODE_PRIVATE).edit()
-            .putString("points", array.toString()).apply()
         persistDrawings()
     }
 
@@ -2605,7 +2631,7 @@ class PlotView(context: Context) : View(context) {
         paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
-        (finishedLines + listOf(currentLine)).forEach { line ->
+        fun drawSurveyLine(line: List<Vertex>, lineIndex: Int) {
             if (line.size >= 2 && isLayerVisible(line.first().layer)) {
                 // Always render imported lines and polylines as outlines.
                 // Labels use FILL, so restore STROKE before each new path.
@@ -2629,28 +2655,28 @@ class PlotView(context: Context) : View(context) {
                     paint.pathEffect = null
                 }
                 // Show the measured length of every consecutive segment.
-                for (i in 0 until line.size - 1) {
-                    val p1 = line[i]
-                    val p2 = line[i + 1]
-                    val s1 = screen(p1)
-                    val s2 = screen(p2)
-                    val segmentLength = hypot(p2.e - p1.e, p2.n - p1.n)
-                    if (showSegmentLengths) {
-                        drawMapLabel(
-                            canvas,
-                            "${fmt(segmentLength)} m",
-                            (s1.x + s2.x) / 2f + 5f,
-                            (s1.y + s2.y) / 2f - 8f
-                        )
+                if (showSegmentLengths) {
+                    for (i in 0 until line.size - 1) {
+                        val p1 = line[i]
+                        val p2 = line[i + 1]
+                        val s1 = screen(p1)
+                        val s2 = screen(p2)
+                        val segmentLength = hypot(p2.e - p1.e, p2.n - p1.n)
+                        drawMapLabel(canvas, "${fmt(segmentLength)} m",
+                            (s1.x + s2.x) / 2f + 5f, (s1.y + s2.y) / 2f - 8f)
                     }
                 }
             }
         }
+        finishedLines.forEachIndexed { index, line -> drawSurveyLine(line, index) }
+        drawSurveyLine(currentLine, finishedLines.size)
 
         dxfTexts.filter { isLayerVisible(it.layer) }.forEach { label ->
             val p=screen(Vertex(label.e,label.n,label.z))
             val px=(label.height*baseScale*zoom).toFloat()
-            if(px>=1f && p.x.isFinite() && p.y.isFinite()) {
+            if(px>=1f && p.x.isFinite() && p.y.isFinite() &&
+                p.x >= -width.toFloat() && p.x <= width.toFloat()*2f &&
+                p.y >= -height.toFloat() && p.y <= height.toFloat()*2f) {
                 canvas.save()
                 canvas.translate(p.x,p.y)
                 canvas.rotate(-label.rotation.toFloat())
