@@ -472,9 +472,9 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             textDirection = View.TEXT_DIRECTION_LTR
             gravity = android.view.Gravity.CENTER_VERTICAL
-            // Shift both X and Y coordinate groups right together without changing their order.
-            // Keep the same total horizontal inset so the close control remains clear.
-            setPadding(dp(26), dp(7), dp(54), dp(7))
+            // Keep both complete coordinate groups 10dp farther from the red close control.
+            // The close control itself and X-then-Y order remain unchanged.
+            setPadding(dp(16), dp(7), dp(74), dp(7))
         }
         fun coordinateCell(axis: String): LinearLayout {
             val cell = LinearLayout(this).apply {
@@ -1093,7 +1093,9 @@ class MainActivity : Activity() {
                     val x=value(10); val y=value(20)
                     if (x != null && y != null) {
                         val v=vertex(x,y,value(30) ?: 0.0)
-                        importedPoints.add(SurveyPoint("DXF${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF"))
+                        if (v.e != 0.0 || v.n != 0.0) {
+                            importedPoints.add(SurveyPoint("DXF${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF"))
+                        }
                     }
                 }
                 "LINE" -> {
@@ -1776,8 +1778,12 @@ class MainActivity : Activity() {
                 val pa = obj.optJSONArray("points") ?: JSONArray()
                 for (j in 0 until pa.length()) {
                     val p = pa.getJSONObject(j)
-                    doc.points.add(SurveyPoint(p.optString("id"),p.optString("e"),p.optString("n"),
-                        p.optString("h"),p.optString("raw"),p.optString("description"),p.optInt("color", Color.rgb(255,171,64))))
+                    val px = p.optString("e").toDoubleOrNull()
+                    val py = p.optString("n").toDoubleOrNull()
+                    if (px != null && py != null && (px != 0.0 || py != 0.0)) {
+                        doc.points.add(SurveyPoint(p.optString("id"),p.optString("e"),p.optString("n"),
+                            p.optString("h"),p.optString("raw"),p.optString("description"),p.optInt("color", Color.rgb(255,171,64))))
+                    }
                 }
                 fun readVertex(v: JSONObject) = Vertex(v.optDouble("e"),v.optDouble("n"),v.optDouble("h"),v.optInt("color", Color.rgb(52,164,255)),v.optString("layer","0"))
                 val la = obj.optJSONArray("lines") ?: JSONArray()
@@ -2465,6 +2471,9 @@ class MainActivity : Activity() {
         val x = number(fields[1]) ?: return null
         val y = number(fields[2]) ?: return null
         val z = number(fields[3]) ?: return null
+        // Never import a survey point at the artificial (0, 0) map origin.
+        if ((x.toDoubleOrNull() ?: Double.NaN) == 0.0 &&
+            (y.toDoubleOrNull() ?: Double.NaN) == 0.0) return null
         return SurveyPoint(id, x, y, z, record, fields.getOrNull(4)?.trim().orEmpty())
     }
 
@@ -2498,7 +2507,8 @@ class MainActivity : Activity() {
         val nRaw = words[82]?.toDoubleOrNull() ?: return null
         val hRaw = words[83]?.toDoubleOrNull() ?: return null
         if (!eRaw.isFinite() || !nRaw.isFinite() || !hRaw.isFinite()) return null
-        if (eRaw == 0.0 && nRaw == 0.0 && hRaw == 0.0) return null
+        // Reject the map origin regardless of elevation; it must never become a survey point.
+        if (eRaw == 0.0 && nRaw == 0.0) return null
 
         return SurveyPoint(
             id = id,
@@ -2531,8 +2541,12 @@ class MainActivity : Activity() {
             val array = JSONArray(saved)
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
-                points.add(SurveyPoint(item.optString("id"), item.optString("e"),
-                    item.optString("n"), item.optString("h"), item.optString("raw"), item.optString("description")))
+                val px = item.optString("e").toDoubleOrNull()
+                val py = item.optString("n").toDoubleOrNull()
+                if (px != null && py != null && (px != 0.0 || py != 0.0)) {
+                    points.add(SurveyPoint(item.optString("id"), item.optString("e"),
+                        item.optString("n"), item.optString("h"), item.optString("raw"), item.optString("description")))
+                }
             }
         } catch (_: Exception) {
             status.text = "بازیابی نقاط ذخیره‌شده ناموفق بود؛ داده جدید همچنان قابل ثبت است."
@@ -3539,19 +3553,19 @@ class PlotView(context: Context) : View(context) {
                 lineTo(x + dpLocal(8f), y + dpLocal(31f))
                 close()
             }
-            // Longer cursor stem: a clear 40 dp connector between the arrow and circle.
+            // Exact 20dp connector from the arrow tip area to the circle edge.
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2.5f)
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawLine(x + dpLocal(8f), y + dpLocal(30f), x + dpLocal(15f), y + dpLocal(70f), paint)
+            canvas.drawLine(x + dpLocal(8f), y + dpLocal(30f), x + dpLocal(15f), y + dpLocal(50f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(80f), dpLocal(10f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
             canvas.drawPath(marker, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(80f), dpLocal(10f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
             canvas.drawPath(marker, paint)
         }
     }
