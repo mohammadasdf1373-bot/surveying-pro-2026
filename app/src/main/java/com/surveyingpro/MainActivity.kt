@@ -355,7 +355,20 @@ class MainActivity : Activity() {
         ))
 
         category("CAD LAB", Color.rgb(35, 115, 145), listOf(
-            "دموی قابلیت‌های CAD" to {
+            "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
+            "انتخاب کادری عوارض" to {
+                plot.mode = PlotView.Mode.SELECT_GROUP
+                status.text = "کادر انتخاب را دور خطوط و عوارض موردنظر بکش."
+            },
+            "اندازه‌گیری فاصله" to {
+                plot.mode = PlotView.Mode.DIMENSION
+                status.text = "نقطه اول و سپس نقطه دوم را برای اندازه‌گیری انتخاب کن."
+            },
+            "نمایش کامل نقشه" to {
+                plot.fitToDataPublic()
+                status.text = "نمای کامل نقشه نمایش داده شد."
+            },
+            "دموی آموزشی مستقل" to {
                 startActivity(Intent(this, CadEngineDemoActivity::class.java))
             }
         ))
@@ -1073,6 +1086,34 @@ class MainActivity : Activity() {
         mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }
         startGpsUpdates()
         status.text = "در حال نمایش موقعیت گوشی روی نقشه"
+    }
+
+    /**
+     * Layer controls from the Fast DWG learning workspace, applied to the
+     * production Surveying Pro PlotView. This keeps DXF import and survey
+     * geometry in the same drawing instead of opening the demo's separate,
+     * simplified DXF parser.
+     */
+    private fun showCadLayerManager() {
+        val layers = plot.availableLayers()
+        if (layers.isEmpty()) {
+            status.text = "هنوز لایه‌ای برای مدیریت در نقشه وجود ندارد."
+            Toast.makeText(this, "ابتدا یک فایل DXF وارد کن.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val checked = BooleanArray(layers.size) { index ->
+            plot.isLayerVisible(layers[index])
+        }
+        AlertDialog.Builder(this)
+            .setTitle("مدیریت لایه‌های CAD")
+            .setMultiChoiceItems(layers.toTypedArray(), checked) { _, which, visible ->
+                plot.setLayerVisibility(layers[which], visible)
+            }
+            .setNeutralButton("روشن‌کردن همه") { _, _ ->
+                layers.forEach { plot.setLayerVisibility(it, true) }
+            }
+            .setPositiveButton("بستن", null)
+            .show()
     }
 
     private fun showCadView() {
