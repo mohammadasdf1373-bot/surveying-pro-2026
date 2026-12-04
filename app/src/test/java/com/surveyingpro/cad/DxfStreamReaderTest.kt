@@ -155,4 +155,21 @@ class DxfStreamReaderTest {
         """)
         assertTrue(entities.isEmpty())
     }
+    @Test fun streamsMoreThanOneThousandEntities() {
+        val source = buildString {
+            append("0\nSECTION\n2\nENTITIES\n")
+            repeat(2500) { index ->
+                append("0\nLINE\n10\n")
+                append(index)
+                append("\n20\n0\n11\n")
+                append(index + 1)
+                append("\n21\n1\n")
+            }
+            append("0\nENDSEC\n0\nEOF\n")
+        }
+        val entities = read(source)
+        assertEquals(2500, entities.size)
+        assertEquals(2499.0, entities.last().xy[0], 0.0)
+    }
+
 }
