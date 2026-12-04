@@ -2440,7 +2440,11 @@ class PlotView(context: Context) : View(context) {
     var onQuickSelection: ((AlignGroupSelection) -> Unit)? = null
     var onColorGroupBoxSelected: ((AlignGroupSelection) -> Unit)? = null
     var highlightedLineIndices: Set<Int> = emptySet()
-        set(value) { field = value; invalidate() }
+        set(value) {
+            field = value
+            scheduleLinePathBuild()
+            invalidate()
+        }
     var onAlignPointTap: ((Vertex) -> Unit)? = null
     var alignRubberAnchor: Vertex? = null
     var alignInstruction: String = "برای شروع، نقطه اولِ گروه مبدأ را انتخاب کنید"
@@ -2537,6 +2541,20 @@ class PlotView(context: Context) : View(context) {
 
     private val drawingEngine = UnifiedDrawingEngine()
 
+    // Cached world-space paths keep large DXF polylines from being rebuilt on
+    // every frame. Path generation runs off the UI thread; rendering only applies
+    // the current pan/zoom matrix and draws a small number of cached paths.
+    private val pathCacheLock = Any()
+    @Volatile private var cachedLinePaths: Map<Pair<String, Int>, Path> = emptyMap()
+    @Volatile private var cachedSelectedPaths: Map<String, Path> = emptyMap()
+    @Volatile private var cachedOriginE = 0.0
+    @Volatile private var cachedOriginN = 0.0
+    private var pathBuildVersion = 0
+    private var lastScheduledLineSignature = Long.MIN_VALUE
+    private var lastScheduledSelection: Set<Int> = emptySet()
+    private var lastScheduledOriginE = Double.NaN
+    private var lastScheduledOriginN = Double.NaN
+
     /** All survey and CAD entities are published to one shared drawing snapshot. */
     fun setDocument(
         points: List<SurveyPoint>,
@@ -2568,11 +2586,143 @@ class PlotView(context: Context) : View(context) {
         if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
             fitToData()
         }
+        scheduleLinePathBuild()
         invalidate()
     }
 
     fun setAnnotations(texts: List<DxfText>, hatches: List<HatchRegion>) {
         setDocument(surveyPoints, finishedLines, currentLine, designSurface, texts, hatches)
+    }
+
+    private fun lineGeometrySignature(): Long {
+        var signature = 1125899906842597L
+        signature = signature * 31L + System.identityHashCode(finishedLines).toLong()
+        signature = signature * 31L + finishedLines.size.toLong()
+        finishedLines.forEach { line ->
+            signature = signature * 31L + System.identityHashCode(line).toLong()
+            signature = signature * 31L + line.size.toLong()
+            val first = line.firstOrNull()
+            val middle = line.getOrNull(line.size / 2)
+            val last = line.lastOrNull()
+            signature = signature * 31L + (first?.color ?: 0).toLong()
+            signature = signature * 31L + (first?.layer?.hashCode() ?: 0).toLong()
+            signature = signature * 31L + (middle?.hashCode() ?: 0).toLong()
+            signature = signature * 31L + (last?.hashCode() ?: 0).toLong()
+        }
+        return signature
+    }
+
+    private fun scheduleLinePathBuild() {
+        val signature = lineGeometrySignature()
+        val selection = highlightedLineIndices.toSet()
+        val originE = centerE
+        val originN = centerN
+        if (signature == lastScheduledLineSignature &&
+            selection == lastScheduledSelection &&
+            originE == lastScheduledOriginE && originN == lastScheduledOriginN) return
+
+        lastScheduledLineSignature = signature
+        lastScheduledSelection = selection
+        lastScheduledOriginE = originE
+        lastScheduledOriginN = originN
+
+        val snapshot = finishedLines
+        val version = synchronized(pathCacheLock) {
+            pathBuildVersion += 1
+            pathBuildVersion
+        }
+        if (snapshot.isEmpty()) {
+            cachedLinePaths = emptyMap()
+            cachedSelectedPaths = emptyMap()
+            cachedOriginE = originE
+            cachedOriginN = originN
+            postInvalidateOnAnimation()
+            return
+        }
+
+        kotlin.concurrent.thread(name = "SurveyingPro-CAD-PathCache") {
+            try {
+                val paths = HashMap<Pair<String, Int>, Path>()
+                val selectedPaths = HashMap<String, Path>()
+                snapshot.forEachIndexed { index, line ->
+                    if (line.size < 2) return@forEachIndexed
+                    val layer = line.first().layer
+                    val target = if (index in selection) {
+                        selectedPaths.getOrPut(layer) { Path() }
+                    } else {
+                        paths.getOrPut(layer to line.first().color) { Path() }
+                    }
+                    var started = false
+                    line.forEach { vertex ->
+                        if (!vertex.e.isFinite() || !vertex.n.isFinite()) return@forEach
+                        val x = (vertex.e - originE).toFloat()
+                        val y = (vertex.n - originN).toFloat()
+                        if (!started) {
+                            target.moveTo(x, y)
+                            started = true
+                        } else {
+                            target.lineTo(x, y)
+                        }
+                    }
+                }
+                synchronized(pathCacheLock) {
+                    if (version == pathBuildVersion) {
+                        cachedLinePaths = paths
+                        cachedSelectedPaths = selectedPaths
+                        cachedOriginE = originE
+                        cachedOriginN = originN
+                    }
+                }
+                postInvalidateOnAnimation()
+            } catch (_: Exception) {
+                // Keep the last complete cache visible if a rebuild is interrupted.
+            }
+        }
+    }
+
+    private fun drawCachedFinishedLines(canvas: Canvas) {
+        if (cachedLinePaths.isEmpty() && cachedSelectedPaths.isEmpty()) return
+        val scale = (baseScale * zoom).coerceAtLeast(1e-8f)
+        canvas.save()
+        canvas.translate(
+            width / 2f + ((cachedOriginE - centerE) * scale).toFloat() + panX,
+            height / 2f - ((cachedOriginN - centerN) * scale).toFloat() + panY
+        )
+        canvas.scale(scale, -scale)
+        paint.style = Paint.Style.STROKE
+        paint.pathEffect = null
+        paint.strokeWidth = 3f / scale
+        cachedLinePaths.forEach { (key, path) ->
+            if (!isLayerVisible(key.first)) return@forEach
+            paint.color = key.second
+            canvas.drawPath(path, paint)
+        }
+        cachedSelectedPaths.forEach { (layer, path) ->
+            if (!isLayerVisible(layer)) return@forEach
+            paint.color = Color.WHITE
+            paint.strokeWidth = 5f / scale
+            paint.pathEffect = DashPathEffect(
+                floatArrayOf(dpLocal(9f) / scale, dpLocal(7f) / scale), 0f
+            )
+            canvas.drawPath(path, paint)
+            paint.pathEffect = null
+        }
+        canvas.restore()
+
+        // Preserve the optional segment-length labels without burdening every frame
+        // for large drawings; the normal CAD path rendering above remains cached.
+        if (showSegmentLengths && finishedLines.size <= 1500) {
+            finishedLines.forEach { line ->
+                if (!isLayerVisible(line.firstOrNull()?.layer ?: "0")) return@forEach
+                for (i in 0 until line.size - 1) {
+                    val a = screen(line[i])
+                    val b = screen(line[i + 1])
+                    val length = hypot(line[i + 1].e - line[i].e, line[i + 1].n - line[i].n)
+                    drawMapLabel(canvas, "${fmt(length)} m",
+                        (a.x + b.x) / 2f + 5f, (a.y + b.y) / 2f - 8f)
+                }
+            }
+        }
     }
 
     // World/screen transform. Coordinates stay raw; only screen rendering is scaled.
@@ -2646,6 +2796,7 @@ class PlotView(context: Context) : View(context) {
         panX = 0f
         panY = 0f
         fitToData()
+        scheduleLinePathBuild()
         invalidate()
     }
 
@@ -2747,6 +2898,7 @@ class PlotView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!initialized) fitToData()
+        scheduleLinePathBuild()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -2814,6 +2966,9 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
+        // Finished survey/DXF polylines use the off-thread world-space cache.
+        drawCachedFinishedLines(canvas)
+
         paint.color = Color.rgb(52, 164, 255)
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
@@ -2853,7 +3008,8 @@ class PlotView(context: Context) : View(context) {
                 }
             }
         }
-        finishedLines.forEachIndexed { index, line -> drawSurveyLine(line, index) }
+        // The active line is short and changes with every survey observation,
+        // so it remains directly rendered while completed lines stay cached.
         drawSurveyLine(currentLine, finishedLines.size)
 
         dxfTexts.forEach { label ->
