@@ -191,197 +191,66 @@ object DxfStreamReader {
      */
     private fun decodeHatch(fields: List<Pair<Int, String>>, layer: String, color: Int): CadEntity? {
         val loops = ArrayList<DoubleArray>()
-        val elevation = fields.firstOrNull { it.first == 30 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 0.0
-        val normalX = fields.firstOrNull { it.first == 210 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 0.0
-        val normalY = fields.firstOrNull { it.first == 220 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 0.0
-        val normalZ = fields.firstOrNull { it.first == 230 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 1.0
+        var current = ArrayList<Pair<Double, Double>>()
+        var pendingX: Double? = null
+        var pendingEndX: Double? = null
+        var inBoundary = false
 
-        fun closeEnough(a: Pair<Double, Double>, b: Pair<Double, Double>): Boolean =
-            hypot(a.first - b.first, a.second - b.second) <= 1e-8
-
-        fun appendArc(
-            out: ArrayList<Pair<Double, Double>>,
-            cx: Double, cy: Double, radius: Double,
-            startDegrees: Double, sweepDegrees: Double
-        ) {
-            if (!cx.isFinite() || !cy.isFinite() || !radius.isFinite() || radius <= 0.0) return
-            val steps = ceil(abs(sweepDegrees) / 5.0).toInt().coerceIn(2, 720)
-            val firstAngle = Math.toRadians(startDegrees)
-            val start = (cx + radius * cos(firstAngle)) to (cy + radius * sin(firstAngle))
-            if (out.isEmpty()) out.add(start)
-            else if (!closeEnough(out.last(), start)) out.add(start)
-            for (step in 1..steps) {
-                val angle = Math.toRadians(startDegrees + sweepDegrees * step / steps)
-                out.add((cx + radius * cos(angle)) to (cy + radius * sin(angle)))
+        fun finishLoop() {
+            if (current.size >= 3) {
+                val cleaned = ArrayList<Pair<Double, Double>>()
+                for (p in current) {
+                    if (cleaned.isEmpty() || cleaned.last() != p) cleaned.add(p)
+                }
+                if (cleaned.size >= 3) loops.add(pointsToArray(cleaned))
             }
+            current = ArrayList()
+            pendingX = null
+            pendingEndX = null
         }
 
-        var index = 0
-        while (index < fields.size) {
-            if (fields[index].first != 92) { index++; continue }
-            val pathFlags = fields[index].second.toIntOrNull() ?: 0
-            index++
-            while (index < fields.size && fields[index].first != 93 &&
-                fields[index].first != 92 && fields[index].first != 78) index++
-            if (index >= fields.size || fields[index].first != 93) continue
-            val itemCount = (fields[index].second.toIntOrNull() ?: 0).coerceIn(0, 100000)
-            index++
-            val loop = ArrayList<Pair<Double, Double>>()
-
-            if ((pathFlags and 2) != 0) {
-                var closed = false
-                var hasBulge = false
-                while (index < fields.size && fields[index].first != 10 &&
-                    fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
-                    when (fields[index].first) {
-                        72 -> hasBulge = fields[index].second.toIntOrNull() == 1
-                        73 -> closed = fields[index].second.toIntOrNull() == 1
-                    }
-                    index++
+        for ((code, raw) in fields) {
+            val value = raw.toDoubleOrNull()?.takeIf { it.isFinite() }
+            when (code) {
+                92 -> {
+                    if (inBoundary) finishLoop()
+                    inBoundary = true
                 }
-                val vertices = ArrayList<Triple<Double, Double, Double>>(itemCount.coerceAtMost(10000))
-                var readCount = 0
-                while (index < fields.size && readCount < itemCount &&
-                    fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
-                    if (fields[index].first != 10) { index++; continue }
-                    val x = fields[index].second.toDoubleOrNull()
-                    index++
-                    var y: Double? = null
-                    var bulge = 0.0
-                    while (index < fields.size && fields[index].first != 10 &&
-                        fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
-                        when (fields[index].first) {
-                            20 -> y = fields[index].second.toDoubleOrNull()
-                            42 -> bulge = fields[index].second.toDoubleOrNull() ?: 0.0
-                        }
-                        index++
-                    }
-                    if (x != null && y != null && x.isFinite() && y.isFinite()) {
-                        vertices.add(Triple(x, y, if (hasBulge) bulge else 0.0))
-                    }
-                    readCount++
+                10 -> if (inBoundary) pendingX = value
+                20 -> if (inBoundary && pendingX != null && value != null) {
+                    current.add(pendingX!! to value)
+                    pendingX = null
                 }
-                if (vertices.size >= 2) {
-                    val segmentCount = if (closed) vertices.size else vertices.size - 1
-                    for (segment in 0 until segmentCount) {
-                        val a = vertices[segment]
-                        val b = vertices[(segment + 1) % vertices.size]
-                        val startPoint = a.first to a.second
-                        if (loop.isEmpty()) loop.add(startPoint)
-                        else if (!closeEnough(loop.last(), startPoint)) loop.add(startPoint)
-                        val dx = b.first - a.first
-                        val dy = b.second - a.second
-                        val chord = hypot(dx, dy)
-                        val bulge = a.third
-                        if (abs(bulge) > 1e-10 && chord > 1e-10) {
-                            val sweep = Math.toDegrees(4.0 * kotlin.math.atan(bulge))
-                            val offset = chord * (1.0 - bulge * bulge) / (4.0 * bulge)
-                            val cx = (a.first + b.first) / 2.0 - (dy / chord) * offset
-                            val cy = (a.second + b.second) / 2.0 + (dx / chord) * offset
-                            val radius = hypot(a.first - cx, a.second - cy)
-                            val startAngle = Math.toDegrees(kotlin.math.atan2(a.second - cy, a.first - cx))
-                            val steps = ceil(abs(sweep) / 5.0).toInt().coerceIn(2, 720)
-                            for (step in 1 until steps) {
-                                val angle = Math.toRadians(startAngle + sweep * step / steps)
-                                loop.add((cx + radius * cos(angle)) to (cy + radius * sin(angle)))
-                            }
-                        }
-                        loop.add(b.first to b.second)
-                    }
-                }
-            } else {
-                var edgesRead = 0
-                while (index < fields.size && edgesRead < itemCount &&
-                    fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
-                    if (fields[index].first != 72) { index++; continue }
-                    val edgeType = fields[index].second.toIntOrNull() ?: 0
-                    index++
-                    val edgeData = ArrayList<Pair<Int, String>>()
-                    while (index < fields.size && fields[index].first != 72 &&
-                        fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
-                        edgeData.add(fields[index])
-                        index++
-                    }
-                    edgesRead++
-                    fun edgeValue(code: Int): Double? = edgeData.firstOrNull { it.first == code }
-                        ?.second?.toDoubleOrNull()?.takeIf { it.isFinite() }
-                    when (edgeType) {
-                        1 -> {
-                            val x1 = edgeValue(10); val y1 = edgeValue(20)
-                            val x2 = edgeValue(11); val y2 = edgeValue(21)
-                            if (x1 != null && y1 != null && x2 != null && y2 != null) {
-                                val a = x1 to y1
-                                if (loop.isEmpty()) loop.add(a)
-                                else if (!closeEnough(loop.last(), a)) loop.add(a)
-                                loop.add(x2 to y2)
-                            }
-                        }
-                        2 -> {
-                            val cx = edgeValue(10); val cy = edgeValue(20)
-                            val radius = edgeValue(40); val start = edgeValue(50); val end = edgeValue(51)
-                            if (cx != null && cy != null && radius != null && start != null && end != null) {
-                                val ccw = edgeValue(73)?.toInt() == 1
-                                var sweep = if (ccw) end - start else start - end
-                                while (sweep < 0.0) sweep += 360.0
-                                while (sweep >= 360.0) sweep -= 360.0
-                                if (!ccw) sweep = -sweep
-                                appendArc(loop, cx, cy, radius, start, sweep)
-                            }
-                        }
-                        // Ellipse and spline boundaries are not interpreted as straight
-                        // lines: unsupported curved edge types are skipped rather than
-                        // manufacturing long, incorrect chords from their control data.
-                        else -> Unit
-                    }
-                }
-            }
-
-            if (loop.size >= 3) {
-                val cleaned = ArrayList<Pair<Double, Double>>(loop.size)
-                for (point in loop) {
-                    if (cleaned.isEmpty() || !closeEnough(cleaned.last(), point)) cleaned.add(point)
-                }
-                if (cleaned.size >= 3) {
-                    if (!closeEnough(cleaned.first(), cleaned.last())) cleaned.add(cleaned.first())
-                    val wcs = DoubleArray(cleaned.size * 2)
-                    cleaned.forEachIndexed { i, point ->
-                        val transformed = ocsToWcs(point.first, point.second, elevation, normalX, normalY, normalZ)
-                        wcs[i * 2] = transformed.first
-                        wcs[i * 2 + 1] = transformed.second
-                    }
-                    loops.add(wcs)
+                11 -> if (inBoundary) pendingEndX = value
+                21 -> if (inBoundary && pendingEndX != null && value != null) {
+                    current.add(pendingEndX!! to value)
+                    pendingEndX = null
                 }
             }
         }
-
+        if (inBoundary) finishLoop()
         if (loops.isEmpty()) return null
-        val outer = loops.first()
+
+        val all = loops.first()
         val solid = fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() == 1
-        val angle = fields.firstOrNull { it.first == 53 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 45.0
-        val offsetX = fields.firstOrNull { it.first == 45 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 0.0
-        val offsetY = fields.firstOrNull { it.first == 46 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 0.0
+        val angle = fields.firstOrNull { it.first == 53 }?.second?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 45.0
+        val offsetX = fields.firstOrNull { it.first == 45 }?.second?.toDoubleOrNull() ?: 0.0
+        val offsetY = fields.firstOrNull { it.first == 46 }?.second?.toDoubleOrNull() ?: 0.0
         val declaredSpacing = hypot(offsetX, offsetY)
         var minX = Double.POSITIVE_INFINITY
         var minY = Double.POSITIVE_INFINITY
         var maxX = Double.NEGATIVE_INFINITY
         var maxY = Double.NEGATIVE_INFINITY
         var i = 0
-        while (i + 1 < outer.size) {
-            minX = minOf(minX, outer[i]); maxX = maxOf(maxX, outer[i])
-            minY = minOf(minY, outer[i + 1]); maxY = maxOf(maxY, outer[i + 1])
+        while (i + 1 < all.size) {
+            minX = minOf(minX, all[i]); maxX = maxOf(maxX, all[i])
+            minY = minOf(minY, all[i + 1]); maxY = maxOf(maxY, all[i + 1])
             i += 2
         }
-        val fallbackSpacing = (hypot(maxX - minX, maxY - minY) / 30.0).coerceAtLeast(1.0)
+        val fallbackSpacing = hypot(maxX - minX, maxY - minY).coerceAtLeast(1.0) / 30.0
         val spacing = if (declaredSpacing > 1e-9) declaredSpacing else fallbackSpacing
         return CadEntity(
-            xy = outer,
+            xy = all,
             closed = true,
             layer = layer,
             colorArgb = color,
