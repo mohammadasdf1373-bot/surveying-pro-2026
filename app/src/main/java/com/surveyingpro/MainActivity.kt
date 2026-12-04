@@ -939,7 +939,9 @@ class MainActivity : Activity() {
                 )
             }
             runOnUiThread {
-                plot.setCadGeometry(staging)
+                // DXF import is additive: keep every entity already present in this map.
+                // Only New Map calls clearDrawingState() and starts with an empty CAD store.
+                plot.appendCadGeometry(staging)
                 plot.resetView()
                 status.text = if (summary.unsupportedEntities > 0) {
                     "ورود با موتور CAD سریع انجام شد | عوارض: ${summary.importedEntities} | " +
@@ -2860,6 +2862,13 @@ class PlotView(context: Context) : View(context) {
 
     fun setCadGeometry(store: GeometryStore) {
         cadGeometry = store
+        invalidate()
+    }
+
+    /** Merge a newly imported DXF into the active map, preserving prior CAD entities. */
+    fun appendCadGeometry(store: GeometryStore) {
+        if (store.size() == 0) return
+        cadGeometry.addAll(store.all())
         invalidate()
     }
 
