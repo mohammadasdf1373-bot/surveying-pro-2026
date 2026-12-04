@@ -1,7 +1,7 @@
 name: Android Build
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dxf-streaming-lab ]
   workflow_dispatch:
 permissions:
   contents: read
