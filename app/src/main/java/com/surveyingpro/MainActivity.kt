@@ -3094,24 +3094,39 @@ class PlotView(context: Context) : View(context) {
     private var longPressRunnable: Runnable? = null
     private var longPressTriggered = false
     private var multiTouchGesture = false
+    private var lastMultiTouchFocusX = 0f
+    private var lastMultiTouchFocusY = 0f
+    private var lastScaleFocusX = 0f
+    private var lastScaleFocusY = 0f
 
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean = true
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                lastScaleFocusX = detector.focusX
+                lastScaleFocusY = detector.focusY
+                return true
+            }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                // Permit deep CAD inspection (centimeter-scale gaps on large drawings).
+                // Apply zoom and two-finger centroid movement together. Using the
+                // previous focus keeps the world point under the fingers anchored.
                 zoom = (zoom * detector.scaleFactor).coerceIn(0.15f, 100000f)
                 val factor = zoom / oldZoom
-                // Keep the world coordinate under the pinch focus fixed while zooming.
                 val centerX = width / 2f
                 val centerY = height / 2f
-                panX = detector.focusX - centerX - (detector.focusX - centerX - panX) * factor
-                panY = detector.focusY - centerY - (detector.focusY - centerY - panY) * factor
+                panX = detector.focusX - centerX - (lastScaleFocusX - centerX - panX) * factor
+                panY = detector.focusY - centerY - (lastScaleFocusY - centerY - panY) * factor
+                lastScaleFocusX = detector.focusX
+                lastScaleFocusY = detector.focusY
                 postInvalidateOnAnimation()
                 return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                lastMultiTouchFocusX = detector.focusX
+                lastMultiTouchFocusY = detector.focusY
             }
         }
     )
@@ -3576,34 +3591,41 @@ class PlotView(context: Context) : View(context) {
                 }
                 if (entity.closed) path.close()
                 if (entity.hatchLoops.isNotEmpty()) {
-                    val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
-                    val boundaries = ArrayList<Path>(entity.hatchLoops.size)
-                    entity.hatchLoops.forEach { loop ->
-                        if (loop.size >= 6) {
-                            val loopPath = Path()
-                            val p0 = screen(Vertex(loop[0], loop[1]))
-                            loopPath.moveTo(p0.x, p0.y)
-                            var j = 2
-                            while (j + 1 < loop.size) {
-                                val q = screen(Vertex(loop[j], loop[j + 1]))
-                                loopPath.lineTo(q.x, q.y)
-                                j += 2
+                    // During a two-finger gesture, draw the entity outline only.
+                    // The exact hatch fill/pattern is restored on the first full frame
+                    // after the gesture; hatch geometry and import data are untouched.
+                    if (!multiTouchGesture) {
+                        val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
+                        val boundaries = ArrayList<Path>(entity.hatchLoops.size)
+                        entity.hatchLoops.forEach { loop ->
+                            if (loop.size >= 6) {
+                                val loopPath = Path()
+                                val p0 = screen(Vertex(loop[0], loop[1]))
+                                loopPath.moveTo(p0.x, p0.y)
+                                var j = 2
+                                while (j + 1 < loop.size) {
+                                    val q = screen(Vertex(loop[j], loop[j + 1]))
+                                    loopPath.lineTo(q.x, q.y)
+                                    j += 2
+                                }
+                                loopPath.close()
+                                fill.addPath(loopPath)
+                                boundaries.add(loopPath)
                             }
-                            loopPath.close()
-                            fill.addPath(loopPath)
-                            boundaries.add(loopPath)
                         }
-                    }
-                    if (entity.hatchSolid) {
-                        paint.style = Paint.Style.FILL
-                        paint.alpha = 70
-                        canvas.drawPath(fill, paint)
-                        paint.alpha = 255
+                        if (entity.hatchSolid) {
+                            paint.style = Paint.Style.FILL
+                            paint.alpha = 70
+                            canvas.drawPath(fill, paint)
+                            paint.alpha = 255
+                        } else {
+                            drawFastHatchPattern(canvas, entity, fill)
+                        }
+                        paint.style = Paint.Style.STROKE
+                        boundaries.forEach { canvas.drawPath(it, paint) }
                     } else {
-                        drawFastHatchPattern(canvas, entity, fill)
+                        canvas.drawPath(path, paint)
                     }
-                    paint.style = Paint.Style.STROKE
-                    boundaries.forEach { canvas.drawPath(it, paint) }
                 } else if (coords.size == 2) {
                     val point = screen(Vertex(coords[0], coords[1]))
                     paint.style = Paint.Style.FILL
@@ -3614,7 +3636,9 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        dxfHatches.forEach { hatch ->
+        // Imported hatch pattern generation is deferred only while fingers move.
+        // The original hatch model and rendering algorithm remain unchanged.
+        if (!multiTouchGesture) dxfHatches.forEach { hatch ->
             val loops = hatch.loops.ifEmpty { listOf(hatch.boundary) }.filter { it.size >= 3 }
             if (isLayerVisible(hatch.layer) && loops.isNotEmpty()) {
                 val screenLoops = loops.map { loop -> loop.map { screen(it) } }
@@ -3710,7 +3734,7 @@ class PlotView(context: Context) : View(context) {
                     paint.pathEffect = null
                 }
                 // Show the measured length of every consecutive segment.
-                if (showSegmentLengths) {
+                if (showSegmentLengths && !multiTouchGesture) {
                     for (i in 0 until line.size - 1) {
                         val p1 = line[i]
                         val p2 = line[i + 1]
@@ -3727,7 +3751,7 @@ class PlotView(context: Context) : View(context) {
         // so it remains directly rendered while completed lines stay cached.
         drawSurveyLine(currentLine, finishedLines.size)
 
-        dxfTexts.forEach { label ->
+        if (!multiTouchGesture) dxfTexts.forEach { label ->
             if (!isLayerVisible(label.layer)) return@forEach
             val p=screen(Vertex(label.e,label.n,label.z))
             val px=(label.height*baseScale*zoom).toFloat()
@@ -4099,6 +4123,8 @@ class PlotView(context: Context) : View(context) {
                 multiTouchGesture = true
                 moved = true
                 boxSelecting = false
+                lastMultiTouchFocusX = (0 until event.pointerCount).map { event.getX(it) }.average().toFloat()
+                lastMultiTouchFocusY = (0 until event.pointerCount).map { event.getY(it) }.average().toFloat()
                 // A pinch is a view gesture, never a snap-picking gesture.
                 snapPreview = null
                 snapKind = ""
@@ -4123,6 +4149,18 @@ class PlotView(context: Context) : View(context) {
                     moved = true
                     snapPreview = null
                     snapKind = ""
+                    if (event.pointerCount >= 2) {
+                        val focusX = (0 until event.pointerCount).map { event.getX(it) }.average().toFloat()
+                        val focusY = (0 until event.pointerCount).map { event.getY(it) }.average().toFloat()
+                        // ScaleGestureDetector handles centroid movement while scaling.
+                        // If span is unchanged, translate the map directly from centroid delta.
+                        if (!scaleDetector.isInProgress) {
+                            panX += focusX - lastMultiTouchFocusX
+                            panY += focusY - lastMultiTouchFocusY
+                        }
+                        lastMultiTouchFocusX = focusX
+                        lastMultiTouchFocusY = focusY
+                    }
                     postInvalidateOnAnimation()
                     return true
                 }
