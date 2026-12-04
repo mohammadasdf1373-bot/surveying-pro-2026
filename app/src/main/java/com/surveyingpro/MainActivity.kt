@@ -1257,7 +1257,6 @@ class MainActivity : Activity() {
                                     loop.add(vertex(b.first, b.second, hatchZ))
                                 }
                             }
-                            if (!closed && vertices.isNotEmpty()) loop.add(vertex(vertices.last().first, vertices.last().second, hatchZ))
                         } else {
                             // Edge-based loops: support line and circular-arc edges.
                             var edgesRead = 0
