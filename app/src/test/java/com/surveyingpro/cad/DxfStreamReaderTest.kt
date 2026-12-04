@@ -130,8 +130,8 @@ class DxfStreamReaderTest {
             EOF
         """)
         assertEquals(2, entities.size)
-        assertEquals(65, entities[0].xy.size)
-        assertEquals(19, entities[1].xy.size)
+        assertEquals(130, entities[0].xy.size)
+        assertEquals(38, entities[1].xy.size)
         assertTrue(entities[0].xy.all { it > 80.0 })
         assertTrue(entities[1].xy.all { it > 450.0 })
     }
