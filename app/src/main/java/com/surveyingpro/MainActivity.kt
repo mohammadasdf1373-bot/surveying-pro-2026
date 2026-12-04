@@ -24,7 +24,9 @@ class MainActivity : ComponentActivity() {
                 var count=0
                 try {
                     contentResolver.openInputStream(uri)?.use { stream ->
-                        DxfStreamReader.read(stream,{ entity -> cad.addEntity(entity); count++ })
+                        DxfStreamReader.read(stream,{ entity -> cad.addEntity(entity); count++ },{ lines ->
+                            runOnUiThread { status.text="در حال ورود نقشه... خطوط خوانده‌شده: $lines | عوارض: $count" }
+                        })
                     } ?: throw IllegalStateException("فایل قابل خواندن نیست")
                     runOnUiThread { status.text="تعداد عوارض: $count"; cad.fitDrawing() }
                 } catch(e:Exception){ runOnUiThread { status.text="خطا در خواندن فایل"; Toast.makeText(this,e.message ?: "DXF error",Toast.LENGTH_LONG).show() } }
