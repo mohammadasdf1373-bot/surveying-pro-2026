@@ -3098,6 +3098,7 @@ class PlotView(context: Context) : View(context) {
     private var lastMultiTouchFocusY = 0f
     private var lastScaleFocusX = 0f
     private var lastScaleFocusY = 0f
+    private var scaleUpdatedThisEvent = false
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -3109,6 +3110,7 @@ class PlotView(context: Context) : View(context) {
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
+                scaleUpdatedThisEvent = true
                 val oldZoom = zoom
                 // Apply zoom and two-finger centroid movement together. Using the
                 // previous focus keeps the world point under the fingers anchored.
@@ -4065,6 +4067,7 @@ class PlotView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleUpdatedThisEvent = false
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -4152,9 +4155,9 @@ class PlotView(context: Context) : View(context) {
                     if (event.pointerCount >= 2) {
                         val focusX = (0 until event.pointerCount).map { event.getX(it) }.average().toFloat()
                         val focusY = (0 until event.pointerCount).map { event.getY(it) }.average().toFloat()
-                        // ScaleGestureDetector handles centroid movement while scaling.
-                        // If span is unchanged, translate the map directly from centroid delta.
-                        if (!scaleDetector.isInProgress) {
+                        // The scale callback already applies centroid movement when it
+                        // fires. Otherwise this is a pure two-finger pan.
+                        if (!scaleUpdatedThisEvent) {
                             panX += focusX - lastMultiTouchFocusX
                             panY += focusY - lastMultiTouchFocusY
                         }
