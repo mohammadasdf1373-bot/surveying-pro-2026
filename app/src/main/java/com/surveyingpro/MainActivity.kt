@@ -697,8 +697,7 @@ class MainActivity : Activity() {
         val dy = b.n - a.n
         val length = hypot(dx, dy)
         if (length < 0.001) return "خطای سطح طراحی: طول محور صفر است."
-        val pe = point.east() - a.e
-        val pn = point.north() - a.n
+        val pe = point.east() - a.e        val pn = point.north() - a.n
         val stationRatio = (pe * dx + pn * dy) / (length * length)
         val leftOffset = pe * (-dy / length) + pn * (dx / length)
         val station = stationRatio * length
@@ -1395,10 +1394,9 @@ class MainActivity : Activity() {
                 obj.put("texts",ta)
                 val ha = JSONArray()
                 doc.hatches.forEach { h -> ha.put(JSONObject().apply {
-                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba)                    put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
+                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba); put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
                 }) }
-                obj.put("hatches",ha)
-                val ds = doc.surface
+                obj.put("hatches",ha)                val ds = doc.surface
                 if (ds != null) obj.put("surface", JSONObject().apply {
                     put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
                     put("leftWidth",ds.leftWidth); put("rightWidth",ds.rightWidth)
@@ -2098,7 +2096,6 @@ class MainActivity : Activity() {
         // arbitrary fragments until a point marker has arrived, unless a
         // previous packet already started a GSI point record.
         if (!record.contains("*11") && pendingGsiRecord.isEmpty()) return
-
         buffer.clear()
         processRecord(record)
     }
@@ -2797,8 +2794,7 @@ class PlotView(context: Context) : View(context) {
                     val path = Path()
                     line.forEachIndexed { i, v -> val p = screen(Vertex(v.e+de,v.n+dn,v.h)); if (i==0) path.moveTo(p.x,p.y) else path.lineTo(p.x,p.y) }
                     canvas.drawPath(path, paint)
-                }
-            }
+                }            }
             pastePreviewPoints.forEach { v -> val p=screen(Vertex(v.e+de,v.n+dn,v.h)); canvas.drawCircle(p.x,p.y,7f,paint) }
         }
         if (mode == Mode.ALIGN_PICK) {
