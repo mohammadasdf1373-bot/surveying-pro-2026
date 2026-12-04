@@ -127,6 +127,22 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         return doubleArrayOf(cx, cy, radius)
     }
 
+    /** Exact drawing extents without allocating a second list of all entities. */
+    @Synchronized fun extents(): DoubleArray? {
+        if (entities.isEmpty()) return null
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        for (entity in entities) {
+            minX = min(minX, entity.minX)
+            minY = min(minY, entity.minY)
+            maxX = max(maxX, entity.maxX)
+            maxY = max(maxY, entity.maxY)
+        }
+        return doubleArrayOf(minX, minY, maxX, maxY)
+    }
+
     @Synchronized fun all(): List<CadEntity> = entities.toList()
 
     @Synchronized fun clear() {
