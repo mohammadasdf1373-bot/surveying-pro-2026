@@ -65,7 +65,7 @@ object DxfStreamReader {
                     inTables = false
                 }
                 "LAYER" -> if (inTables) {
-                    val name = layerName()
+                    val name = field(2)?.ifBlank { "0" } ?: "0"
                     val index = field(62)?.toIntOrNull()
                     val trueColor = field(420)?.toLongOrNull()?.toInt()
                     val color = trueColor ?: index?.let { aciColor(abs(it)) }
