@@ -1,8 +1,9 @@
 name: Build Surveying Pro APK
+# CI builds the full app, including the live coordinate cursor.
 
 on:
   push:
-    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main"]
+    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry"]
   pull_request:
     branches: ["main", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main"]
   workflow_dispatch:
