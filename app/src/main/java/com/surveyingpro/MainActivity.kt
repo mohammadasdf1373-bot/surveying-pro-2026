@@ -469,26 +469,33 @@ class MainActivity : Activity() {
 
         val coordinateRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(7), dp(54), dp(7))
+            // Keep the close control clear of the coordinate text.
+            setPadding(dp(10), dp(7), dp(70), dp(7))
         }
         fun coordinateCell(axis: String): LinearLayout {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                textDirection = View.TEXT_DIRECTION_LTR
                 gravity = android.view.Gravity.CENTER_VERTICAL
             }
             val axisLabel = TextView(this).apply {
                 text = "$axis ="
-                textSize = 14f
+                textSize = 12f
+                textDirection = View.TEXT_DIRECTION_LTR
                 typeface = Typeface.MONOSPACE
                 setTextColor(Color.WHITE)
             }
             val value = TextView(this).apply {
                 text = "—"
-                textSize = 14f
+                textSize = 12f
+                textDirection = View.TEXT_DIRECTION_LTR
                 typeface = Typeface.MONOSPACE
                 setTextColor(Color.rgb(115, 245, 220))
-                setPadding(dp(5), dp(5), dp(8), dp(5))
+                setPadding(dp(4), dp(5), dp(6), dp(5))
                 isClickable = true
                 isFocusable = true
                 contentDescription = "کپی مقدار مختصات $axis"
@@ -3530,15 +3537,15 @@ class PlotView(context: Context) : View(context) {
                 lineTo(x + dpLocal(8f), y + dpLocal(31f))
                 close()
             }
+            // Short connector belongs between the arrow tip and the circular cursor body.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2.5f)
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawLine(x + dpLocal(3f), y + dpLocal(5f), x + dpLocal(9f), y + dpLocal(15f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
             canvas.drawCircle(x + dpLocal(15f), y + dpLocal(24f), dpLocal(10f), paint)
             canvas.drawPath(marker, paint)
-            // Extended guide stem connects the cursor arrow to the user's fingertip.
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dpLocal(2.5f)
-            paint.color = Color.rgb(0, 225, 190)
-            canvas.drawLine(x + dpLocal(15f), y + dpLocal(35f), x + dpLocal(15f), y + dpLocal(62f), paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
