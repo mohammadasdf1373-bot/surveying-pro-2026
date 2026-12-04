@@ -1573,53 +1573,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showCadView() {
-        gpsWebView?.visibility = View.GONE
-        plot.visibility = View.VISIBLE
-        stopGpsUpdates()
-        status.text = "نمای نقشه‌برداری CAD"
-    }
-
-    private fun updateGpsMap(location: Location) {
-        gpsWebView?.evaluateJavascript("window.updateUserLocation(${location.latitude},${location.longitude},${location.accuracy});", null)
-        status.text = String.format(Locale.US, "GPS: %.6f, %.6f | دقت %.1f متر", location.latitude, location.longitude, location.accuracy)
-    }
-
-    private fun startGpsUpdates() {
-        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) { latestGpsLocation = location; updateGpsMap(location) }
-        }
-        gpsLocationListener = listener
-        try {
-            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { latestGpsLocation = it }
-                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener)
-            }
-            if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
-                    if (latestGpsLocation == null || it.accuracy < latestGpsLocation!!.accuracy) latestGpsLocation = it
-                }
-                manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 2f, listener)
-            }
-            latestGpsLocation?.let { updateGpsMap(it) }
-        } catch (_: SecurityException) { status.text = "دسترسی موقعیت داده نشده است." }
-    }
-
-    private fun stopGpsUpdates() {
-        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
-        gpsLocationListener?.let { try { manager.removeUpdates(it) } catch (_: Exception) {} }
-        gpsLocationListener = null
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == GPS_PERMISSION) {
-            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) showGpsMap()
-            else status.text = "برای نمایش موقعیت، مجوز GPS لازم است."
-        }
-    }
-
     private fun requestCsv() {
         if (points.isEmpty()) {
             status.text = "نقطه‌ای برای خروجی وجود ندارد."
