@@ -3334,7 +3334,7 @@ class PlotView(context: Context) : View(context) {
                     centerN = position.n
                     panX = 0f
                     panY = 0f
-                    // Recenter is a view transform only. Cached CAD paths are
+                    // Performance fix: GPS recenter is a view transform only. Cached CAD paths are
                     // stored in world coordinates and must not be rebuilt here.
                 }
             }
