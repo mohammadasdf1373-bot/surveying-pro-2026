@@ -1,4 +1,5 @@
 name: Build Surveying Pro APK
+# CI builds the full app, including the live coordinate cursor.
 
 on:
   push:
