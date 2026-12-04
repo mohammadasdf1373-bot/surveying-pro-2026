@@ -932,7 +932,10 @@ class MainActivity : Activity() {
                 }
                 "TEXT", "ATTRIB" -> {
                     val rawText=entity.data.firstOrNull { it.first==1 }?.second.orEmpty()
-                    val x=value(10); val y=value(20)
+                    val hAlign=value(72)?.toInt() ?: 0
+                    val vAlign=value(73)?.toInt() ?: 0
+                    val x=if(hAlign!=0 || vAlign!=0) value(11) ?: value(10) else value(10)
+                    val y=if(hAlign!=0 || vAlign!=0) value(21) ?: value(20) else value(20)
                     if(rawText.isNotBlank() && x!=null && y!=null) {
                         val pos=transform.apply(x,y)
                         val sy=hypot(transform.c,transform.d).coerceAtLeast(1e-9)
