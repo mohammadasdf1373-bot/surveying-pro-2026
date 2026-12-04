@@ -2,7 +2,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "feature/cad-move-dimension-v2-20261201"]
+    branches: ["main", "feature/cad-move-dimension-v2-20261201", "feature/gps-overlay-on-original-cad"]
   workflow_dispatch:
 
 permissions:
