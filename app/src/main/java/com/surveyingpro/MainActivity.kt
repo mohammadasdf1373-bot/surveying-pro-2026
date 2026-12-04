@@ -2570,6 +2570,8 @@ class PlotView(context: Context) : View(context) {
     fun clearDimensions() { dimensionMarks.clear(); dimensionStart = null; invalidate() }
 
     fun clearDrawingState() {
+        // A new/switching drawing must not retain CAD entities from the previous document.
+        cadGeometry = GeometryStore()
         dimensionMarks.clear()
         dimensionStart = null
         layerVisibility.clear()
