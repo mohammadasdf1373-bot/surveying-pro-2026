@@ -472,8 +472,9 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             textDirection = View.TEXT_DIRECTION_LTR
             gravity = android.view.Gravity.CENTER_VERTICAL
-            // Keep the close control clear of the coordinate text.
-            setPadding(dp(10), dp(7), dp(70), dp(7))
+            // Shift both X and Y coordinate groups right together without changing their order.
+            // Keep the same total horizontal inset so the close control remains clear.
+            setPadding(dp(26), dp(7), dp(54), dp(7))
         }
         fun coordinateCell(axis: String): LinearLayout {
             val cell = LinearLayout(this).apply {
@@ -513,9 +514,9 @@ class MainActivity : Activity() {
         }
         val xCell = coordinateCell("X")
         val yCell = coordinateCell("Y")
-        // Swap the two cells so X is clear of the close (×) control.
-        coordinateRow.addView(yCell, LinearLayout.LayoutParams(0, -2, 1f))
+        // Preserve the original X-then-Y order; both groups are shifted right by the row padding.
         coordinateRow.addView(xCell, LinearLayout.LayoutParams(0, -2, 1f))
+        coordinateRow.addView(yCell, LinearLayout.LayoutParams(0, -2, 1f))
         coordinatePanel = FrameLayout(this).apply {
             visibility = View.GONE
             background = GradientDrawable().apply {
