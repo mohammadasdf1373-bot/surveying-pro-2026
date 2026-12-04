@@ -929,57 +929,94 @@ class MainActivity : Activity() {
     }
 
     private fun showGpsMap() {
-        val web = gpsWebView ?: WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
-            addJavascriptInterface(object {
-                @JavascriptInterface fun pageReady() {
-                    runOnUiThread { latestGpsLocation?.let { updateGpsMap(it) } }
-                }
-            }, "AndroidBridge")
-        }.also { gpsWebView = it }
-
-        if (web.parent == null) mapContainer.addView(web, FrameLayout.LayoutParams(-1, -1))
-        val html = """
-            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-            <style>html,body,#map{height:100%;width:100%;margin:0;background:#101a2b}</style>
-            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head>
-            <body><div id="map"></div><script>
-            const map=L.map('map').setView([35.7,51.4],5);
-            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics'}).addTo(map);
-            let marker=null,circle=null;
-            window.updateUserLocation=function(lat,lon,acc){
-              if(marker)map.removeLayer(marker);if(circle)map.removeLayer(circle);
-              marker=L.marker([lat,lon]).addTo(map).bindPopup('موقعیت گوشی شما').openPopup();
-              circle=L.circle([lat,lon],{radius:acc,color:'#287bff',fillOpacity:0.12}).addTo(map);
-              map.setView([lat,lon],17);
-            };
-            setTimeout(()=>{if(window.AndroidBridge)AndroidBridge.pageReady();},700);
-            </script></body></html>
-        """.trimIndent()
-        plot.visibility = View.GONE
-        web.visibility = View.VISIBLE
-        web.loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
-        mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }
+        // GPS is a transparent overlay on the existing CAD drawing. No basemap,
+        // WebView, pan reset, zoom reset, or drawing replacement is performed.
+        gpsWebView?.visibility = View.GONE
+        plot.visibility = View.VISIBLE
+        latestGpsLocation?.let { updateGpsMap(it) }
         startGpsUpdates()
-        status.text = "در حال نمایش موقعیت گوشی روی نقشه"
+        status.text = "GPS روی نقشه CAD فعال شد."
+    }
+
+    /**
+     * Layer controls from the Fast DWG learning workspace, applied to the
+     * production Surveying Pro PlotView. This keeps DXF import and survey
+     * geometry in the same drawing instead of opening the demo's separate,
+     * simplified DXF parser.
+     */
+    private fun showCadLayerManager() {
+        val layers = plot.availableLayers()
+        if (layers.isEmpty()) {
+            status.text = "هنوز لایه‌ای برای مدیریت در نقشه وجود ندارد."
+            Toast.makeText(this, "ابتدا یک فایل DXF وارد کن.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val checked = BooleanArray(layers.size) { index ->
+            plot.isLayerVisible(layers[index])
+        }
+        AlertDialog.Builder(this)
+            .setTitle("مدیریت لایه‌های CAD")
+            .setMultiChoiceItems(layers.toTypedArray(), checked) { _, which, visible ->
+                plot.setLayerVisibility(layers[which], visible)
+            }
+            .setNeutralButton("روشن‌کردن همه") { _, _ ->
+                layers.forEach { plot.setLayerVisibility(it, true) }
+            }
+            .setPositiveButton("بستن", null)
+            .show()
     }
 
     private fun showCadView() {
         gpsWebView?.visibility = View.GONE
         plot.visibility = View.VISIBLE
-        stopGpsUpdates()
-        status.text = "نمای نقشه‌برداری CAD"
+        // GPS remains live when switching back to the main CAD canvas.
+        latestGpsLocation?.let { updateGpsMap(it) }
+        status.text = if (latestGpsLocation != null) "نمای CAD | نشانگر GPS فعال" else "نمای نقشه‌برداری CAD"
     }
 
     private fun updateGpsMap(location: Location) {
-        gpsWebView?.evaluateJavascript("window.updateUserLocation(${location.latitude},${location.longitude},${location.accuracy});", null)
-        status.text = String.format(Locale.US, "GPS: %.6f, %.6f | دقت %.1f متر", location.latitude, location.longitude, location.accuracy)
+        val projected = gpsToUtm(location.latitude, location.longitude)
+        plot.setGpsLocation(projected.first, projected.second, location.accuracy)
+        status.text = String.format(Locale.US,
+            "GPS: %.6f, %.6f | UTM %d | دقت %.1f متر",
+            location.latitude, location.longitude, projected.third, location.accuracy)
+    }
+
+    // WGS84 geographic coordinates to the corresponding UTM zone (metres).
+    private fun gpsToUtm(latitude: Double, longitude: Double): Triple<Double, Double, Int> {
+        val a = 6378137.0
+        val eccentricitySquared = 0.00669437999014
+        val k0 = 0.9996
+        val lat = Math.toRadians(latitude)
+        val lon = Math.toRadians(longitude)
+        val zone = kotlin.math.floor((longitude + 180.0) / 6.0).toInt() + 1
+        val lonOrigin = Math.toRadians((zone - 1) * 6.0 - 180.0 + 3.0)
+        val ep2 = eccentricitySquared / (1.0 - eccentricitySquared)
+        val sinLat = kotlin.math.sin(lat)
+        val cosLat = kotlin.math.cos(lat)
+        val tanLat = kotlin.math.tan(lat)
+        val n = a / kotlin.math.sqrt(1.0 - eccentricitySquared * sinLat * sinLat)
+        val t = tanLat * tanLat
+        val c = ep2 * cosLat * cosLat
+        val aa = cosLat * (lon - lonOrigin)
+        val m = a * ((1 - eccentricitySquared / 4 - 3 * eccentricitySquared * eccentricitySquared / 64 -
+            5 * eccentricitySquared * eccentricitySquared * eccentricitySquared / 256) * lat -
+            (3 * eccentricitySquared / 8 + 3 * eccentricitySquared * eccentricitySquared / 32 +
+                45 * eccentricitySquared * eccentricitySquared * eccentricitySquared / 1024) * kotlin.math.sin(2 * lat) +
+            (15 * eccentricitySquared * eccentricitySquared / 256 +
+                45 * eccentricitySquared * eccentricitySquared * eccentricitySquared / 1024) * kotlin.math.sin(4 * lat) -
+            (35 * eccentricitySquared * eccentricitySquared * eccentricitySquared / 3072) * kotlin.math.sin(6 * lat))
+        val easting = k0 * n * (aa + (1 - t + c) * aa.pow(3) / 6 +
+            (5 - 18 * t + t * t + 72 * c - 58 * ep2) * aa.pow(5) / 120) + 500000.0
+        var northing = k0 * (m + n * tanLat * (aa * aa / 2 +
+            (5 - t + 9 * c + 4 * c * c) * aa.pow(4) / 24 +
+            (61 - 58 * t + t * t + 600 * c - 330 * ep2) * aa.pow(6) / 720))
+        if (latitude < 0) northing += 10000000.0
+        return Triple(easting, northing, zone)
     }
 
     private fun startGpsUpdates() {
+        stopGpsUpdates()
         val manager = getSystemService(LOCATION_SERVICE) as LocationManager
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) { latestGpsLocation = location; updateGpsMap(location) }
@@ -2128,6 +2165,15 @@ class PlotView(context: Context) : View(context) {
     private var dimensionFirst: Vertex? = null
     private var dimensionSecond: Vertex? = null
     private var dimensionStage = 0
+    // GPS is a render-only overlay; survey/DXF geometry is never modified.
+    private var gpsPosition: Vertex? = null
+    private var gpsAccuracyMeters: Float = 0f
+
+    fun setGpsLocation(easting: Double, northing: Double, accuracyMeters: Float) {
+        gpsPosition = Vertex(easting, northing)
+        gpsAccuracyMeters = accuracyMeters.coerceAtLeast(0f)
+        postInvalidateOnAnimation()
+    }
     var dimensionAnnotations: List<DimensionAnnotation> = emptyList()
         private set
     private var pointerX = 0f
@@ -2607,6 +2653,29 @@ class PlotView(context: Context) : View(context) {
         currentLine.forEach { v ->
             val pt = screen(v)
             canvas.drawCircle(pt.x, pt.y, 5f, paint)
+        }
+
+        // Draw GPS last so the live marker remains visible above every CAD layer.
+        gpsPosition?.let { gps ->
+            val p = screen(gps)
+            val accuracyPx = (gpsAccuracyMeters * baseScale * zoom).toFloat()
+                .coerceIn(dpLocal(5f), max(width, height).toFloat() * 2f)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(35, 40, 130, 255)
+            canvas.drawCircle(p.x, p.y, accuracyPx, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(1.5f)
+            paint.color = Color.argb(190, 80, 165, 255)
+            canvas.drawCircle(p.x, p.y, accuracyPx, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            canvas.drawCircle(p.x, p.y, dpLocal(9f), paint)
+            paint.color = Color.rgb(25, 115, 245)
+            canvas.drawCircle(p.x, p.y, dpLocal(6f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(1.5f)
+            paint.color = Color.WHITE
+            canvas.drawCircle(p.x, p.y, dpLocal(10f), paint)
         }
     }
 
