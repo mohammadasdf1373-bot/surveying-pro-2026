@@ -199,6 +199,10 @@ object DxfStreamReader {
         }
 
         for ((code, raw) in fields) {
+            // HATCH pattern-definition coordinates follow group 78. They are not
+            // boundary vertices; treating them as such can create false segments
+            // from/to the drawing origin (0,0).
+            if (code == 78) break
             val value = raw.toDoubleOrNull()?.takeIf { it.isFinite() }
             when (code) {
                 92 -> {
