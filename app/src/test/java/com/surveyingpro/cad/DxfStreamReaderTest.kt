@@ -98,6 +98,90 @@ class DxfStreamReaderTest {
         assertEquals(6.0, entities[0].xy[5], 0.0)
     }
 
+    @Test fun preservesTrueColorAndLayerColors() {
+        val entities = read("""
+            0
+            SECTION
+            2
+            TABLES
+            0
+            TABLE
+            2
+            LAYER
+            0
+            LAYER
+            2
+            ROADS
+            70
+            0
+            62
+            3
+            0
+            LAYER
+            2
+            WATER
+            70
+            0
+            420
+            255
+            0
+            ENDTAB
+            0
+            ENDSEC
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            LINE
+            8
+            ROADS
+            10
+            1
+            20
+            2
+            11
+            3
+            21
+            4
+            0
+            LINE
+            8
+            WATER
+            10
+            5
+            20
+            6
+            11
+            7
+            21
+            8
+            0
+            LINE
+            8
+            ROADS
+            62
+            1
+            10
+            9
+            20
+            10
+            11
+            11
+            21
+            12
+            0
+            ENDSEC
+            0
+            EOF
+        """)
+        assertEquals(3, entities.size)
+        assertEquals("ROADS", entities[0].layer)
+        assertEquals(0xFF00FF00.toInt(), entities[0].colorArgb)
+        assertEquals(0xFF0000FF.toInt(), entities[1].colorArgb)
+        assertEquals(0xFFFF0000.toInt(), entities[2].colorArgb)
+    }
+
     @Test fun approximatesCircleAndArcWithoutOriginFallback() {
         val entities = read("""
             0
@@ -155,6 +239,7 @@ class DxfStreamReaderTest {
         """)
         assertTrue(entities.isEmpty())
     }
+
     @Test fun streamsMoreThanOneThousandEntities() {
         val source = buildString {
             append("0\nSECTION\n2\nENTITIES\n")
@@ -171,5 +256,4 @@ class DxfStreamReaderTest {
         assertEquals(2500, entities.size)
         assertEquals(2499.0, entities.last().xy[0], 0.0)
     }
-
 }
