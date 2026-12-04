@@ -938,34 +938,6 @@ class MainActivity : Activity() {
         status.text = "GPS روی نقشه CAD فعال شد."
     }
 
-    /**
-     * Layer controls from the Fast DWG learning workspace, applied to the
-     * production Surveying Pro PlotView. This keeps DXF import and survey
-     * geometry in the same drawing instead of opening the demo's separate,
-     * simplified DXF parser.
-     */
-    private fun showCadLayerManager() {
-        val layers = plot.availableLayers()
-        if (layers.isEmpty()) {
-            status.text = "هنوز لایه‌ای برای مدیریت در نقشه وجود ندارد."
-            Toast.makeText(this, "ابتدا یک فایل DXF وارد کن.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val checked = BooleanArray(layers.size) { index ->
-            plot.isLayerVisible(layers[index])
-        }
-        AlertDialog.Builder(this)
-            .setTitle("مدیریت لایه‌های CAD")
-            .setMultiChoiceItems(layers.toTypedArray(), checked) { _, which, visible ->
-                plot.setLayerVisibility(layers[which], visible)
-            }
-            .setNeutralButton("روشن‌کردن همه") { _, _ ->
-                layers.forEach { plot.setLayerVisibility(it, true) }
-            }
-            .setPositiveButton("بستن", null)
-            .show()
-    }
-
     private fun showCadView() {
         gpsWebView?.visibility = View.GONE
         plot.visibility = View.VISIBLE
