@@ -997,9 +997,11 @@ class MainActivity : Activity() {
                         if(boundary.first()!=boundary.last()) boundary.add(boundary.first())
                         importedLines.add(boundary.toMutableList())
                         val scale=hypot(transform.a,transform.b).coerceAtLeast(1e-9)
-                        val angle0=Math.toRadians(value(52) ?: 45.0)                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
+                        val angle0=Math.toRadians(value(52) ?: 45.0)
+                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
                         val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale
-                        importedHatches.add(HatchRegion(boundary,angle,spacing.coerceAtLeast(0.05),                            Color.rgb(190,150,235),entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
+                        importedHatches.add(HatchRegion(boundary,angle,spacing.coerceAtLeast(0.05),
+                            Color.rgb(190,150,235),entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
                     }
                 }
             }
