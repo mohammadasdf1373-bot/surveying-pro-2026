@@ -6,11 +6,12 @@ import java.io.InputStreamReader
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Streaming ASCII DXF reader. It imports model-space ENTITIES only and resolves
- * entity colors from true-color (420), indexed color (62), or the layer table.
+ * Streaming ASCII DXF reader. Imports model-space entities and resolves entity
+ * colors from true-color (420), indexed color (62), or the layer table.
  */
 object DxfStreamReader {
     private data class LegacyPolyline(
@@ -20,11 +21,7 @@ object DxfStreamReader {
         val color: Int?
     )
 
-    fun read(
-        input: InputStream,
-        onEntity: (CadEntity) -> Unit,
-        onProgress: (Long) -> Unit = {}
-    ) {
+    fun read(input: InputStream, onEntity: (CadEntity) -> Unit, onProgress: (Long) -> Unit = {}) {
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
         var entityType = ""
         val fields = ArrayList<Pair<Int, String>>(32)
@@ -68,7 +65,8 @@ object DxfStreamReader {
                     val name = field(2)?.ifBlank { "0" } ?: "0"
                     val index = field(62)?.toIntOrNull()
                     val trueColor = field(420)?.toLongOrNull()?.toInt()
-                    val color = trueColor?.let { 0xFF000000.toInt() or (it and 0x00FFFFFF) } ?: index?.let { aciColor(abs(it)) }
+                    val color = trueColor?.let { 0xFF000000.toInt() or (it and 0x00FFFFFF) }
+                        ?: index?.let { aciColor(abs(it)) }
                     if (color != null) layerColors[name.lowercase()] = color
                 }
                 "POLYLINE" -> if (inEntities) {
@@ -92,7 +90,7 @@ object DxfStreamReader {
         while (true) {
             val codeLine = reader.readLine() ?: break
             val value = reader.readLine() ?: break
-            linePairs += 1
+            linePairs++
             val code = codeLine.trim().toIntOrNull() ?: continue
             if (code == 0) {
                 flush()
@@ -106,11 +104,7 @@ object DxfStreamReader {
         emitLegacyPolyline()
     }
 
-    private fun decode(
-        type: String,
-        fields: List<Pair<Int, String>>,
-        layerColors: Map<String, Int>
-    ): CadEntity? {
+    private fun decode(type: String, fields: List<Pair<Int, String>>, layerColors: Map<String, Int>): CadEntity? {
         fun first(code: Int): String? = fields.firstOrNull { it.first == code }?.second
         fun number(code: Int): Double? = first(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
         val layer = first(8)?.ifBlank { "0" } ?: "0"
@@ -141,8 +135,7 @@ object DxfStreamReader {
                     }
                 }
                 if (points.size < 2) return null
-                val xy = DoubleArray(points.size * 2)
-                points.forEachIndexed { i, p -> xy[i * 2] = p.first; xy[i * 2 + 1] = p.second }
+                val xy = pointsToArray(points)
                 val closed = ((number(70)?.toInt() ?: 0) and 1) != 0
                 return CadEntity(xy, closed, layer, color)
             }
@@ -162,15 +155,98 @@ object DxfStreamReader {
                 val segments = ((end - start) / 5.0).toInt().coerceIn(8, 144)
                 return sampledCurve(cx, cy, radius, start, end, segments, false, layer, color)
             }
+            "HATCH" -> return decodeHatch(fields, layer, color)
         }
         return null
     }
 
-    private fun entityColor(
-        fields: List<Pair<Int, String>>,
-        layerColors: Map<String, Int>,
-        layer: String
-    ): Int? {
+    /**
+     * Supports the common DXF polyline-boundary hatch format and line-edge
+     * boundaries. Patterned hatches use angle (53) and offset (45/46);
+     * solid hatches use group 70 = 1. Curved edge paths are currently not expanded.
+     */
+    private fun decodeHatch(fields: List<Pair<Int, String>>, layer: String, color: Int): CadEntity? {
+        val loops = ArrayList<DoubleArray>()
+        var current = ArrayList<Pair<Double, Double>>()
+        var pendingX: Double? = null
+        var pendingEndX: Double? = null
+        var inBoundary = false
+
+        fun finishLoop() {
+            if (current.size >= 3) {
+                val cleaned = ArrayList<Pair<Double, Double>>()
+                for (p in current) {
+                    if (cleaned.isEmpty() || cleaned.last() != p) cleaned.add(p)
+                }
+                if (cleaned.size >= 3) loops.add(pointsToArray(cleaned))
+            }
+            current = ArrayList()
+            pendingX = null
+            pendingEndX = null
+        }
+
+        for ((code, raw) in fields) {
+            val value = raw.toDoubleOrNull()?.takeIf { it.isFinite() }
+            when (code) {
+                92 -> {
+                    if (inBoundary) finishLoop()
+                    inBoundary = true
+                }
+                10 -> if (inBoundary) pendingX = value
+                20 -> if (inBoundary && pendingX != null && value != null) {
+                    current.add(pendingX!! to value)
+                    pendingX = null
+                }
+                11 -> if (inBoundary) pendingEndX = value
+                21 -> if (inBoundary && pendingEndX != null && value != null) {
+                    current.add(pendingEndX!! to value)
+                    pendingEndX = null
+                }
+            }
+        }
+        if (inBoundary) finishLoop()
+        if (loops.isEmpty()) return null
+
+        val all = loops.first()
+        val solid = fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() == 1
+        val angle = fields.firstOrNull { it.first == 53 }?.second?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 45.0
+        val offsetX = fields.firstOrNull { it.first == 45 }?.second?.toDoubleOrNull() ?: 0.0
+        val offsetY = fields.firstOrNull { it.first == 46 }?.second?.toDoubleOrNull() ?: 0.0
+        val declaredSpacing = hypot(offsetX, offsetY)
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        var i = 0
+        while (i + 1 < all.size) {
+            minX = minOf(minX, all[i]); maxX = maxOf(maxX, all[i])
+            minY = minOf(minY, all[i + 1]); maxY = maxOf(maxY, all[i + 1])
+            i += 2
+        }
+        val fallbackSpacing = hypot(maxX - minX, maxY - minY).coerceAtLeast(1.0) / 30.0
+        val spacing = if (declaredSpacing > 1e-9) declaredSpacing else fallbackSpacing
+        return CadEntity(
+            xy = all,
+            closed = true,
+            layer = layer,
+            colorArgb = color,
+            hatchLoops = loops,
+            hatchSolid = solid,
+            hatchAngleDegrees = angle,
+            hatchSpacing = spacing
+        )
+    }
+
+    private fun pointsToArray(points: List<Pair<Double, Double>>): DoubleArray {
+        val coords = DoubleArray(points.size * 2)
+        points.forEachIndexed { index, p ->
+            coords[index * 2] = p.first
+            coords[index * 2 + 1] = p.second
+        }
+        return coords
+    }
+
+    private fun entityColor(fields: List<Pair<Int, String>>, layerColors: Map<String, Int>, layer: String): Int? {
         val trueColor = fields.firstOrNull { it.first == 420 }?.second?.toLongOrNull()?.toInt()
         if (trueColor != null) return 0xFF000000.toInt() or (trueColor and 0x00FFFFFF)
         val indexed = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
@@ -178,7 +254,7 @@ object DxfStreamReader {
         return layerColors[layer.lowercase()] ?: DEFAULT_COLOR
     }
 
-    /** Common AutoCAD ACI colors are exact; the remaining hue bands are approximated consistently. */
+    /** Common AutoCAD ACI colors are exact; remaining hue bands are approximated. */
     private fun aciColor(index: Int): Int {
         val exact = when (index) {
             1 -> 0xFFFF0000.toInt()
@@ -209,9 +285,9 @@ object DxfStreamReader {
     }
 
     private fun hsvToArgb(hue: Double, saturation: Double, value: Double): Int {
-        val h = ((hue % 360.0) / 60.0)
+        val h = (hue % 360.0) / 60.0
         val c = value * saturation
-        val x = c * (1.0 - kotlin.math.abs(h % 2.0 - 1.0))
+        val x = c * (1.0 - abs(h % 2.0 - 1.0))
         val (r, g, b) = when (h.toInt()) {
             0 -> Triple(c, x, 0.0)
             1 -> Triple(x, c, 0.0)
