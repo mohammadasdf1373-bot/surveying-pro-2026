@@ -13,6 +13,8 @@ import kotlin.math.sin
  * Streaming ASCII DXF reader. Imports model-space entities and resolves entity
  * colors from true-color (420), indexed color (62), or the layer table.
  */
+data class DxfReadSummary(val importedEntities: Int, val unsupportedEntities: Int, val unsupportedTypes: Set<String>)
+
 object DxfStreamReader {
     private data class LegacyPolyline(
         val points: ArrayList<Pair<Double, Double>>,
@@ -21,12 +23,16 @@ object DxfStreamReader {
         val color: Int?
     )
 
-    fun read(input: InputStream, onEntity: (CadEntity) -> Unit, onProgress: (Long) -> Unit = {}) {
+    fun read(input: InputStream, onEntity: (CadEntity) -> Unit, onProgress: (Long) -> Unit = {}): DxfReadSummary {
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
         var entityType = ""
         val fields = ArrayList<Pair<Int, String>>(32)
         val layerColors = HashMap<String, Int>()
         var linePairs = 0L
+        var bytesRead = 0L
+        var importedCount = 0
+        var unsupportedCount = 0
+        val unsupportedTypes = linkedSetOf<String>()
         var inEntities = false
         var inTables = false
         var pendingPolyline: LegacyPolyline? = null
@@ -45,6 +51,7 @@ object DxfStreamReader {
                 }
                 val resolved = poly.color ?: layerColors[poly.layer.lowercase()] ?: DEFAULT_COLOR
                 onEntity(CadEntity(coords, poly.closed, poly.layer, resolved))
+                importedCount++
             }
             pendingPolyline = null
         }
@@ -82,7 +89,11 @@ object DxfStreamReader {
                     if (x != null && y != null) pendingPolyline?.points?.add(x to y)
                 }
                 "SEQEND" -> if (inEntities) emitLegacyPolyline()
-                else -> if (inEntities) decode(entityType, fields, layerColors)?.let(onEntity)
+                else -> if (inEntities) {
+                    val decoded = decode(entityType, fields, layerColors)
+                    if (decoded != null) { onEntity(decoded); importedCount++ }
+                    else { unsupportedCount++; unsupportedTypes.add(entityType) }
+                }
             }
             fields.clear()
         }
@@ -91,6 +102,7 @@ object DxfStreamReader {
             val codeLine = reader.readLine() ?: break
             val value = reader.readLine() ?: break
             linePairs++
+            bytesRead += codeLine.length.toLong() + value.length.toLong() + 2L
             val code = codeLine.trim().toIntOrNull() ?: continue
             if (code == 0) {
                 flush()
@@ -98,10 +110,11 @@ object DxfStreamReader {
             } else if (entityType.isNotEmpty()) {
                 fields.add(code to value.trim())
             }
-            if (linePairs % 20_000L == 0L) onProgress(linePairs * 2L)
+            if (linePairs % 20_000L == 0L) onProgress(bytesRead)
         }
         flush()
         emitLegacyPolyline()
+        return DxfReadSummary(importedCount, unsupportedCount, unsupportedTypes)
     }
 
     private fun decode(type: String, fields: List<Pair<Int, String>>, layerColors: Map<String, Int>): CadEntity? {

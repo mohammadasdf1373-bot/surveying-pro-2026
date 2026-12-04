@@ -2,9 +2,9 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2"]
+    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main"]
   pull_request:
-    branches: ["main", "fast-dwg-main-integration"]
+    branches: ["main", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main"]
   workflow_dispatch:
 
 permissions:

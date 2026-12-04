@@ -27,6 +27,9 @@ import java.util.concurrent.Executors
 import kotlin.math.*
 import org.json.JSONArray
 import org.json.JSONObject
+import com.surveyingpro.cad.DxfStreamReader
+import com.surveyingpro.cad.GeometryStore
+import com.surveyingpro.cad.WorldRect
 
 data class SurveyPoint(
     val id: String,
@@ -814,7 +817,50 @@ class MainActivity : Activity() {
         startActivityForResult(intent, PICK_DXF)
     }
 
+    /**
+     * First production connection of the fast CAD engine.
+     * The streaming reader builds a spatially indexed drawing off the UI thread;
+     * PlotView then renders only entities intersecting the current viewport.
+     * The previous importer remains available as a compatibility fallback.
+     */
     private fun importDxf(uri: Uri) {
+        val staging = GeometryStore()
+        try {
+            val input = contentResolver.openInputStream(uri)
+                ?: throw Exception("فایل DXF خوانده نشد.")
+            input.use { stream ->
+                val summary = DxfStreamReader.read(stream, onEntity = { entity ->
+                    staging.add(entity)
+                }, onProgress = { bytes ->
+                    if (bytes % 1_000_000L < 40_000L) {
+                        runOnUiThread { status.text = "در حال ورود DXF با موتور CAD سریع… ${bytes / 1_000_000L} MB" }
+                    }
+                })
+                if (summary.unsupportedEntities > 0) {
+                    throw Exception("برای حفظ همه اجزای نقشه، مسیر سازگاری فعال شد؛ عوارض پشتیبانی‌نشده: ${summary.unsupportedTypes.take(8).joinToString()}")
+                }
+                if (summary.importedEntities == 0) throw Exception("موتور جدید هیچ عارضه قابل‌نمایشی پیدا نکرد.")
+                runOnUiThread {
+                    plot.setCadGeometry(staging)
+                    plot.resetView()
+                    status.text = "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
+                }
+            }
+        } catch (fastError: Exception) {
+            // Keep the mature legacy parser as a fallback for older DXF variants,
+            // especially drawings whose geometry is stored in BLOCKS/INSERT.
+            try {
+                importDxfLegacy(uri)
+                runOnUiThread {
+                    status.text = "برای حفظ متن‌ها، بلوک‌ها و اجزای دیگر، فایل با واردکنندهٔ سازگار قدیمی پردازش شد."
+                }
+            } catch (legacyError: Exception) {
+                throw Exception("موتور CAD سریع: ${fastError.message} | مسیر سازگاری: ${legacyError.message}")
+            }
+        }
+    }
+
+    private fun importDxfLegacy(uri: Uri) {
         // Read the DXF as a stream. Keep only BLOCKS and ENTITIES group pairs;
         // never materialize the entire drawing as a String or a second full-file list.
         val rawInput = contentResolver.openInputStream(uri)
@@ -2517,7 +2563,7 @@ class PlotView(context: Context) : View(context) {
 
     fun availableLayers(): List<String> =
         (finishedLines.flatMap { it.map { vertex -> vertex.layer } } + currentLine.map { it.layer } +
-            dxfTexts.map { it.layer } + dxfHatches.map { it.layer })
+            dxfTexts.map { it.layer } + dxfHatches.map { it.layer } + cadGeometry.all().map { it.layer })
             .filter { it.isNotBlank() }.distinct().sorted()
     fun isLayerVisible(name: String): Boolean = layerVisibility[name] != false
     fun setLayerVisibility(name: String, visible: Boolean) { layerVisibility[name] = visible; invalidate() }
@@ -2594,6 +2640,15 @@ class PlotView(context: Context) : View(context) {
     private var designSurface: DesignSurface? = null
     private var dxfTexts: List<DxfText> = emptyList()
     private var dxfHatches: List<HatchRegion> = emptyList()
+
+    // Fast CAD geometry remains in its spatial index instead of being expanded
+    // into thousands of heavyweight SurveyPoint/Vertex objects.
+    @Volatile private var cadGeometry = GeometryStore()
+
+    fun setCadGeometry(store: GeometryStore) {
+        cadGeometry = store
+        invalidate()
+    }
 
     private val drawingEngine = UnifiedDrawingEngine()
 
@@ -2888,6 +2943,10 @@ class PlotView(context: Context) : View(context) {
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
         surfaceCorners().forEach { include(it.e, it.n) }
+        cadGeometry.extents()?.let { bounds ->
+            include(bounds[0], bounds[1])
+            include(bounds[2], bounds[3])
+        }
 
         if (coordinateCount == 0) return
 
@@ -2966,6 +3025,61 @@ class PlotView(context: Context) : View(context) {
         paint.strokeWidth = 1f
         canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
         canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
+
+        // Query the spatial index for visible CAD entities only.
+        val visibleA = world(0f, height.toFloat())
+        val visibleB = world(width.toFloat(), 0f)
+        val visibleCad = cadGeometry.query(WorldRect(
+            min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
+            max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
+        ))
+        visibleCad.forEach { entity ->
+            if (!isLayerVisible(entity.layer)) return@forEach
+            paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+            paint.strokeWidth = 1.5f
+            paint.style = Paint.Style.STROKE
+            val coords = entity.xy
+            if (coords.size >= 2) {
+                val path = Path()
+                val first = screen(Vertex(coords[0], coords[1]))
+                path.moveTo(first.x, first.y)
+                var i = 2
+                while (i + 1 < coords.size) {
+                    val p = screen(Vertex(coords[i], coords[i + 1]))
+                    path.lineTo(p.x, p.y)
+                    i += 2
+                }
+                if (entity.closed) path.close()
+                if (entity.hatchSolid && entity.hatchLoops.isNotEmpty()) {
+                    val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
+                    entity.hatchLoops.forEach { loop ->
+                        if (loop.size >= 6) {
+                            val p0 = screen(Vertex(loop[0], loop[1]))
+                            fill.moveTo(p0.x, p0.y)
+                            var j = 2
+                            while (j + 1 < loop.size) {
+                                val q = screen(Vertex(loop[j], loop[j + 1]))
+                                fill.lineTo(q.x, q.y)
+                                j += 2
+                            }
+                            fill.close()
+                        }
+                    }
+                    paint.style = Paint.Style.FILL
+                    paint.alpha = 70
+                    canvas.drawPath(fill, paint)
+                    paint.alpha = 255
+                    paint.style = Paint.Style.STROKE
+                }
+                if (coords.size == 2) {
+                    val point = screen(Vertex(coords[0], coords[1]))
+                    paint.style = Paint.Style.FILL
+                    canvas.drawCircle(point.x, point.y, 3.5f, paint)
+                } else {
+                    canvas.drawPath(path, paint)
+                }
+            }
+        }
 
         dxfHatches.forEach { hatch ->
             if(isLayerVisible(hatch.layer) && hatch.boundary.size>=3) {
