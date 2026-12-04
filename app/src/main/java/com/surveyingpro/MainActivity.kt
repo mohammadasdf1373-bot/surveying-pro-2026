@@ -818,45 +818,45 @@ class MainActivity : Activity() {
     }
 
     /**
-     * First production connection of the fast CAD engine.
-     * The streaming reader builds a spatially indexed drawing off the UI thread;
-     * PlotView then renders only entities intersecting the current viewport.
-     * The previous importer remains available as a compatibility fallback.
+     * Import DXF using the fast streaming CAD engine as the primary and only
+     * automatic geometry path. Unsupported entity types are reported, not used
+     * as a reason to silently switch the whole drawing to the legacy importer.
      */
     private fun importDxf(uri: Uri) {
         val staging = GeometryStore()
         try {
             val input = contentResolver.openInputStream(uri)
                 ?: throw Exception("فایل DXF خوانده نشد.")
-            input.use { stream ->
-                val summary = DxfStreamReader.read(stream, onEntity = { entity ->
+            val summary = input.use { stream ->
+                DxfStreamReader.read(stream, onEntity = { entity ->
                     staging.add(entity)
                 }, onProgress = { bytes ->
                     if (bytes % 1_000_000L < 40_000L) {
-                        runOnUiThread { status.text = "در حال ورود DXF با موتور CAD سریع… ${bytes / 1_000_000L} MB" }
+                        runOnUiThread {
+                            status.text = "ورود با موتور CAD سریع… ${bytes / 1_000_000L} MB"
+                        }
                     }
                 })
-                if (summary.unsupportedEntities > 0) {
-                    throw Exception("برای حفظ همه اجزای نقشه، مسیر سازگاری فعال شد؛ عوارض پشتیبانی‌نشده: ${summary.unsupportedTypes.take(8).joinToString()}")
-                }
-                if (summary.importedEntities == 0) throw Exception("موتور جدید هیچ عارضه قابل‌نمایشی پیدا نکرد.")
-                runOnUiThread {
-                    plot.setCadGeometry(staging)
-                    plot.resetView()
-                    status.text = "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
+            }
+            if (summary.importedEntities == 0) {
+                throw Exception(
+                    "موتور سریع هیچ عارضه هندسی پشتیبانی‌شده‌ای پیدا نکرد. " +
+                    "انواع شناسایی‌شده: ${summary.unsupportedTypes.take(8).joinToString().ifBlank { "نامشخص" }}"
+                )
+            }
+            runOnUiThread {
+                plot.setCadGeometry(staging)
+                plot.resetView()
+                status.text = if (summary.unsupportedEntities > 0) {
+                    "ورود با موتور CAD سریع انجام شد | عوارض: ${summary.importedEntities} | " +
+                    "موارد پشتیبانی‌نشده و ردشده: ${summary.unsupportedEntities} " +
+                    "(${summary.unsupportedTypes.take(5).joinToString()})"
+                } else {
+                    "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
                 }
             }
-        } catch (fastError: Exception) {
-            // Keep the mature legacy parser as a fallback for older DXF variants,
-            // especially drawings whose geometry is stored in BLOCKS/INSERT.
-            try {
-                importDxfLegacy(uri)
-                runOnUiThread {
-                    status.text = "برای حفظ متن‌ها، بلوک‌ها و اجزای دیگر، فایل با واردکنندهٔ سازگار قدیمی پردازش شد."
-                }
-            } catch (legacyError: Exception) {
-                throw Exception("موتور CAD سریع: ${fastError.message} | مسیر سازگاری: ${legacyError.message}")
-            }
+        } catch (error: Exception) {
+            throw Exception("ورود با موتور CAD سریع ناموفق بود: ${error.message}")
         }
     }
 
