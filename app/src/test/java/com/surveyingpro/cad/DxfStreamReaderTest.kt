@@ -1,0 +1,175 @@
+package com.surveyingpro.cad
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+
+class DxfStreamReaderTest {
+    private fun read(text: String): List<CadEntity> {
+        val result = ArrayList<CadEntity>()
+        DxfStreamReader.read(ByteArrayInputStream(text.trimIndent().toByteArray(Charsets.UTF_8)), { result.add(it) })
+        return result
+    }
+
+    @Test fun importsOnlyEntitiesSectionAndPreservesZeroCoordinates() {
+        val entities = read("""
+            0
+            SECTION
+            2
+            HEADER
+            0
+            LINE
+            10
+            999
+            20
+            999
+            11
+            1000
+            21
+            1000
+            0
+            ENDSEC
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            LINE
+            10
+            0
+            20
+            0
+            11
+            25
+            21
+            50
+            0
+            ENDSEC
+            0
+            EOF
+        """)
+        assertEquals(1, entities.size)
+        assertEquals(0.0, entities[0].xy[0], 0.0)
+        assertEquals(0.0, entities[0].xy[1], 0.0)
+        assertEquals(25.0, entities[0].xy[2], 0.0)
+        assertEquals(50.0, entities[0].xy[3], 0.0)
+    }
+
+    @Test fun importsLegacyPolylineVertexSequence() {
+        val entities = read("""
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            POLYLINE
+            70
+            1
+            0
+            VERTEX
+            10
+            1
+            20
+            2
+            0
+            VERTEX
+            10
+            3
+            20
+            4
+            0
+            VERTEX
+            10
+            5
+            20
+            6
+            0
+            SEQEND
+            0
+            ENDSEC
+            0
+            EOF
+        """)
+        assertEquals(1, entities.size)
+        assertTrue(entities[0].closed)
+        assertEquals(6, entities[0].xy.size)
+        assertEquals(5.0, entities[0].xy[4], 0.0)
+        assertEquals(6.0, entities[0].xy[5], 0.0)
+    }
+
+    @Test fun approximatesCircleAndArcWithoutOriginFallback() {
+        val entities = read("""
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            CIRCLE
+            10
+            100
+            20
+            200
+            40
+            10
+            0
+            ARC
+            10
+            500
+            20
+            600
+            40
+            20
+            50
+            0
+            51
+            90
+            0
+            ENDSEC
+            0
+            EOF
+        """)
+        assertEquals(2, entities.size)
+        assertEquals(130, entities[0].xy.size)
+        assertEquals(38, entities[1].xy.size)
+        assertTrue(entities[0].xy.all { it > 80.0 })
+        assertTrue(entities[1].xy.all { it > 450.0 })
+    }
+
+    @Test fun ignoresIncompleteLineInsteadOfCreatingZeroGeometry() {
+        val entities = read("""
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            LINE
+            10
+            100
+            20
+            200
+            0
+            ENDSEC
+            0
+            EOF
+        """)
+        assertTrue(entities.isEmpty())
+    }
+    @Test fun streamsMoreThanOneThousandEntities() {
+        val source = buildString {
+            append("0\nSECTION\n2\nENTITIES\n")
+            repeat(2500) { index ->
+                append("0\nLINE\n10\n")
+                append(index)
+                append("\n20\n0\n11\n")
+                append(index + 1)
+                append("\n21\n1\n")
+            }
+            append("0\nENDSEC\n0\nEOF\n")
+        }
+        val entities = read(source)
+        assertEquals(2500, entities.size)
+        assertEquals(2499.0, entities.last().xy[0], 0.0)
+    }
+
+}

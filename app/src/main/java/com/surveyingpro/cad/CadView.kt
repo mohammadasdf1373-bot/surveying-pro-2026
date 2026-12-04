@@ -31,16 +31,10 @@ class CadView(context: Context) : View(context) {
     fun clearDrawing(){ store.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
     fun entityCount()=store.size()
     fun fitDrawing() {
-        val all=store.all(); if(all.isEmpty()) return
-        // Robust initial framing: use the central 90% of entity centers so isolated remote objects
-        // cannot collapse the useful drawing into a tiny speck.
-        val cx=all.map { (it.minX+it.maxX)/2 }.sorted()
-        val cy=all.map { (it.minY+it.maxY)/2 }.sorted()
-        fun percentile(a:List<Double>,p:Double)=a[((a.size-1)*p).toInt()]
-        centerX=percentile(cx,.5); centerY=percentile(cy,.5)
-        val radii=all.map { max(kotlin.math.abs(it.minX-centerX),kotlin.math.abs(it.maxX-centerX)).coerceAtLeast(max(kotlin.math.abs(it.minY-centerY),kotlin.math.abs(it.maxY-centerY))) }.sorted()
-        val radius=percentile(radii,.90).coerceAtLeast(1.0)
-        scale=(min(width.toDouble(),height.toDouble())/(radius*2.4)).coerceIn(1e-8,1e8)
+        val target = store.fitTarget() ?: return
+        centerX = target[0]
+        centerY = target[1]
+        scale = (min(width.toDouble(), height.toDouble()) / (target[2] * 2.4)).coerceIn(1e-8, 1e8)
         invalidate()
     }
     private fun screenToWorldX(x:Float)=centerX+(x-width/2f)/scale
