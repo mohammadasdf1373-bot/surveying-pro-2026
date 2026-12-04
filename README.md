@@ -13,4 +13,4 @@ A clean Android foundation focused on stable world-coordinate geometry and viewp
 ## Current DXF entities
 LINE, LWPOLYLINE and POINT. Block references, legacy POLYLINE, arcs/circles, layers, styling, GSI and instrument integration remain to be implemented.
 
-Build: GitHub Actions → Android Build → SurveyingPro-debug.
+Build and tests: GitHub Actions → Android Build → SurveyingPro-debug. The workflow runs `testDebugUnitTest` before `assembleDebug` on `dxf-engine-phase1`.
