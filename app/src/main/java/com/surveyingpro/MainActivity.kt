@@ -162,7 +162,7 @@ class MainActivity : Activity() {
     private var drawMode = DrawMode.POINTS
     // Live measurements are connected automatically until Finish Line is pressed.
     private var autoLineEnabled = true
-    private var snapEnabled = true
+    private var snapEnabled = false
     private val action = "com.surveyingpro.USB_PERMISSION"
 
     companion object {
@@ -2727,7 +2727,7 @@ class PlotView(context: Context) : View(context) {
 
     enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR }
     var mode = Mode.POINTS
-    var snapEnabled = true
+    var snapEnabled = false
     var showSegmentLengths = false
     var onPointTap: ((SurveyPoint) -> Unit)? = null
     var onFreeTap: ((Vertex) -> Unit)? = null
@@ -3898,6 +3898,10 @@ class PlotView(context: Context) : View(context) {
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
             val pt = screen(Vertex(e, n))
+            // Skip off-screen survey points and labels to reduce per-frame work.
+            // Keep a wide margin so partially visible labels and cut/fill text remain.
+            if (pt.x < -120f || pt.x > width + 120f ||
+                pt.y < -120f || pt.y > height + 120f) return@forEach
             // نقشه‌نگار استاندارد نقطه: دایره مرکزی + علامت بعلاوه؛
             // موقعیت دقیق از مختصات شرقی/شمالی همین نقطه محاسبه می‌شود.
             paint.style = Paint.Style.STROKE
@@ -4095,6 +4099,10 @@ class PlotView(context: Context) : View(context) {
                 multiTouchGesture = true
                 moved = true
                 boxSelecting = false
+                // A pinch is a view gesture, never a snap-picking gesture.
+                snapPreview = null
+                snapKind = ""
+                postInvalidateOnAnimation()
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -4109,8 +4117,12 @@ class PlotView(context: Context) : View(context) {
                     updateControlledCursor(event.x, event.y)
                     return true
                 }
-                if (event.pointerCount >= 2 || multiTouchGesture) {
+                // Exit multi-touch before object-snap search. Previously a pinch
+                // could trigger expensive candidate scans on every zoom frame.
+                if (event.pointerCount >= 2 || multiTouchGesture || scaleDetector.isInProgress) {
                     moved = true
+                    snapPreview = null
+                    snapKind = ""
                     postInvalidateOnAnimation()
                     return true
                 }
