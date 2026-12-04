@@ -14,3 +14,6 @@ A clean Android foundation focused on stable world-coordinate geometry and viewp
 LINE, POINT, LWPOLYLINE, legacy POLYLINE, CIRCLE and ARC. DXF entity true-color (420), indexed color (62), layer names and layer colors are carried into rendering. Block references, TEXT/MTEXT, HATCH, full ACI palette fidelity, GSI and instrument integration remain to be implemented.
 
 Build and tests: GitHub Actions → Android Build → SurveyingPro-debug. The workflow runs `testDebugUnitTest` before `assembleDebug` on `dxf-engine-phase1`.
+
+
+Color import validation includes normalization of layer true-color values into Android ARGB format.
