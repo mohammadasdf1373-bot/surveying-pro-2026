@@ -474,7 +474,7 @@ class MainActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             // Keep both complete coordinate groups 10dp farther from the red close control.
             // The close control itself and X-then-Y order remain unchanged.
-            setPadding(dp(16), dp(7), dp(74), dp(7))
+            setPadding(dp(8), dp(7), dp(112), dp(7))
         }
         fun coordinateCell(axis: String): LinearLayout {
             val cell = LinearLayout(this).apply {
@@ -3553,16 +3553,16 @@ class PlotView(context: Context) : View(context) {
                 lineTo(x + dpLocal(8f), y + dpLocal(31f))
                 close()
             }
-            // Exact 20dp connector from the arrow tip area to the circle edge.
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawPath(marker, paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
+            // The connector is drawn last so it stays visible between the arrow tip
+            // and the upper edge of the circle, touching both shapes.
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2.5f)
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawLine(x + dpLocal(8f), y + dpLocal(30f), x + dpLocal(15f), y + dpLocal(50f), paint)
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(0, 225, 190)
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
-            canvas.drawPath(marker, paint)
-            paint.style = Paint.Style.STROKE
+            canvas.drawLine(x + dpLocal(8f), y + dpLocal(31f), x + dpLocal(15f), y + dpLocal(50f), paint)
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
             canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
@@ -3675,7 +3675,7 @@ class PlotView(context: Context) : View(context) {
                 }
                 val cx = cursorX(event.x)
                 val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
-                val needsSnapPreview = mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK || mode == Mode.FREE
+                val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
                 snapPreview = if (snapEnabled && needsSnapPreview) findSnapVertex(cx, cy) else null
                 if (!snapEnabled || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
@@ -3824,50 +3824,94 @@ class PlotView(context: Context) : View(context) {
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
         data class Candidate(val vertex: Vertex, val kind: String)
         val candidates = mutableListOf<Candidate>()
-        surveyPoints.forEach { p ->
-            val e = p.e.toDoubleOrNull() ?: return@forEach
-            val n = p.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
-        }
+        val targetWorld = world(x, y)
+
+        // Survey observations: NODE snap.
         surveyPoints.forEach { point ->
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
+            if (e == 0.0 && n == 0.0) return@forEach
             candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
         }
-        val allLines = (finishedLines + listOf(currentLine)).filter { it.isNotEmpty() && isLayerVisible(it.first().layer) }
-        allLines.forEach { line ->
-            line.forEach { candidates.add(Candidate(it, "END")) }
-            for (i in 0 until line.size - 1) {
-                val a = line[i]; val b = line[i + 1]
-                candidates.add(Candidate(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0), "MID"))
-                // Nearest point on each segment (orthogonal projection, clamped to segment).
-                val dx=b.e-a.e; val dy=b.n-a.n
-                val len2=dx*dx+dy*dy
-                if (len2 > 1e-18) {
-                    val raw=((world(x,y).e-a.e)*dx+(world(x,y).n-a.n)*dy)/len2
-                    val t=raw.coerceIn(0.0,1.0)
-                    candidates.add(Candidate(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)), "NEAR"))
+
+        // Survey polylines and imported CAD entities share the same snap resolver.
+        val visibleA = world(0f, height.toFloat())
+        val visibleB = world(width.toFloat(), 0f)
+        val visibleCad = cadGeometry.query(WorldRect(
+            min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
+            max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
+        )).filter { isLayerVisible(it.layer) }
+
+        val snapLines = mutableListOf<List<Vertex>>()
+        snapLines.addAll((finishedLines + listOf(currentLine)).filter {
+            it.size >= 2 && isLayerVisible(it.first().layer)
+        })
+        visibleCad.forEach { entity ->
+            val xy = entity.xy
+            if (xy.size == 2) {
+                val point = Vertex(xy[0], xy[1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer)
+                candidates.add(Candidate(point, "NODE"))
+            } else if (xy.size >= 4) {
+                val vertices = ArrayList<Vertex>(xy.size / 2)
+                var i = 0
+                while (i + 1 < xy.size) {
+                    vertices.add(Vertex(xy[i], xy[i + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                    i += 2
+                }
+                if (vertices.size >= 2) {
+                    snapLines.add(vertices)
+                    if (entity.closed && vertices.size > 2) {
+                        snapLines.add(listOf(vertices.last(), vertices.first()))
+                    }
                 }
             }
         }
+
+        val segments = ArrayList<Pair<Vertex, Vertex>>()
+        snapLines.forEach { line ->
+            line.forEach { candidates.add(Candidate(it, "END")) }
+            for (i in 0 until line.size - 1) {
+                val a = line[i]
+                val b = line[i + 1]
+                candidates.add(Candidate(
+                    Vertex((a.e + b.e) / 2.0, (a.n + b.n) / 2.0, (a.h + b.h) / 2.0), "MID"
+                ))
+                val dx = b.e - a.e
+                val dy = b.n - a.n
+                val len2 = dx * dx + dy * dy
+                if (len2 > 1e-18) {
+                    val raw = ((targetWorld.e - a.e) * dx + (targetWorld.n - a.n) * dy) / len2
+                    val t = raw.coerceIn(0.0, 1.0)
+                    candidates.add(Candidate(Vertex(a.e + t * dx, a.n + t * dy, a.h + t * (b.h - a.h)), "NEAR"))
+                }
+                segments.add(a to b)
+            }
+        }
+
         fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
-            val rx=b.e-a.e; val ry=b.n-a.n; val sx=d.e-c.e; val sy=d.n-c.n
-            val den=rx*sy-ry*sx
-            if (abs(den)<1e-10) return null
-            val t=((c.e-a.e)*sy-(c.n-a.n)*sx)/den
-            val u=((c.e-a.e)*ry-(c.n-a.n)*rx)/den
+            val rx = b.e - a.e; val ry = b.n - a.n
+            val sx = d.e - c.e; val sy = d.n - c.n
+            val den = rx * sy - ry * sx
+            if (abs(den) < 1e-10) return null
+            val t = ((c.e - a.e) * sy - (c.n - a.n) * sx) / den
+            val u = ((c.e - a.e) * ry - (c.n - a.n) * rx) / den
             if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
-            return Vertex(a.e+t*rx,a.n+t*ry,a.h+t*(b.h-a.h))
+            return Vertex(a.e + t * rx, a.n + t * ry, a.h + t * (b.h - a.h))
         }
-        val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
-        for (i in segments.indices) for (j in i+1 until segments.size) {
-            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)
-                ?.let { candidates.add(Candidate(it, "INT")) }
+
+        // Avoid quadratic work on exceptionally dense drawings; endpoint, midpoint,
+        // and nearest-point snaps remain available for every visible entity.
+        if (segments.size <= 700) {
+            for (i in segments.indices) for (j in i + 1 until segments.size) {
+                intersection(segments[i].first, segments[i].second, segments[j].first, segments[j].second)
+                    ?.let { candidates.add(Candidate(it, "INT")) }
+            }
         }
-        val best = candidates.mapNotNull { candidate ->
+
+        val best = candidates.asSequence().mapNotNull { candidate ->
             val p = screen(candidate.vertex)
-            val d = hypot(p.x-x, p.y-y)
-            if (d <= dpLocal(42f)) Triple(candidate.vertex, d, candidate.kind) else null
+            val distance = hypot(p.x - x, p.y - y)
+            if (distance <= dpLocal(42f)) Triple(candidate.vertex, distance, candidate.kind) else null
         }.minByOrNull { it.second }
         snapKind = best?.third ?: ""
         return best?.first
@@ -3912,7 +3956,7 @@ class PlotView(context: Context) : View(context) {
                 invalidate()
             }
             Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR -> Unit
-            Mode.PASTE -> onPasteTap?.invoke(world(x, y))
+            Mode.PASTE -> onPasteTap?.invoke(snappedVertex ?: world(x, y))
             Mode.DIMENSION -> {
                 val picked = snappedVertex ?: snapped?.let { Vertex(it.east(), it.north(), it.elev()) } ?: world(x, y)
                 val first = dimensionStart
