@@ -882,6 +882,7 @@ class MainActivity : Activity() {
             pairReader.close()
         }
         if (entitiesTempFile.length() == 0L && (sections["BLOCKS"]?.isEmpty() != false)) {
+            try { entitiesTempFile.delete() } catch (_: Exception) { }
             throw Exception("در فایل DXF بخش‌های ENTITIES یا BLOCKS قابل‌خواندن پیدا نشد.")
         }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
@@ -2653,17 +2654,36 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun fitToData() {
-        val coords = surveyPoints.mapNotNull {
-            val e = it.e.toDoubleOrNull()
-            val n = it.n.toDoubleOrNull()
-            if (e != null && n != null) Vertex(e, n) else null
-        } + finishedLines.flatten() + currentLine + surfaceCorners().map { Vertex(it.e, it.n) }
-        if (coords.isEmpty() || width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return
 
-        val minE = coords.minOf { it.e }
-        val maxE = coords.maxOf { it.e }
-        val minN = coords.minOf { it.n }
-        val maxN = coords.maxOf { it.n }
+        // Compute extents in one pass. Do not flatten every polyline or allocate
+        // a second list containing every DXF vertex just to calculate the view.
+        var minE = Double.POSITIVE_INFINITY
+        var maxE = Double.NEGATIVE_INFINITY
+        var minN = Double.POSITIVE_INFINITY
+        var maxN = Double.NEGATIVE_INFINITY
+        var coordinateCount = 0
+
+        fun include(e: Double, n: Double) {
+            if (!e.isFinite() || !n.isFinite()) return
+            minE = kotlin.math.min(minE, e)
+            maxE = kotlin.math.max(maxE, e)
+            minN = kotlin.math.min(minN, n)
+            maxN = kotlin.math.max(maxN, n)
+            coordinateCount++
+        }
+
+        surveyPoints.forEach { point ->
+            val e = point.e.toDoubleOrNull()
+            val n = point.n.toDoubleOrNull()
+            if (e != null && n != null) include(e, n)
+        }
+        finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
+        currentLine.forEach { include(it.e, it.n) }
+        surfaceCorners().forEach { include(it.e, it.n) }
+
+        if (coordinateCount == 0) return
+
         centerE = (minE + maxE) / 2.0
         centerN = (minN + maxN) / 2.0
 
