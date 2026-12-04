@@ -3202,14 +3202,15 @@ class PlotView(context: Context) : View(context) {
         paint.typeface = Typeface.DEFAULT
     }
 
-    // Live phone GPS is anchored to the visible CAD center at the first fix.
-    // Subsequent fixes are projected as local east/north metre offsets.
-    private var phoneGpsAnchorLat: Double? = null
-    private var phoneGpsAnchorLon: Double? = null
-    private var phoneGpsAnchorWorld: Vertex? = null
+    // GPS is projected to real WGS84 / UTM metres. No artificial anchor is
+    // created at the CAD screen center: the blue dot uses the drawing's actual
+    // map coordinates, so it aligns only when the DXF is georeferenced in UTM.
     private var phoneGpsWorld: Vertex? = null
     private var phoneGpsAccuracyMeters: Float = 0f
     private var phoneGpsBearingDegrees: Float? = null
+    private var phoneGpsUtmZone: Int = 0
+    private var phoneGpsSouthernHemisphere: Boolean = false
+    private var phoneGpsMatchesDrawing: Boolean = false
 
     private fun screen(v: Vertex): PointF = PointF(
         width / 2f + ((v.e - centerE) * baseScale * zoom).toFloat() + panX,
@@ -3222,35 +3223,111 @@ class PlotView(context: Context) : View(context) {
         0.0
     )
 
+    private fun wgs84ToUtm(latitude: Double, longitude: Double): Vertex {
+        val a = 6378137.0
+        val eccentricitySquared = 0.00669437999014
+        val secondEccentricitySquared = eccentricitySquared / (1.0 - eccentricitySquared)
+        val k0 = 0.9996
+        val zone = floor((longitude + 180.0) / 6.0).toInt() + 1
+        val centralMeridian = Math.toRadians((zone - 1) * 6 - 180 + 3.0)
+        val lat = Math.toRadians(latitude)
+        val lon = Math.toRadians(longitude)
+        val sinLat = sin(lat)
+        val cosLat = cos(lat)
+        val tanLat = tan(lat)
+        val n = a / sqrt(1.0 - eccentricitySquared * sinLat * sinLat)
+        val t = tanLat * tanLat
+        val c = secondEccentricitySquared * cosLat * cosLat
+        val aa = cosLat * (lon - centralMeridian)
+        val e2 = eccentricitySquared
+        val e4 = e2 * e2
+        val e6 = e4 * e2
+        val m = a * (
+            (1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0) * lat -
+            (3.0 * e2 / 8.0 + 3.0 * e4 / 32.0 + 45.0 * e6 / 1024.0) * sin(2.0 * lat) +
+            (15.0 * e4 / 256.0 + 45.0 * e6 / 1024.0) * sin(4.0 * lat) -
+            (35.0 * e6 / 3072.0) * sin(6.0 * lat)
+        )
+        val easting = 500000.0 + k0 * n * (
+            aa + (1.0 - t + c) * aa.pow(3) / 6.0 +
+            (5.0 - 18.0 * t + t * t + 72.0 * c - 58.0 * secondEccentricitySquared) * aa.pow(5) / 120.0
+        )
+        var northing = k0 * (
+            m + n * tanLat * (
+                aa * aa / 2.0 +
+                (5.0 - t + 9.0 * c + 4.0 * c * c) * aa.pow(4) / 24.0 +
+                (61.0 - 58.0 * t + t * t + 600.0 * c - 330.0 * secondEccentricitySquared) * aa.pow(6) / 720.0
+            )
+        )
+        val southern = latitude < 0.0
+        if (southern) northing += 10000000.0
+        phoneGpsUtmZone = zone
+        phoneGpsSouthernHemisphere = southern
+        return Vertex(easting, northing)
+    }
 
     fun beginPhoneGpsTracking() {
-        phoneGpsAnchorLat = null
-        phoneGpsAnchorLon = null
-        phoneGpsAnchorWorld = null
         phoneGpsWorld = null
         phoneGpsAccuracyMeters = 0f
         phoneGpsBearingDegrees = null
+        phoneGpsUtmZone = 0
+        phoneGpsSouthernHemisphere = false
+        phoneGpsMatchesDrawing = false
         invalidate()
     }
 
-    fun updatePhoneGps(location: Location) {
-        if (phoneGpsAnchorLat == null || phoneGpsAnchorLon == null || phoneGpsAnchorWorld == null) {
-            // The first GPS fix is placed at the current visible CAD center.
-            val anchor = world(width / 2f, height / 2f)
-            phoneGpsAnchorLat = location.latitude
-            phoneGpsAnchorLon = location.longitude
-            phoneGpsAnchorWorld = Vertex(anchor.e, anchor.n)
+    private fun gpsDrawingReference(): DoubleArray? {
+        // The streaming DXF engine supplies a compact spatial-index fit target;
+        // use it without expanding or copying the imported CAD entity collection.
+        cadGeometry.fitTarget()?.let { return it }
+        surveyPoints.lastOrNull()?.let { point ->
+            val e = point.e.toDoubleOrNull()
+            val n = point.n.toDoubleOrNull()
+            if (e != null && n != null) return doubleArrayOf(e, n, 0.0)
         }
-        val anchorLat = phoneGpsAnchorLat ?: return
-        val anchorLon = phoneGpsAnchorLon ?: return
-        val anchorWorld = phoneGpsAnchorWorld ?: return
-        val earthRadius = 6378137.0
-        val latitudeRadians = Math.toRadians(anchorLat)
-        val eastMeters = Math.toRadians(location.longitude - anchorLon) * earthRadius * cos(latitudeRadians)
-        val northMeters = Math.toRadians(location.latitude - anchorLat) * earthRadius
-        phoneGpsWorld = Vertex(anchorWorld.e + eastMeters, anchorWorld.n + northMeters)
+        finishedLines.lastOrNull()?.lastOrNull()?.let { return doubleArrayOf(it.e, it.n, 0.0) }
+        return null
+    }
+
+    fun updatePhoneGps(location: Location) {
+        val position = wgs84ToUtm(location.latitude, location.longitude)
+        phoneGpsWorld = position
         phoneGpsAccuracyMeters = location.accuracy.coerceAtLeast(0f)
-        phoneGpsBearingDegrees = if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasBearing()) location.bearing else null
+        phoneGpsBearingDegrees = if (location.hasBearing() && location.speed >= 0.5f) location.bearing else null
+
+        val reference = gpsDrawingReference()
+        if (reference == null) {
+            // Empty CAD canvas: center the view on the real GPS coordinate.
+            if (!initialized && width > 0 && height > 0) {
+                centerE = position.e
+                centerN = position.n
+                baseScale = 1f
+                zoom = 1f
+                panX = 0f
+                panY = 0f
+                initialized = true
+            }
+            phoneGpsMatchesDrawing = true
+        } else {
+            val distanceToDrawing = hypot(reference[0] - position.e, reference[1] - position.n)
+            val tolerance = max(5000.0, reference[2] * 2.0 + 1000.0)
+            phoneGpsMatchesDrawing = distanceToDrawing <= tolerance
+            if (phoneGpsMatchesDrawing && width > 0 && height > 0) {
+                val marker = screen(position)
+                val margin = 72f * resources.displayMetrics.density
+                // Follow the user's real position by panning the view only when
+                // the marker leaves the safe viewport. CAD entity coordinates
+                // and the DXF spatial index are never changed.
+                if (marker.x < margin || marker.x > width - margin ||
+                    marker.y < margin || marker.y > height - margin) {
+                    centerE = position.e
+                    centerN = position.n
+                    panX = 0f
+                    panY = 0f
+                    scheduleLinePathBuild()
+                }
+            }
+        }
         postInvalidateOnAnimation()
     }
 
