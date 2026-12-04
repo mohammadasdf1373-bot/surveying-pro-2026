@@ -51,6 +51,7 @@ object DxfStreamReader {
                 }
                 val resolved = poly.color ?: layerColors[poly.layer.lowercase()] ?: DEFAULT_COLOR
                 onEntity(CadEntity(coords, poly.closed, poly.layer, resolved))
+                importedCount++
             }
             pendingPolyline = null
         }
