@@ -378,8 +378,7 @@ class MainActivity : Activity() {
             "خروجی CSV" to { requestCsv() },
             "نقشه جدید" to { newDrawing() },
             "مدیریت نقشه‌ها" to { showDrawingManager() },
-            "GPS" to { openGpsMap() },
-            "بازگشت به CAD" to { showCadView() }
+            "فعال‌سازی GPS گوشی" to { openGpsMap() }
         ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "ساخت گروه برداشت" to { selectAlignmentGroup() },
@@ -1435,7 +1434,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private var gpsWebView: WebView? = null
+    private var gpsIndicator: LinearLayout? = null
+    private var gpsIndicatorText: TextView? = null
     private var latestGpsLocation: Location? = null
     private var gpsLocationListener: LocationListener? = null
 
@@ -1445,46 +1445,104 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), GPS_PERMISSION)
             return
         }
-        showGpsMap()
+        showGpsIndicator()
     }
 
-    private fun showGpsMap() {
-        val web = gpsWebView ?: WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
-            addJavascriptInterface(object {
-                @JavascriptInterface fun pageReady() {
-                    runOnUiThread { latestGpsLocation?.let { updateGpsMap(it) } }
-                }
-            }, "AndroidBridge")
-        }.also { gpsWebView = it }
-
-        if (web.parent == null) mapContainer.addView(web, FrameLayout.LayoutParams(-1, -1))
-        val html = """
-            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-            <style>html,body,#map{height:100%;width:100%;margin:0;background:#101a2b}</style>
-            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script></head>
-            <body><div id="map"></div><script>
-            const map=L.map('map').setView([35.7,51.4],5);
-            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics'}).addTo(map);
-            let marker=null,circle=null;
-            window.updateUserLocation=function(lat,lon,acc){
-              if(marker)map.removeLayer(marker);if(circle)map.removeLayer(circle);
-              marker=L.marker([lat,lon]).addTo(map).bindPopup('موقعیت گوشی شما').openPopup();
-              circle=L.circle([lat,lon],{radius:acc,color:'#287bff',fillOpacity:0.12}).addTo(map);
-              map.setView([lat,lon],17);
-            };
-            setTimeout(()=>{if(window.AndroidBridge)AndroidBridge.pageReady();},700);
-            </script></body></html>
-        """.trimIndent()
-        plot.visibility = View.GONE
-        web.visibility = View.VISIBLE
-        web.loadDataWithBaseURL("https://www.openstreetmap.org", html, "text/html", "UTF-8", null)
-        mapContainer.post { web.evaluateJavascript("map.invalidateSize();", null) }
+    // GPS is a small live phone-location overlay on the existing CAD screen.
+    // It does not create another map, load imagery, or transform coordinates.
+    private fun showGpsIndicator() {
+        plot.visibility = View.VISIBLE
+        val indicator = gpsIndicator ?: LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(20, 35, 53))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(45, 105, 145))
+            }
+            val dot = TextView(this@MainActivity).apply {
+                text = "●"
+                textSize = 19f
+                setTextColor(Color.rgb(35, 145, 255))
+                setPadding(0, 0, dp(7), 0)
+            }
+            addView(dot, LinearLayout.LayoutParams(-2, -2))
+            gpsIndicatorText = TextView(this@MainActivity).apply {
+                text = "GPS گوشی: در انتظار موقعیت"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+            }
+            addView(gpsIndicatorText, LinearLayout.LayoutParams(-2, -2))
+        }.also {
+            gpsIndicator = it
+            mapContainer.addView(it, FrameLayout.LayoutParams(-2, -2).apply {
+                gravity = android.view.Gravity.TOP or android.view.Gravity.END
+                setMargins(dp(8), dp(8), dp(8), dp(8))
+            })
+        }
+        indicator.visibility = View.VISIBLE
         startGpsUpdates()
-        status.text = "در حال نمایش موقعیت گوشی روی نقشه"
+        status.text = "GPS گوشی فعال است؛ نقشه CAD و سایر ابزارها بدون تغییر باقی می‌مانند."
+    }
+
+    private fun showCadView() {
+        plot.visibility = View.VISIBLE
+        status.text = "نمای نقشه‌برداری CAD"
+    }
+
+    private fun updateGpsMap(location: Location) {
+        gpsIndicatorText?.text = String.format(
+            Locale.US, "GPS گوشی  %.6f, %.6f  ±%.0fm",
+            location.latitude, location.longitude, location.accuracy
+        )
+    }
+
+    private fun startGpsUpdates() {
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                latestGpsLocation = location
+                updateGpsMap(location)
+            }
+        }
+        gpsLocationListener?.let { try { manager.removeUpdates(it) } catch (_: Exception) {} }
+        gpsLocationListener = listener
+        try {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
+                    latestGpsLocation = it
+                    updateGpsMap(it)
+                }
+                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener)
+            }
+            if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
+                    if (latestGpsLocation == null || it.accuracy < latestGpsLocation!!.accuracy) {
+                        latestGpsLocation = it
+                        updateGpsMap(it)
+                    }
+                }
+                manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 2f, listener)
+            }
+        } catch (_: SecurityException) {
+            gpsIndicatorText?.text = "مجوز GPS داده نشده است"
+            status.text = "برای نمایش موقعیت گوشی، مجوز مکان لازم است."
+        }
+    }
+
+    private fun stopGpsUpdates() {
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        gpsLocationListener?.let { try { manager.removeUpdates(it) } catch (_: Exception) {} }
+        gpsLocationListener = null
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == GPS_PERMISSION) {
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) showGpsIndicator()
+            else status.text = "برای نمایش موقعیت گوشی، مجوز GPS لازم است."
+        }
     }
 
     /**
@@ -2732,7 +2790,6 @@ class MainActivity : Activity() {
         }
         super.onDestroy()
         stopGpsUpdates()
-        gpsWebView?.destroy()
         // Do not stop the USB foreground service here: it must remain connected
         // while the user temporarily switches to another app.
     }
