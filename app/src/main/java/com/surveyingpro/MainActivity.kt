@@ -153,6 +153,8 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var pointList: TextView
+    private lateinit var coordinateReadout: TextView
+    private lateinit var coordinatePanel: FrameLayout
     private lateinit var plot: PlotView
     private lateinit var mapContainer: FrameLayout
 
@@ -284,6 +286,11 @@ class MainActivity : Activity() {
         }
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
+            "کروزر مختصات" to {
+                coordinatePanel.visibility = View.VISIBLE
+                plot.mode = PlotView.Mode.CURSOR
+                status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
+            },
             "انتخاب نقاط" to {
                 drawMode = DrawMode.POINTS
                 plot.mode = PlotView.Mode.POINTS
@@ -460,6 +467,93 @@ class MainActivity : Activity() {
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        val coordinateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            // Reserve the left edge for the red close button (the panel is LTR).
+            // Keep X and Y fully visible to its right.
+            setPadding(dp(64), dp(7), dp(8), dp(7))
+        }
+        fun coordinateCell(axis: String): LinearLayout {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                textDirection = View.TEXT_DIRECTION_LTR
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val axisLabel = TextView(this).apply {
+                text = "$axis ="
+                textSize = 12f
+                textDirection = View.TEXT_DIRECTION_LTR
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.WHITE)
+            }
+            val value = TextView(this).apply {
+                text = "—"
+                textSize = 12f
+                textDirection = View.TEXT_DIRECTION_LTR
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.rgb(115, 245, 220))
+                setPadding(dp(4), dp(5), dp(6), dp(5))
+                isClickable = true
+                isFocusable = true
+                contentDescription = "کپی مقدار مختصات $axis"
+                setOnClickListener {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Coordinate $axis", text.toString()))
+                    status.text = "مختصات $axis کپی شد."
+                    Toast.makeText(this@MainActivity, "مختصات $axis کپی شد", Toast.LENGTH_SHORT).show()
+                }
+            }
+            cell.addView(axisLabel)
+            cell.addView(value)
+            cell.tag = value
+            return cell
+        }
+        val xCell = coordinateCell("X")
+        val yCell = coordinateCell("Y")
+        // Preserve the original X-then-Y order; both groups are shifted right by the row padding.
+        coordinateRow.addView(xCell, LinearLayout.LayoutParams(0, -2, 1f))
+        coordinateRow.addView(yCell, LinearLayout.LayoutParams(0, -2, 1f))
+        coordinatePanel = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(18, 35, 49))
+                cornerRadius = dp(7).toFloat()
+                setStroke(dp(1), Color.rgb(45, 120, 132))
+            }
+            addView(coordinateRow, FrameLayout.LayoutParams(-1, -2))
+            val closeCursor = TextView(this@MainActivity).apply {
+                text = "×"
+                textSize = 25f
+                gravity = android.view.Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(dp(7), 0, dp(7), 0)
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(155, 55, 65))
+                    cornerRadius = dp(6).toFloat()
+                }
+                contentDescription = "بستن کروزر مختصات"
+                setOnClickListener {
+                    plot.mode = PlotView.Mode.POINTS
+                    coordinatePanel.visibility = View.GONE
+                    plot.invalidate()
+                    status.text = "کروزر بسته شد."
+                }
+            }
+            addView(closeCursor, FrameLayout.LayoutParams(dp(42), -1).apply {
+                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                setMargins(0, dp(2), dp(2), dp(2))
+            })
+        }
+        root.addView(coordinatePanel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        plot.onCursorMoved = { vertex ->
+            (xCell.tag as TextView).text = String.format(Locale.US, "%.3f", vertex.e)
+            (yCell.tag as TextView).text = String.format(Locale.US, "%.3f", vertex.n)
+        }
         pointList = TextView(this).apply { textSize = 11f; setTextColor(Color.LTGRAY); setPadding(8, 8, 8, 8) }
         val scroll = ScrollView(this).apply { addView(pointList) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
@@ -818,45 +912,45 @@ class MainActivity : Activity() {
     }
 
     /**
-     * First production connection of the fast CAD engine.
-     * The streaming reader builds a spatially indexed drawing off the UI thread;
-     * PlotView then renders only entities intersecting the current viewport.
-     * The previous importer remains available as a compatibility fallback.
+     * Import DXF using the fast streaming CAD engine as the primary and only
+     * automatic geometry path. Unsupported entity types are reported, not used
+     * as a reason to silently switch the whole drawing to the legacy importer.
      */
     private fun importDxf(uri: Uri) {
         val staging = GeometryStore()
         try {
             val input = contentResolver.openInputStream(uri)
                 ?: throw Exception("فایل DXF خوانده نشد.")
-            input.use { stream ->
-                val summary = DxfStreamReader.read(stream, onEntity = { entity ->
+            val summary = input.use { stream ->
+                DxfStreamReader.read(stream, onEntity = { entity ->
                     staging.add(entity)
                 }, onProgress = { bytes ->
                     if (bytes % 1_000_000L < 40_000L) {
-                        runOnUiThread { status.text = "در حال ورود DXF با موتور CAD سریع… ${bytes / 1_000_000L} MB" }
+                        runOnUiThread {
+                            status.text = "ورود با موتور CAD سریع… ${bytes / 1_000_000L} MB"
+                        }
                     }
                 })
-                if (summary.unsupportedEntities > 0) {
-                    throw Exception("برای حفظ همه اجزای نقشه، مسیر سازگاری فعال شد؛ عوارض پشتیبانی‌نشده: ${summary.unsupportedTypes.take(8).joinToString()}")
-                }
-                if (summary.importedEntities == 0) throw Exception("موتور جدید هیچ عارضه قابل‌نمایشی پیدا نکرد.")
-                runOnUiThread {
-                    plot.setCadGeometry(staging)
-                    plot.resetView()
-                    status.text = "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
+            }
+            if (summary.importedEntities == 0) {
+                throw Exception(
+                    "موتور سریع هیچ عارضه هندسی پشتیبانی‌شده‌ای پیدا نکرد. " +
+                    "انواع شناسایی‌شده: ${summary.unsupportedTypes.take(8).joinToString().ifBlank { "نامشخص" }}"
+                )
+            }
+            runOnUiThread {
+                plot.setCadGeometry(staging)
+                plot.resetView()
+                status.text = if (summary.unsupportedEntities > 0) {
+                    "ورود با موتور CAD سریع انجام شد | عوارض: ${summary.importedEntities} | " +
+                    "موارد پشتیبانی‌نشده و ردشده: ${summary.unsupportedEntities} " +
+                    "(${summary.unsupportedTypes.take(5).joinToString()})"
+                } else {
+                    "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
                 }
             }
-        } catch (fastError: Exception) {
-            // Keep the mature legacy parser as a fallback for older DXF variants,
-            // especially drawings whose geometry is stored in BLOCKS/INSERT.
-            try {
-                importDxfLegacy(uri)
-                runOnUiThread {
-                    status.text = "برای حفظ متن‌ها، بلوک‌ها و اجزای دیگر، فایل با واردکنندهٔ سازگار قدیمی پردازش شد."
-                }
-            } catch (legacyError: Exception) {
-                throw Exception("موتور CAD سریع: ${fastError.message} | مسیر سازگاری: ${legacyError.message}")
-            }
+        } catch (error: Exception) {
+            throw Exception("ورود با موتور CAD سریع ناموفق بود: ${error.message}")
         }
     }
 
@@ -1000,7 +1094,9 @@ class MainActivity : Activity() {
                     val x=value(10); val y=value(20)
                     if (x != null && y != null) {
                         val v=vertex(x,y,value(30) ?: 0.0)
-                        importedPoints.add(SurveyPoint("DXF${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF"))
+                        if (v.e != 0.0 || v.n != 0.0) {
+                            importedPoints.add(SurveyPoint("DXF${pointNumber++}",v.e.toString(),v.n.toString(),v.h.toString(),"DXF"))
+                        }
                     }
                 }
                 "LINE" -> {
@@ -1683,8 +1779,12 @@ class MainActivity : Activity() {
                 val pa = obj.optJSONArray("points") ?: JSONArray()
                 for (j in 0 until pa.length()) {
                     val p = pa.getJSONObject(j)
-                    doc.points.add(SurveyPoint(p.optString("id"),p.optString("e"),p.optString("n"),
-                        p.optString("h"),p.optString("raw"),p.optString("description"),p.optInt("color", Color.rgb(255,171,64))))
+                    val px = p.optString("e").toDoubleOrNull()
+                    val py = p.optString("n").toDoubleOrNull()
+                    if (px != null && py != null && (px != 0.0 || py != 0.0)) {
+                        doc.points.add(SurveyPoint(p.optString("id"),p.optString("e"),p.optString("n"),
+                            p.optString("h"),p.optString("raw"),p.optString("description"),p.optInt("color", Color.rgb(255,171,64))))
+                    }
                 }
                 fun readVertex(v: JSONObject) = Vertex(v.optDouble("e"),v.optDouble("n"),v.optDouble("h"),v.optInt("color", Color.rgb(52,164,255)),v.optString("layer","0"))
                 val la = obj.optJSONArray("lines") ?: JSONArray()
@@ -2372,6 +2472,9 @@ class MainActivity : Activity() {
         val x = number(fields[1]) ?: return null
         val y = number(fields[2]) ?: return null
         val z = number(fields[3]) ?: return null
+        // Never import a survey point at the artificial (0, 0) map origin.
+        if ((x.toDoubleOrNull() ?: Double.NaN) == 0.0 &&
+            (y.toDoubleOrNull() ?: Double.NaN) == 0.0) return null
         return SurveyPoint(id, x, y, z, record, fields.getOrNull(4)?.trim().orEmpty())
     }
 
@@ -2405,7 +2508,8 @@ class MainActivity : Activity() {
         val nRaw = words[82]?.toDoubleOrNull() ?: return null
         val hRaw = words[83]?.toDoubleOrNull() ?: return null
         if (!eRaw.isFinite() || !nRaw.isFinite() || !hRaw.isFinite()) return null
-        if (eRaw == 0.0 && nRaw == 0.0 && hRaw == 0.0) return null
+        // Reject the map origin regardless of elevation; it must never become a survey point.
+        if (eRaw == 0.0 && nRaw == 0.0) return null
 
         return SurveyPoint(
             id = id,
@@ -2438,8 +2542,12 @@ class MainActivity : Activity() {
             val array = JSONArray(saved)
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
-                points.add(SurveyPoint(item.optString("id"), item.optString("e"),
-                    item.optString("n"), item.optString("h"), item.optString("raw"), item.optString("description")))
+                val px = item.optString("e").toDoubleOrNull()
+                val py = item.optString("n").toDoubleOrNull()
+                if (px != null && py != null && (px != 0.0 || py != 0.0)) {
+                    points.add(SurveyPoint(item.optString("id"), item.optString("e"),
+                        item.optString("n"), item.optString("h"), item.optString("raw"), item.optString("description")))
+                }
             }
         } catch (_: Exception) {
             status.text = "بازیابی نقاط ذخیره‌شده ناموفق بود؛ داده جدید همچنان قابل ثبت است."
@@ -2531,7 +2639,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR }
     var mode = Mode.POINTS
     var snapEnabled = true
     var showSegmentLengths = false
@@ -2570,6 +2678,8 @@ class PlotView(context: Context) : View(context) {
     fun clearDimensions() { dimensionMarks.clear(); dimensionStart = null; invalidate() }
 
     fun clearDrawingState() {
+        // A new/switching drawing must not retain CAD entities from the previous document.
+        cadGeometry = GeometryStore()
         dimensionMarks.clear()
         dimensionStart = null
         layerVisibility.clear()
@@ -2619,6 +2729,17 @@ class PlotView(context: Context) : View(context) {
 
     private var pointerX = 0f
     private var pointerY = 0f
+    var onCursorMoved: ((Vertex) -> Unit)? = null
+    private var cursorScreenX = 0f
+    private var cursorScreenY = 0f
+    private var cursorInitialized = false
+    private fun updateControlledCursor(fingerX: Float, fingerY: Float) {
+        cursorScreenX = fingerX
+        cursorScreenY = (fingerY - dpLocal(48f)).coerceIn(dpLocal(8f), height - dpLocal(8f))
+        cursorInitialized = true
+        onCursorMoved?.invoke(world(cursorScreenX, cursorScreenY))
+        invalidate()
+    }
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
     private val cursorOffsetY get() = dpLocal(58f)
     private fun cursorX(x: Float) = x
@@ -3421,6 +3542,46 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.FILL
             drawMapLabel(canvas, String.format(Locale.US, "%.3f m", mark.distance), (a.x+b.x)/2f, (a.y+b.y)/2f-dpLocal(8f))
         }
+
+        // User-controlled coordinate cursor: solid circular body with an arrow tip.
+        if (mode == Mode.CURSOR && cursorInitialized) {
+            val x = cursorScreenX
+            val y = cursorScreenY
+            val marker = Path().apply {
+                moveTo(x, y)
+                lineTo(x + dpLocal(25f), y + dpLocal(17f))
+                lineTo(x + dpLocal(12f), y + dpLocal(19f))
+                lineTo(x + dpLocal(8f), y + dpLocal(31f))
+                close()
+            }
+            // Draw the connector from the arrow's visual center toward the circle,
+            // then repaint the arrow so the line joins its middle without obscuring it.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2.5f)
+            paint.color = Color.rgb(0, 225, 190)
+            // The tether starts at the arrow's visual centre and runs into
+            // the top of the circular cursor body. Paint it first so the arrow
+            // remains crisp and the connector appears to emerge from its centre.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2.5f)
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawLine(x + dpLocal(12f), y + dpLocal(13f), x + dpLocal(15f), y + dpLocal(50f), paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2f)
+            paint.color = Color.WHITE
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawPath(marker, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(1.5f)
+            paint.color = Color.WHITE
+            canvas.drawPath(marker, paint)
+        }
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
@@ -3453,6 +3614,10 @@ class PlotView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pointerX = event.x
+                if (mode == Mode.CURSOR) {
+                    updateControlledCursor(event.x, event.y)
+                    return true
+                }
                 pointerY = event.y
                 lastX = event.x
                 lastY = event.y
@@ -3513,6 +3678,10 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 pointerX = event.x
                 pointerY = event.y
+                if (mode == Mode.CURSOR && event.pointerCount == 1) {
+                    updateControlledCursor(event.x, event.y)
+                    return true
+                }
                 if (event.pointerCount >= 2 || multiTouchGesture) {
                     moved = true
                     postInvalidateOnAnimation()
@@ -3520,7 +3689,7 @@ class PlotView(context: Context) : View(context) {
                 }
                 val cx = cursorX(event.x)
                 val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
-                val needsSnapPreview = mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK || mode == Mode.FREE
+                val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
                 snapPreview = if (snapEnabled && needsSnapPreview) findSnapVertex(cx, cy) else null
                 if (!snapEnabled || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
@@ -3553,6 +3722,11 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (mode == Mode.CURSOR) {
+                    updateControlledCursor(event.x, event.y)
+                    performClick()
+                    return true
+                }
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
                 longPressRunnable = null
                 pointerX = event.x
@@ -3664,50 +3838,100 @@ class PlotView(context: Context) : View(context) {
     private fun findSnapVertex(x: Float, y: Float): Vertex? {
         data class Candidate(val vertex: Vertex, val kind: String)
         val candidates = mutableListOf<Candidate>()
-        surveyPoints.forEach { p ->
-            val e = p.e.toDoubleOrNull() ?: return@forEach
-            val n = p.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
-        }
+        val targetWorld = world(x, y)
+
+        // Survey observations: NODE snap.
         surveyPoints.forEach { point ->
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
+            if (e == 0.0 && n == 0.0) return@forEach
             candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
         }
-        val allLines = (finishedLines + listOf(currentLine)).filter { it.isNotEmpty() && isLayerVisible(it.first().layer) }
-        allLines.forEach { line ->
-            line.forEach { candidates.add(Candidate(it, "END")) }
-            for (i in 0 until line.size - 1) {
-                val a = line[i]; val b = line[i + 1]
-                candidates.add(Candidate(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0), "MID"))
-                // Nearest point on each segment (orthogonal projection, clamped to segment).
-                val dx=b.e-a.e; val dy=b.n-a.n
-                val len2=dx*dx+dy*dy
-                if (len2 > 1e-18) {
-                    val raw=((world(x,y).e-a.e)*dx+(world(x,y).n-a.n)*dy)/len2
-                    val t=raw.coerceIn(0.0,1.0)
-                    candidates.add(Candidate(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)), "NEAR"))
+
+        // Survey polylines and imported CAD entities share the same snap resolver.
+        val visibleA = world(0f, height.toFloat())
+        val visibleB = world(width.toFloat(), 0f)
+        val visibleCad = cadGeometry.query(WorldRect(
+            min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
+            max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
+        )).filter { isLayerVisible(it.layer) }
+
+        val snapLines = mutableListOf<List<Vertex>>()
+        snapLines.addAll((finishedLines + listOf(currentLine)).filter {
+            it.size >= 2 && isLayerVisible(it.first().layer)
+        })
+        visibleCad.forEach { entity ->
+            val xy = entity.xy
+            if (xy.size == 2) {
+                val point = Vertex(xy[0], xy[1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer)
+                candidates.add(Candidate(point, "NODE"))
+            } else if (xy.size >= 4) {
+                val vertices = ArrayList<Vertex>(xy.size / 2)
+                var i = 0
+                while (i + 1 < xy.size) {
+                    vertices.add(Vertex(xy[i], xy[i + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                    i += 2
+                }
+                if (vertices.size >= 2) {
+                    snapLines.add(vertices)
+                    if (entity.closed && vertices.size > 2) {
+                        snapLines.add(listOf(vertices.last(), vertices.first()))
+                    }
                 }
             }
         }
-        fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
-            val rx=b.e-a.e; val ry=b.n-a.n; val sx=d.e-c.e; val sy=d.n-c.n
-            val den=rx*sy-ry*sx
-            if (abs(den)<1e-10) return null
-            val t=((c.e-a.e)*sy-(c.n-a.n)*sx)/den
-            val u=((c.e-a.e)*ry-(c.n-a.n)*rx)/den
-            if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
-            return Vertex(a.e+t*rx,a.n+t*ry,a.h+t*(b.h-a.h))
+
+        val segments = ArrayList<Pair<Vertex, Vertex>>()
+        snapLines.forEach { line ->
+            line.forEach { candidates.add(Candidate(it, "END")) }
+            for (i in 0 until line.size - 1) {
+                val a = line[i]
+                val b = line[i + 1]
+                candidates.add(Candidate(
+                    Vertex((a.e + b.e) / 2.0, (a.n + b.n) / 2.0, (a.h + b.h) / 2.0), "MID"
+                ))
+                val dx = b.e - a.e
+                val dy = b.n - a.n
+                val len2 = dx * dx + dy * dy
+                if (len2 > 1e-18) {
+                    val raw = ((targetWorld.e - a.e) * dx + (targetWorld.n - a.n) * dy) / len2
+                    val t = raw.coerceIn(0.0, 1.0)
+                    candidates.add(Candidate(Vertex(a.e + t * dx, a.n + t * dy, a.h + t * (b.h - a.h)), "NEAR"))
+                }
+                segments.add(a to b)
+            }
         }
-        val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
-        for (i in segments.indices) for (j in i+1 until segments.size) {
-            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)
+
+        fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
+            val rx = b.e - a.e; val ry = b.n - a.n
+            val sx = d.e - c.e; val sy = d.n - c.n
+            val den = rx * sy - ry * sx
+            if (abs(den) < 1e-10) return null
+            val t = ((c.e - a.e) * sy - (c.n - a.n) * sx) / den
+            val u = ((c.e - a.e) * ry - (c.n - a.n) * rx) / den
+            if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
+            return Vertex(a.e + t * rx, a.n + t * ry, a.h + t * (b.h - a.h))
+        }
+
+        // Check intersections only for segments close to the cursor. This keeps
+        // INT snapping responsive even in drawings containing thousands of entities.
+        val snapRadius = dpLocal(42f)
+        val nearbySegments = segments.filter { (a, b) ->
+            val sa = screen(a)
+            val sb = screen(b)
+            max(sa.x, sb.x) >= x - snapRadius && min(sa.x, sb.x) <= x + snapRadius &&
+                max(sa.y, sb.y) >= y - snapRadius && min(sa.y, sb.y) <= y + snapRadius
+        }
+        for (i in nearbySegments.indices) for (j in i + 1 until nearbySegments.size) {
+            intersection(nearbySegments[i].first, nearbySegments[i].second,
+                nearbySegments[j].first, nearbySegments[j].second)
                 ?.let { candidates.add(Candidate(it, "INT")) }
         }
-        val best = candidates.mapNotNull { candidate ->
+
+        val best = candidates.asSequence().mapNotNull { candidate ->
             val p = screen(candidate.vertex)
-            val d = hypot(p.x-x, p.y-y)
-            if (d <= dpLocal(42f)) Triple(candidate.vertex, d, candidate.kind) else null
+            val distance = hypot(p.x - x, p.y - y)
+            if (distance <= dpLocal(42f)) Triple(candidate.vertex, distance, candidate.kind) else null
         }.minByOrNull { it.second }
         snapKind = best?.third ?: ""
         return best?.first
@@ -3751,8 +3975,8 @@ class PlotView(context: Context) : View(context) {
                 onPolylineTap?.invoke(picked)
                 invalidate()
             }
-            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
-            Mode.PASTE -> onPasteTap?.invoke(world(x, y))
+            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR -> Unit
+            Mode.PASTE -> onPasteTap?.invoke(snappedVertex ?: world(x, y))
             Mode.DIMENSION -> {
                 val picked = snappedVertex ?: snapped?.let { Vertex(it.east(), it.north(), it.elev()) } ?: world(x, y)
                 val first = dimensionStart

@@ -148,7 +148,16 @@ object DxfStreamReader {
                     }
                 }
                 if (points.size < 2) return null
-                val xy = pointsToArray(points)
+                val elevation = number(38) ?: 0.0
+                val normalX = number(210) ?: 0.0
+                val normalY = number(220) ?: 0.0
+                val normalZ = number(230) ?: 1.0
+                val xy = DoubleArray(points.size * 2)
+                points.forEachIndexed { index, p ->
+                    val wcs = ocsToWcs(p.first, p.second, elevation, normalX, normalY, normalZ)
+                    xy[index * 2] = wcs.first
+                    xy[index * 2 + 1] = wcs.second
+                }
                 val closed = ((number(70)?.toInt() ?: 0) and 1) != 0
                 return CadEntity(xy, closed, layer, color)
             }
@@ -184,6 +193,14 @@ object DxfStreamReader {
         var pendingX: Double? = null
         var pendingEndX: Double? = null
         var inBoundary = false
+        val elevation = fields.firstOrNull { it.first == 30 }?.second?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() } ?: 0.0
+        val normalX = fields.firstOrNull { it.first == 210 }?.second?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() } ?: 0.0
+        val normalY = fields.firstOrNull { it.first == 220 }?.second?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() } ?: 0.0
+        val normalZ = fields.firstOrNull { it.first == 230 }?.second?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() } ?: 1.0
 
         fun finishLoop() {
             if (current.size >= 3) {
@@ -191,7 +208,15 @@ object DxfStreamReader {
                 for (p in current) {
                     if (cleaned.isEmpty() || cleaned.last() != p) cleaned.add(p)
                 }
-                if (cleaned.size >= 3) loops.add(pointsToArray(cleaned))
+                if (cleaned.size >= 3) {
+                    val wcs = DoubleArray(cleaned.size * 2)
+                    cleaned.forEachIndexed { index, p ->
+                        val transformed = ocsToWcs(p.first, p.second, elevation, normalX, normalY, normalZ)
+                        wcs[index * 2] = transformed.first
+                        wcs[index * 2 + 1] = transformed.second
+                    }
+                    loops.add(wcs)
+                }
             }
             current = ArrayList()
             pendingX = null
@@ -199,6 +224,10 @@ object DxfStreamReader {
         }
 
         for ((code, raw) in fields) {
+            // HATCH pattern-definition coordinates follow group 78. They are not
+            // boundary vertices; treating them as such can create false segments
+            // from/to the drawing origin (0,0).
+            if (code == 78) break
             val value = raw.toDoubleOrNull()?.takeIf { it.isFinite() }
             when (code) {
                 92 -> {
@@ -248,6 +277,45 @@ object DxfStreamReader {
             hatchAngleDegrees = angle,
             hatchSpacing = spacing
         )
+    }
+
+    /**
+     * Convert an entity point from its Object Coordinate System (OCS) into
+     * World Coordinate System (WCS), following the DXF arbitrary-axis rule.
+     * LINE and ordinary model-space coordinates are already WCS and must not
+     * be passed through this function.
+     */
+    private fun ocsToWcs(
+        x: Double, y: Double, elevation: Double,
+        rawNx: Double, rawNy: Double, rawNz: Double
+    ): Pair<Double, Double> {
+        var nx = rawNx
+        var ny = rawNy
+        var nz = rawNz
+        var normalLength = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+        if (!normalLength.isFinite() || normalLength < 1e-12) {
+            nx = 0.0; ny = 0.0; nz = 1.0
+            normalLength = 1.0
+        }
+        nx /= normalLength; ny /= normalLength; nz /= normalLength
+
+        // OCS X axis = world Y x normal for near-vertical normals,
+        // otherwise world Z x normal. OCS Y axis = normal x OCS X.
+        var ax: Double
+        var ay: Double
+        var az: Double
+        if (kotlin.math.abs(nx) < 1.0 / 64.0 && kotlin.math.abs(ny) < 1.0 / 64.0) {
+            ax = nz; ay = 0.0; az = -nx
+        } else {
+            ax = -ny; ay = nx; az = 0.0
+        }
+        val axisLength = kotlin.math.sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(1e-12)
+        ax /= axisLength; ay /= axisLength; az /= axisLength
+        val bx = ny * az - nz * ay
+        val by = nz * ax - nx * az
+        val xWcs = x * ax + y * bx + elevation * nx
+        val yWcs = x * ay + y * by + elevation * ny
+        return xWcs to yWcs
     }
 
     private fun pointsToArray(points: List<Pair<Double, Double>>): DoubleArray {
