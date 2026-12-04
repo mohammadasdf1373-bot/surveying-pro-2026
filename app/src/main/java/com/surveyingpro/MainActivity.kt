@@ -941,7 +941,7 @@ class MainActivity : Activity() {
                         val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
                         importedTexts.add(DxfText(rawText.replace("\\P"," "),pos.first,pos.second,value(30) ?: 0.0,
                             (value(40) ?: 1.0)*sy,angle,(value(41) ?: 1.0)*sx/sy,
-                            value(72)?.toInt() ?: 0,value(73)?.toInt() ?: 0,Color.WHITE,
+                            hAlign,vAlign,Color.WHITE,
                             entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
                     }
                 }
@@ -1342,7 +1342,7 @@ class MainActivity : Activity() {
                 put("raw", p.raw); put("description", p.description); put("color", p.color)
             }) }
             obj.put("points", pa)
-            fun vertexJson(v: Vertex) = JSONObject().apply { put("e",v.e); put("n",v.n); put("h",v.h); put("color",v.color) }
+            fun vertexJson(v: Vertex) = JSONObject().apply { put("e",v.e); put("n",v.n); put("h",v.h); put("color",v.color); put("layer",v.layer) }
             val la = JSONArray()
             doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
             obj.put("lines", la)
@@ -1400,7 +1400,7 @@ class MainActivity : Activity() {
                     doc.points.add(SurveyPoint(p.optString("id"),p.optString("e"),p.optString("n"),
                         p.optString("h"),p.optString("raw"),p.optString("description"),p.optInt("color", Color.rgb(255,171,64))))
                 }
-                fun readVertex(v: JSONObject) = Vertex(v.optDouble("e"),v.optDouble("n"),v.optDouble("h"),v.optInt("color", Color.rgb(52,164,255)))
+                fun readVertex(v: JSONObject) = Vertex(v.optDouble("e"),v.optDouble("n"),v.optDouble("h"),v.optInt("color", Color.rgb(52,164,255)),v.optString("layer","0"))
                 val la = obj.optJSONArray("lines") ?: JSONArray()
                 for (j in 0 until la.length()) {
                     val arr = la.optJSONArray(j) ?: JSONArray()
@@ -2271,7 +2271,8 @@ class PlotView(context: Context) : View(context) {
     private val layerVisibility = mutableMapOf<String, Boolean>()
 
     fun availableLayers(): List<String> =
-        (finishedLines.flatMap { it.map { vertex -> vertex.layer } } + currentLine.map { it.layer })
+        (finishedLines.flatMap { it.map { vertex -> vertex.layer } } + currentLine.map { it.layer } +
+            dxfTexts.map { it.layer } + dxfHatches.map { it.layer })
             .filter { it.isNotBlank() }.distinct().sorted()
     fun isLayerVisible(name: String): Boolean = layerVisibility[name] != false
     fun setLayerVisibility(name: String, visible: Boolean) { layerVisibility[name] = visible; invalidate() }
@@ -2652,12 +2653,12 @@ class PlotView(context: Context) : View(context) {
                 canvas.rotate(-label.rotation.toFloat())
                 paint.style=Paint.Style.FILL; paint.color=label.color
                 paint.typeface=Typeface.create(Typeface.DEFAULT,Typeface.NORMAL)
-                paint.textSize=px.coerceAtMost(dpLocal(240f))
+                paint.textSize=px.coerceAtMost(dpLocal(2000f))
                 val wf=label.widthFactor.toFloat().coerceIn(0.05f,20f)
                 val text=label.text.replace("\\P"," ")
                 val tw=paint.measureText(text)*wf
                 val xo=when(label.horizontalAlign) { 1 -> -tw/2f; 2 -> -tw; else -> 0f }
-                val yo=when(label.verticalAlign) { 1 -> -paint.descent(); 2 -> (paint.ascent()-paint.descent())/2f; 3 -> -paint.ascent(); else -> 0f }
+                val yo=when(label.verticalAlign) { 1 -> -paint.descent(); 2 -> -(paint.ascent()+paint.descent())/2f; 3 -> -paint.ascent(); else -> 0f }
                 canvas.scale(wf,1f)
                 canvas.drawText(text,xo/wf,yo,paint)
                 canvas.restore()
