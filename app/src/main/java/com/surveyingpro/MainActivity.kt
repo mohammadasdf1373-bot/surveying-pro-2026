@@ -472,9 +472,9 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             textDirection = View.TEXT_DIRECTION_LTR
             gravity = android.view.Gravity.CENTER_VERTICAL
-            // Keep both complete coordinate groups 10dp farther from the red close control.
-            // The close control itself and X-then-Y order remain unchanged.
-            setPadding(dp(8), dp(7), dp(112), dp(7))
+            // Reserve the left edge for the red close button (the panel is LTR).
+            // Keep X and Y fully visible to its right.
+            setPadding(dp(50), dp(7), dp(8), dp(7))
         }
         fun coordinateCell(axis: String): LinearLayout {
             val cell = LinearLayout(this).apply {
@@ -518,6 +518,7 @@ class MainActivity : Activity() {
         coordinateRow.addView(xCell, LinearLayout.LayoutParams(0, -2, 1f))
         coordinateRow.addView(yCell, LinearLayout.LayoutParams(0, -2, 1f))
         coordinatePanel = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             visibility = View.GONE
             background = GradientDrawable().apply {
                 setColor(Color.rgb(18, 35, 49))
@@ -544,7 +545,7 @@ class MainActivity : Activity() {
                 }
             }
             addView(closeCursor, FrameLayout.LayoutParams(dp(42), -1).apply {
-                gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
                 setMargins(0, dp(2), dp(2), dp(2))
             })
         }
@@ -3553,16 +3554,16 @@ class PlotView(context: Context) : View(context) {
                 lineTo(x + dpLocal(8f), y + dpLocal(31f))
                 close()
             }
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(0, 225, 190)
-            canvas.drawPath(marker, paint)
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
-            // The connector is drawn last so it stays visible between the arrow tip
-            // and the upper edge of the circle, touching both shapes.
+            // Draw the connector from the arrow's visual center toward the circle,
+            // then repaint the arrow so the line joins its middle without obscuring it.
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2.5f)
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawLine(x + dpLocal(8f), y + dpLocal(31f), x + dpLocal(15f), y + dpLocal(50f), paint)
+            canvas.drawLine(x + dpLocal(13f), y + dpLocal(19f), x + dpLocal(15f), y + dpLocal(50f), paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
+            paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
             canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
