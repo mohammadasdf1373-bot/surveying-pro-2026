@@ -3165,9 +3165,15 @@ class PlotView(context: Context) : View(context) {
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
         surfaceCorners().forEach { include(it.e, it.n) }
-        cadGeometry.extents()?.let { bounds ->
-            include(bounds[0], bounds[1])
-            include(bounds[2], bounds[3])
+        // Use a robust CAD fit target: one malformed remote entity must not
+        // shrink the entire real drawing to a dot. The entity remains in the
+        // spatial index and can still be inspected/panned to; it is not deleted.
+        cadGeometry.fitTarget()?.let { target ->
+            val cx = target[0]
+            val cy = target[1]
+            val radius = target[2].coerceAtLeast(1.0)
+            include(cx - radius, cy - radius)
+            include(cx + radius, cy + radius)
         }
 
         if (coordinateCount == 0) return
@@ -3232,6 +3238,112 @@ class PlotView(context: Context) : View(context) {
         0.0
     )
 
+    /**
+     * Draw cached-in-world-coordinate hatch spacing only for stripes intersecting
+     * the current viewport. Clipping is performed by Canvas; no huge off-screen
+     * hatch lines or thousands of per-frame geometry allocations are created.
+     */
+    private fun drawFastHatchPattern(canvas: Canvas, entity: com.surveyingpro.cad.CadEntity, boundary: Path) {
+        val loops = entity.hatchLoops
+        if (loops.isEmpty()) return
+        val angle = Math.toRadians(entity.hatchAngleDegrees)
+        val dx = cos(angle)
+        val dy = sin(angle)
+        val nx = -dy
+        val ny = dx
+        var boundaryMin = Double.POSITIVE_INFINITY
+        var boundaryMax = Double.NEGATIVE_INFINITY
+        for (loop in loops) {
+            var i = 0
+            while (i + 1 < loop.size) {
+                val p = loop[i] * nx + loop[i + 1] * ny
+                boundaryMin = min(boundaryMin, p)
+                boundaryMax = max(boundaryMax, p)
+                i += 2
+            }
+        }
+        if (!boundaryMin.isFinite() || !boundaryMax.isFinite()) return
+
+        val viewCorners = arrayOf(world(0f, 0f), world(width.toFloat(), 0f),
+            world(width.toFloat(), height.toFloat()), world(0f, height.toFloat()))
+        var viewMin = Double.POSITIVE_INFINITY
+        var viewMax = Double.NEGATIVE_INFINITY
+        viewCorners.forEach { p ->
+            val projection = p.e * nx + p.n * ny
+            viewMin = min(viewMin, projection)
+            viewMax = max(viewMax, projection)
+        }
+        val minProjection = max(boundaryMin, viewMin)
+        val maxProjection = min(boundaryMax, viewMax)
+        if (maxProjection < minProjection) return
+
+        val spacing = entity.hatchSpacing.takeIf { it.isFinite() && it > 1e-9 } ?: return
+        val screenSpacing = spacing * baseScale.toDouble() * zoom.toDouble()
+        // At sub-pixel spacing a translucent fill is visually equivalent and much cheaper.
+        if (screenSpacing < 0.8) {
+            paint.style = Paint.Style.FILL
+            paint.alpha = 55
+            canvas.drawPath(boundary, paint)
+            paint.alpha = 255
+            paint.style = Paint.Style.STROKE
+            return
+        }
+
+        val firstIndex = kotlin.math.ceil(minProjection / spacing).toLong()
+        val lastIndex = kotlin.math.floor(maxProjection / spacing).toLong()
+        if (lastIndex < firstIndex) return
+        val total = (lastIndex - firstIndex + 1L).coerceAtLeast(0L)
+        val stride = kotlin.math.ceil(total / 1200.0).toLong().coerceAtLeast(1L)
+        val intersections = ArrayList<Double>()
+        canvas.save()
+        canvas.clipPath(boundary)
+        paint.style = Paint.Style.STROKE
+        paint.alpha = 210
+        paint.strokeWidth = 1.0f
+        var lineIndex = firstIndex
+        while (lineIndex <= lastIndex) {
+            val projection = lineIndex.toDouble() * spacing
+            intersections.clear()
+            for (loop in loops) {
+                if (loop.size < 6) continue
+                var i = 0
+                var j = loop.size - 2
+                while (i < loop.size) {
+                    val x1 = loop[j]
+                    val y1 = loop[j + 1]
+                    val x2 = loop[i]
+                    val y2 = loop[i + 1]
+                    val p1 = x1 * nx + y1 * ny
+                    val p2 = x2 * nx + y2 * ny
+                    if ((p1 <= projection && p2 > projection) || (p2 <= projection && p1 > projection)) {
+                        val t = (projection - p1) / (p2 - p1)
+                        intersections.add((x1 + t * (x2 - x1)) * dx + (y1 + t * (y2 - y1)) * dy)
+                    }
+                    j = i
+                    i += 2
+                }
+            }
+            intersections.sort()
+            var k = 0
+            while (k + 1 < intersections.size) {
+                val a = intersections[k]
+                val b = intersections[k + 1]
+                val x1 = dx * a + nx * projection
+                val y1 = dy * a + ny * projection
+                val x2 = dx * b + nx * projection
+                val y2 = dy * b + ny * projection
+                val p1 = screen(Vertex(x1, y1))
+                val p2 = screen(Vertex(x2, y2))
+                canvas.drawLine(p1.x, p1.y, p2.x, p2.y, paint)
+                k += 2
+            }
+            lineIndex += stride
+        }
+        canvas.restore()
+        paint.alpha = 255
+        paint.style = Paint.Style.STROKE
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!initialized) fitToData()
@@ -3272,28 +3384,36 @@ class PlotView(context: Context) : View(context) {
                     i += 2
                 }
                 if (entity.closed) path.close()
-                if (entity.hatchSolid && entity.hatchLoops.isNotEmpty()) {
+                if (entity.hatchLoops.isNotEmpty()) {
                     val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
+                    val boundaries = ArrayList<Path>(entity.hatchLoops.size)
                     entity.hatchLoops.forEach { loop ->
                         if (loop.size >= 6) {
+                            val loopPath = Path()
                             val p0 = screen(Vertex(loop[0], loop[1]))
-                            fill.moveTo(p0.x, p0.y)
+                            loopPath.moveTo(p0.x, p0.y)
                             var j = 2
                             while (j + 1 < loop.size) {
                                 val q = screen(Vertex(loop[j], loop[j + 1]))
-                                fill.lineTo(q.x, q.y)
+                                loopPath.lineTo(q.x, q.y)
                                 j += 2
                             }
-                            fill.close()
+                            loopPath.close()
+                            fill.addPath(loopPath)
+                            boundaries.add(loopPath)
                         }
                     }
-                    paint.style = Paint.Style.FILL
-                    paint.alpha = 70
-                    canvas.drawPath(fill, paint)
-                    paint.alpha = 255
+                    if (entity.hatchSolid) {
+                        paint.style = Paint.Style.FILL
+                        paint.alpha = 70
+                        canvas.drawPath(fill, paint)
+                        paint.alpha = 255
+                    } else {
+                        drawFastHatchPattern(canvas, entity, fill)
+                    }
                     paint.style = Paint.Style.STROKE
-                }
-                if (coords.size == 2) {
+                    boundaries.forEach { canvas.drawPath(it, paint) }
+                } else if (coords.size == 2) {
                     val point = screen(Vertex(coords[0], coords[1]))
                     paint.style = Paint.Style.FILL
                     canvas.drawCircle(point.x, point.y, 3.5f, paint)
