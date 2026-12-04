@@ -2645,7 +2645,6 @@ class PlotView(context: Context) : View(context) {
                     if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                 }
                 canvas.drawPath(path, paint)
-                val lineIndex = (finishedLines + listOf(currentLine)).indexOf(line)
                 if (lineIndex in highlightedLineIndices) {
                     paint.style = Paint.Style.STROKE
                     paint.color = Color.WHITE
