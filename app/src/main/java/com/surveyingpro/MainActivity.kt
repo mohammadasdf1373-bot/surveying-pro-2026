@@ -1465,6 +1465,11 @@ class MainActivity : Activity() {
             override fun onLocationChanged(location: Location) {
                 latestGpsLocation = location
                 plot.updatePhoneGps(location)
+                status.text = if (plot.phoneGpsIsCompatibleWithDrawing()) {
+                    "GPS زنده فعال | UTM زون ${plot.phoneGpsZoneLabel()} | نقطه آبی روی CAD"
+                } else {
+                    "GPS دریافت شد، اما مختصات DXF با UTM موقعیت گوشی هم‌خوان نیست؛ برای انطباق، نقشه باید مختصات جغرافیایی/UTM معتبر داشته باشد."
+                }
             }
         }
         gpsLocationListener?.let { try { manager.removeUpdates(it) } catch (_: Exception) {} }
@@ -3288,6 +3293,11 @@ class PlotView(context: Context) : View(context) {
         finishedLines.lastOrNull()?.lastOrNull()?.let { return doubleArrayOf(it.e, it.n, 0.0) }
         return null
     }
+
+    fun phoneGpsIsCompatibleWithDrawing(): Boolean = phoneGpsMatchesDrawing
+
+    fun phoneGpsZoneLabel(): String =
+        "$phoneGpsUtmZone${if (phoneGpsSouthernHemisphere) "S" else "N"}"
 
     fun updatePhoneGps(location: Location) {
         val position = wgs84ToUtm(location.latitude, location.longitude)
