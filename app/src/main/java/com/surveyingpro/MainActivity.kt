@@ -766,26 +766,24 @@ class MainActivity : Activity() {
     }
 
     private fun importDxf(uri: Uri) {
-        // Stream the document instead of keeping a second full-size byte array in memory.
-        val utf = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        // Read the DXF as a stream. Keep only BLOCKS and ENTITIES group pairs;
+        // never materialize the entire drawing as a String or a second full-file list.
+        val rawInput = contentResolver.openInputStream(uri)
             ?: throw Exception("فایل DXF خوانده نشد.")
-        if (utf.length < 10) throw Exception("فایل DXF خالی یا ناقص است.")
-        val source = if (utf.count { it == '\uFFFD' } > 3) {
-            contentResolver.openInputStream(uri)?.bufferedReader(java.nio.charset.Charset.forName("windows-1256"))?.use { it.readText() }
-                ?: throw Exception("فایل DXF خوانده نشد.")
-        } else utf.removePrefix("\uFEFF")
-        // Read group-code/value pairs line by line. Avoid creating a second
-        // giant String plus a full rows[] array for large survey drawings.
-        val pairs = mutableListOf<Pair<Int, String>>()
-        val pairReader = source.reader().buffered()
-        while (true) {
-            val codeLine = pairReader.readLine() ?: break
-            val valueLine = pairReader.readLine() ?: break
-            val code = codeLine.trim().toIntOrNull()
-            if (code != null) pairs.add(code to valueLine.trim())
+        val probe = ByteArray(8192)
+        val probeCount = rawInput.read(probe).coerceAtLeast(0)
+        if (probeCount < 10) {
+            rawInput.close()
+            throw Exception("فایل DXF خالی یا ناقص است.")
         }
-        pairReader.close()
-        if (pairs.isEmpty()) throw Exception("ساختار DXF معتبر نیست؛ فایل باید DXF متنی ASCII باشد.")
+        val probeText = String(probe, 0, probeCount, Charsets.UTF_8)
+        val charset = if (probeText.count { it == '\uFFFD' } > 3)
+            java.nio.charset.Charset.forName("windows-1256") else Charsets.UTF_8
+        val combinedInput = java.io.SequenceInputStream(
+            java.io.ByteArrayInputStream(probe, 0, probeCount), rawInput
+        )
+        val pairReader = combinedInput.bufferedReader(charset)
+        data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class DxfEntity(val type: String, val data: List<Pair<Int, String>>, val children: List<DxfEntity> = emptyList())
         data class Affine(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val tx: Double = 0.0, val ty: Double = 0.0) {
             fun apply(e: Double, n: Double): Pair<Double, Double> = Pair(a*e + c*n + tx, b*e + d*n + ty)
@@ -798,17 +796,34 @@ class MainActivity : Activity() {
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
         var sectionName = ""
         var inSection = false
-        var i = 0
-        while (i < pairs.size) {
-            val p = pairs[i]
-            if (p.first == 0 && p.second.equals("SECTION", true)) {
-                sectionName = if (i + 1 < pairs.size && pairs[i+1].first == 2) pairs[i+1].second.uppercase(Locale.US) else ""
-                sections.getOrPut(sectionName) { mutableListOf() }
-                inSection = true; i += 2; continue
+        fun nextPair(): Pair<Int, String>? {
+            while (true) {
+                val codeLine = pairReader.readLine() ?: return null
+                val valueLine = pairReader.readLine() ?: return null
+                val code = codeLine.trim().toIntOrNull() ?: continue
+                return code to valueLine.trim()
             }
-            if (p.first == 0 && p.second.equals("ENDSEC", true)) { inSection = false; sectionName = ""; i++; continue }
-            if (inSection) sections.getOrPut(sectionName) { mutableListOf() }.add(p)
-            i++
+        }
+        try {
+            var pair = nextPair()
+            while (pair != null) {
+                if (pair.first == 0 && pair.second.equals("SECTION", true)) {
+                    val namePair = nextPair()
+                    sectionName = if (namePair?.first == 2) namePair.second.uppercase(Locale.US) else ""
+                    inSection = true
+                } else if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
+                    inSection = false
+                    sectionName = ""
+                } else if (inSection && (sectionName == "BLOCKS" || sectionName == "ENTITIES")) {
+                    sections.getOrPut(sectionName) { mutableListOf() }.add(pair)
+                }
+                pair = nextPair()
+            }
+        } finally {
+            pairReader.close()
+        }
+        if ((sections["ENTITIES"]?.isEmpty() != false) && (sections["BLOCKS"]?.isEmpty() != false)) {
+            throw Exception("در فایل DXF بخش‌های ENTITIES یا BLOCKS قابل‌خواندن پیدا نشد.")
         }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
             val result = mutableListOf<DxfEntity>()
@@ -913,11 +928,13 @@ class MainActivity : Activity() {
                 "INSERT" -> {
                     val name=entity.data.firstOrNull { it.first==2 }?.second?.uppercase(Locale.US)
                     val block=name?.let { blocks[it] }
-                    val x=value(10) ?: 0.0; val y=value(20) ?: 0.0
+                    // INSERT requires an explicit insertion point. Defaulting missing
+                    // coordinates to (0,0) creates false geometry at the drawing origin.
+                    val x=value(10); val y=value(20)
                     val sx=value(41) ?: 1.0; val sy=value(42) ?: sx
                     val angle=Math.toRadians(value(50) ?: 0.0)
                     val c=cos(angle); val sn=sin(angle)
-                    if(block!=null) {
+                    if(block!=null && x!=null && y!=null && sx.isFinite() && sy.isFinite()) {
                         val cols=(value(70)?.toInt() ?: 1).coerceIn(1,100)
                         val rowsCount=(value(71)?.toInt() ?: 1).coerceIn(1,100)
                         val colSpace=value(44) ?: 0.0; val rowSpace=value(45) ?: 0.0
