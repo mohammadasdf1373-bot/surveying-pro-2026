@@ -50,7 +50,7 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         if (fitSamples.size < MAX_FIT_SAMPLES) {
             fitSamples.add(sample)
         } else {
-            val slot = sampler.nextLong(entitiesSeen)
+            val slot = (sampler.nextDouble() * entitiesSeen).toLong()
             if (slot < MAX_FIT_SAMPLES) fitSamples[slot.toInt()] = sample
         }
         val x0 = floor(b[0] / cellSize).toLong(); val x1 = floor(b[2] / cellSize).toLong()
