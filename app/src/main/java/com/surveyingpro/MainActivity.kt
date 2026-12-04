@@ -467,27 +467,62 @@ class MainActivity : Activity() {
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        coordinateReadout = TextView(this).apply {
-            text = "X = —                         Y = —"
-            textSize = 14f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.rgb(115, 245, 220))
-            setPadding(dp(12), dp(9), dp(48), dp(9))
+        val coordinateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(7), dp(54), dp(7))
+        }
+        fun coordinateCell(axis: String): LinearLayout {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val axisLabel = TextView(this).apply {
+                text = "$axis ="
+                textSize = 14f
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.WHITE)
+            }
+            val value = TextView(this).apply {
+                text = "—"
+                textSize = 14f
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.rgb(115, 245, 220))
+                setPadding(dp(5), dp(5), dp(8), dp(5))
+                isClickable = true
+                isFocusable = true
+                contentDescription = "کپی مقدار مختصات $axis"
+                setOnClickListener {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Coordinate $axis", text.toString()))
+                    status.text = "مختصات $axis کپی شد."
+                    Toast.makeText(this@MainActivity, "مختصات $axis کپی شد", Toast.LENGTH_SHORT).show()
+                }
+            }
+            cell.addView(axisLabel)
+            cell.addView(value)
+            cell.tag = value
+            return cell
+        }
+        val xCell = coordinateCell("X")
+        val yCell = coordinateCell("Y")
+        coordinateRow.addView(xCell, LinearLayout.LayoutParams(0, -2, 1f))
+        coordinateRow.addView(yCell, LinearLayout.LayoutParams(0, -2, 1f))
+        coordinateReadout = coordinateRow.getChildAt(0) as TextView
+        coordinatePanel = FrameLayout(this).apply {
+            visibility = View.GONE
             background = GradientDrawable().apply {
                 setColor(Color.rgb(18, 35, 49))
                 cornerRadius = dp(7).toFloat()
                 setStroke(dp(1), Color.rgb(45, 120, 132))
             }
-        }
-        coordinatePanel = FrameLayout(this).apply {
-            visibility = View.GONE
-            addView(coordinateReadout, FrameLayout.LayoutParams(-1, -2))
+            addView(coordinateRow, FrameLayout.LayoutParams(-1, -2))
             val closeCursor = TextView(this@MainActivity).apply {
                 text = "×"
-                textSize = 27f
+                textSize = 25f
                 gravity = android.view.Gravity.CENTER
                 setTextColor(Color.WHITE)
-                setPadding(dp(10), 0, dp(10), 0)
+                setPadding(dp(7), 0, dp(7), 0)
                 background = GradientDrawable().apply {
                     setColor(Color.rgb(155, 55, 65))
                     cornerRadius = dp(6).toFloat()
@@ -507,7 +542,8 @@ class MainActivity : Activity() {
         }
         root.addView(coordinatePanel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
         plot.onCursorMoved = { vertex ->
-            coordinateReadout.text = String.format(Locale.US, "X = %.3f        Y = %.3f", vertex.e, vertex.n)
+            (xCell.tag as TextView).text = String.format(Locale.US, "%.3f", vertex.e)
+            (yCell.tag as TextView).text = String.format(Locale.US, "%.3f", vertex.n)
         }
         pointList = TextView(this).apply { textSize = 11f; setTextColor(Color.LTGRAY); setPadding(8, 8, 8, 8) }
         val scroll = ScrollView(this).apply { addView(pointList) }
@@ -3499,6 +3535,11 @@ class PlotView(context: Context) : View(context) {
             paint.color = Color.rgb(0, 225, 190)
             canvas.drawCircle(x + dpLocal(15f), y + dpLocal(24f), dpLocal(10f), paint)
             canvas.drawPath(marker, paint)
+            // Extended guide stem connects the cursor arrow to the user's fingertip.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2.5f)
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawLine(x + dpLocal(15f), y + dpLocal(35f), x + dpLocal(15f), y + dpLocal(62f), paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
