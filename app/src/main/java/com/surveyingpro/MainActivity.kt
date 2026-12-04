@@ -1139,6 +1139,7 @@ class MainActivity : Activity() {
     }
 
     private fun startGpsUpdates() {
+        stopGpsUpdates()
         val manager = getSystemService(LOCATION_SERVICE) as LocationManager
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) { latestGpsLocation = location; updateGpsMap(location) }
