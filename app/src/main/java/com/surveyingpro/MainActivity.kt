@@ -143,7 +143,7 @@ class MainActivity : Activity() {
         }
 
         val header = TextView(this).apply {
-            text = "SURVEYING PRO  |  نقشه‌برداری"
+            text = "SURVEYING PRO  |  نقشه‌برداری + CAD"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
@@ -355,22 +355,22 @@ class MainActivity : Activity() {
             }
         ))
 
-        category("CAD LAB", Color.rgb(35, 115, 145), listOf(
+        // CAD tools operate on the same production PlotView as survey tools.
+        // There is deliberately no separate CAD demo canvas or duplicate document.
+        category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
+            "ورود فایل DXF" to { openDxf() },
             "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
             "انتخاب کادری عوارض" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر انتخاب را دور خطوط و عوارض موردنظر بکش."
+                status.text = "کادر انتخاب را روی همان نقشه مشترک بکش."
             },
             "اندازه‌گیری فاصله" to {
                 plot.mode = PlotView.Mode.DIMENSION
-                status.text = "نقطه اول و سپس نقطه دوم را برای اندازه‌گیری انتخاب کن."
+                status.text = "دو نقطه را روی نقشه مشترک انتخاب کن."
             },
             "نمایش کامل نقشه" to {
                 plot.fitToDataPublic()
-                status.text = "نمای کامل نقشه نمایش داده شد."
-            },
-            "دموی آموزشی مستقل" to {
-                startActivity(Intent(this, CadEngineDemoActivity::class.java))
+                status.text = "نمای کامل نقشه مشترک نمایش داده شد."
             }
         ))
 
@@ -2432,10 +2432,44 @@ class PlotView(context: Context) : View(context) {
     private var dxfTexts: List<DxfText> = emptyList()
     private var dxfHatches: List<HatchRegion> = emptyList()
 
-    fun setAnnotations(texts: List<DxfText>, hatches: List<HatchRegion>) {
-        dxfTexts = texts
-        dxfHatches = hatches
+    private val drawingEngine = UnifiedDrawingEngine()
+
+    /** All survey and CAD entities are published to one shared drawing snapshot. */
+    fun setDocument(
+        points: List<SurveyPoint>,
+        lines: List<List<Vertex>>,
+        active: List<Vertex>,
+        surface: DesignSurface? = null,
+        texts: List<DxfText> = dxfTexts,
+        hatches: List<HatchRegion> = dxfHatches
+    ) {
+        val document = drawingEngine.publish(points, lines, active, surface, texts, hatches)
+        surveyPoints = document.points
+        finishedLines = document.lines
+        currentLine = document.activeLine
+        designSurface = document.surface
+        dxfTexts = document.texts
+        dxfHatches = document.hatches
+
+        val latest = surveyPoints.lastOrNull()
+        val latestVisible = if (latest == null || !initialized || width <= 0 || height <= 0) {
+            false
+        } else {
+            val e = latest.e.toDoubleOrNull()
+            val n = latest.n.toDoubleOrNull()
+            if (e == null || n == null) false else {
+                val p = screen(Vertex(e, n))
+                p.x >= 24f && p.x <= width - 24f && p.y >= 24f && p.y <= height - 24f
+            }
+        }
+        if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
+            fitToData()
+        }
         invalidate()
+    }
+
+    fun setAnnotations(texts: List<DxfText>, hatches: List<HatchRegion>) {
+        setDocument(surveyPoints, finishedLines, currentLine, designSurface, texts, hatches)
     }
 
     // World/screen transform. Coordinates stay raw; only screen rendering is scaled.
@@ -2484,31 +2518,9 @@ class PlotView(context: Context) : View(context) {
     )
 
     fun setData(points: List<SurveyPoint>, lines: List<List<Vertex>>, active: List<Vertex>, surface: DesignSurface? = null) {
-        // PlotView is updated and drawn on the UI thread; retain the live collections
-        // instead of cloning every point and every polyline on each refresh.
-        surveyPoints = points
-        finishedLines = lines
-        currentLine = active
-        designSurface = surface
-
-        // Keep the current pan/zoom while incoming points remain visible.
-        // If a newly received point falls outside the current CAD viewport,
-        // refit all data so the point is actually drawn instead of being off-screen.
-        val latest = surveyPoints.lastOrNull()
-        val latestVisible = if (latest == null || !initialized || width <= 0 || height <= 0) {
-            false
-        } else {
-            val e = latest.e.toDoubleOrNull()
-            val n = latest.n.toDoubleOrNull()
-            if (e == null || n == null) false else {
-                val p = screen(Vertex(e, n))
-                p.x >= 24f && p.x <= width - 24f && p.y >= 24f && p.y <= height - 24f
-            }
-        }
-        if (!initialized || ((surveyPoints.isNotEmpty() || designSurface != null) && !latestVisible)) {
-            fitToData()
-        }
-        invalidate()
+        // Keep one document model for survey points, polylines, CAD annotations
+        // and design surfaces. The engine retains references to avoid large copies.
+        setDocument(points, lines, active, surface, dxfTexts, dxfHatches)
     }
 
     fun setPastePreview(points: List<Vertex>, lines: List<List<Vertex>>, anchor: Vertex) {
