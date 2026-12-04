@@ -4,18 +4,21 @@ import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Streaming ASCII DXF reader.
- *
- * Only records inside the ENTITIES section are imported; geometry in BLOCKS,
- * HEADER and TABLES is deliberately ignored until INSERT/block expansion exists.
- * A single entity (or legacy POLYLINE sequence) is buffered at a time.
+ * Streaming ASCII DXF reader. It imports model-space ENTITIES only and resolves
+ * entity colors from true-color (420), indexed color (62), or the layer table.
  */
 object DxfStreamReader {
-    private data class LegacyPolyline(val points: ArrayList<Pair<Double, Double>>, val closed: Boolean)
+    private data class LegacyPolyline(
+        val points: ArrayList<Pair<Double, Double>>,
+        val closed: Boolean,
+        val layer: String,
+        val color: Int?
+    )
 
     fun read(
         input: InputStream,
@@ -25,9 +28,15 @@ object DxfStreamReader {
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
         var entityType = ""
         val fields = ArrayList<Pair<Int, String>>(32)
+        val layerColors = HashMap<String, Int>()
         var linePairs = 0L
         var inEntities = false
+        var inTables = false
         var pendingPolyline: LegacyPolyline? = null
+
+        fun field(code: Int): String? = fields.firstOrNull { it.first == code }?.second
+        fun number(code: Int): Double? = field(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        fun layerName(): String = field(8)?.ifBlank { "0" } ?: "0"
 
         fun emitLegacyPolyline() {
             val poly = pendingPolyline ?: return
@@ -37,27 +46,37 @@ object DxfStreamReader {
                     coords[index * 2] = point.first
                     coords[index * 2 + 1] = point.second
                 }
-                onEntity(CadEntity(coords, poly.closed))
+                val resolved = poly.color ?: layerColors[poly.layer.lowercase()] ?: DEFAULT_COLOR
+                onEntity(CadEntity(coords, poly.closed, poly.layer, resolved))
             }
             pendingPolyline = null
         }
 
-        fun field(code: Int): String? = fields.firstOrNull { it.first == code }?.second
-        fun number(code: Int): Double? = field(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
-
         fun flush() {
             when (entityType) {
                 "SECTION" -> {
-                    inEntities = field(2)?.equals("ENTITIES", ignoreCase = true) == true
+                    val section = field(2)
+                    inEntities = section?.equals("ENTITIES", ignoreCase = true) == true
+                    inTables = section?.equals("TABLES", ignoreCase = true) == true
                 }
                 "ENDSEC" -> {
                     emitLegacyPolyline()
                     inEntities = false
+                    inTables = false
+                }
+                "LAYER" -> if (inTables) {
+                    val name = layerName()
+                    val index = field(62)?.toIntOrNull()
+                    val trueColor = field(420)?.toLongOrNull()?.toInt()
+                    val color = trueColor ?: index?.let { aciColor(abs(it)) }
+                    if (color != null) layerColors[name.lowercase()] = color
                 }
                 "POLYLINE" -> if (inEntities) {
                     emitLegacyPolyline()
                     val flags = field(70)?.toIntOrNull() ?: 0
-                    pendingPolyline = LegacyPolyline(ArrayList(), (flags and 1) != 0)
+                    val layer = layerName()
+                    val color = entityColor(fields, layerColors, layer)
+                    pendingPolyline = LegacyPolyline(ArrayList(), (flags and 1) != 0, layer, color)
                 }
                 "VERTEX" -> if (inEntities && pendingPolyline != null) {
                     val x = number(10)
@@ -65,7 +84,7 @@ object DxfStreamReader {
                     if (x != null && y != null) pendingPolyline?.points?.add(x to y)
                 }
                 "SEQEND" -> if (inEntities) emitLegacyPolyline()
-                else -> if (inEntities) decode(entityType, fields)?.let(onEntity)
+                else -> if (inEntities) decode(entityType, fields, layerColors)?.let(onEntity)
             }
             fields.clear()
         }
@@ -87,9 +106,15 @@ object DxfStreamReader {
         emitLegacyPolyline()
     }
 
-    private fun decode(type: String, fields: List<Pair<Int, String>>): CadEntity? {
+    private fun decode(
+        type: String,
+        fields: List<Pair<Int, String>>,
+        layerColors: Map<String, Int>
+    ): CadEntity? {
         fun first(code: Int): String? = fields.firstOrNull { it.first == code }?.second
         fun number(code: Int): Double? = first(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        val layer = first(8)?.ifBlank { "0" } ?: "0"
+        val color = entityColor(fields, layerColors, layer) ?: DEFAULT_COLOR
 
         when (type) {
             "LINE" -> {
@@ -97,12 +122,12 @@ object DxfStreamReader {
                 val y1 = number(20) ?: return null
                 val x2 = number(11) ?: return null
                 val y2 = number(21) ?: return null
-                return CadEntity(doubleArrayOf(x1, y1, x2, y2))
+                return CadEntity(doubleArrayOf(x1, y1, x2, y2), false, layer, color)
             }
             "POINT" -> {
                 val x = number(10) ?: return null
                 val y = number(20) ?: return null
-                return CadEntity(doubleArrayOf(x, y))
+                return CadEntity(doubleArrayOf(x, y), false, layer, color)
             }
             "LWPOLYLINE" -> {
                 val points = ArrayList<Pair<Double, Double>>()
@@ -119,13 +144,13 @@ object DxfStreamReader {
                 val xy = DoubleArray(points.size * 2)
                 points.forEachIndexed { i, p -> xy[i * 2] = p.first; xy[i * 2 + 1] = p.second }
                 val closed = ((number(70)?.toInt() ?: 0) and 1) != 0
-                return CadEntity(xy, closed)
+                return CadEntity(xy, closed, layer, color)
             }
             "CIRCLE" -> {
                 val cx = number(10) ?: return null
                 val cy = number(20) ?: return null
                 val radius = number(40)?.takeIf { it > 0.0 } ?: return null
-                return sampledCurve(cx, cy, radius, 0.0, 360.0, 64, true)
+                return sampledCurve(cx, cy, radius, 0.0, 360.0, 64, true, layer, color)
             }
             "ARC" -> {
                 val cx = number(10) ?: return null
@@ -135,15 +160,77 @@ object DxfStreamReader {
                 var end = number(51) ?: return null
                 while (end <= start) end += 360.0
                 val segments = ((end - start) / 5.0).toInt().coerceIn(8, 144)
-                return sampledCurve(cx, cy, radius, start, end, segments, false)
+                return sampledCurve(cx, cy, radius, start, end, segments, false, layer, color)
             }
         }
         return null
     }
 
+    private fun entityColor(
+        fields: List<Pair<Int, String>>,
+        layerColors: Map<String, Int>,
+        layer: String
+    ): Int? {
+        val trueColor = fields.firstOrNull { it.first == 420 }?.second?.toLongOrNull()?.toInt()
+        if (trueColor != null) return 0xFF000000.toInt() or (trueColor and 0x00FFFFFF)
+        val indexed = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
+        if (indexed != null && indexed != 0) return aciColor(abs(indexed))
+        return layerColors[layer.lowercase()] ?: DEFAULT_COLOR
+    }
+
+    /** Common AutoCAD ACI colors are exact; the remaining hue bands are approximated consistently. */
+    private fun aciColor(index: Int): Int {
+        val exact = when (index) {
+            1 -> 0xFFFF0000.toInt()
+            2 -> 0xFFFFFF00.toInt()
+            3 -> 0xFF00FF00.toInt()
+            4 -> 0xFF00FFFF.toInt()
+            5 -> 0xFF0000FF.toInt()
+            6 -> 0xFFFF00FF.toInt()
+            7 -> 0xFFFFFFFF.toInt()
+            8 -> 0xFF808080.toInt()
+            9 -> 0xFFC0C0C0.toInt()
+            250 -> 0xFF333333.toInt()
+            251 -> 0xFF505050.toInt()
+            252 -> 0xFF696969.toInt()
+            253 -> 0xFF828282.toInt()
+            254 -> 0xFFBEBEBE.toInt()
+            255 -> 0xFFFFFFFF.toInt()
+            else -> null
+        }
+        if (exact != null) return exact
+        if (index !in 10..249) return DEFAULT_COLOR
+        val hueBand = (index - 10) / 10
+        val shade = (index - 10) % 10
+        val hue = hueBand * 15.0
+        val saturation = when (shade % 5) { 0 -> 1.0; 1 -> 0.8; 2 -> 0.6; 3 -> 0.4; else -> 0.2 }
+        val value = if (shade < 5) 1.0 else 0.65
+        return hsvToArgb(hue, saturation, value)
+    }
+
+    private fun hsvToArgb(hue: Double, saturation: Double, value: Double): Int {
+        val h = ((hue % 360.0) / 60.0)
+        val c = value * saturation
+        val x = c * (1.0 - kotlin.math.abs(h % 2.0 - 1.0))
+        val (r, g, b) = when (h.toInt()) {
+            0 -> Triple(c, x, 0.0)
+            1 -> Triple(x, c, 0.0)
+            2 -> Triple(0.0, c, x)
+            3 -> Triple(0.0, x, c)
+            4 -> Triple(x, 0.0, c)
+            else -> Triple(c, 0.0, x)
+        }
+        val m = value - c
+        return (0xFF shl 24) or
+            (((r + m) * 255.0).toInt().coerceIn(0, 255) shl 16) or
+            (((g + m) * 255.0).toInt().coerceIn(0, 255) shl 8) or
+            ((b + m) * 255.0).toInt().coerceIn(0, 255)
+    }
+
     private fun sampledCurve(
         cx: Double, cy: Double, radius: Double,
-        startDegrees: Double, endDegrees: Double, segments: Int, closed: Boolean
+        startDegrees: Double, endDegrees: Double, segments: Int, closed: Boolean,
+        layer: String, color: Int
     ): CadEntity {
         val xy = DoubleArray((segments + 1) * 2)
         for (i in 0..segments) {
@@ -151,6 +238,8 @@ object DxfStreamReader {
             xy[i * 2] = cx + radius * cos(angle)
             xy[i * 2 + 1] = cy + radius * sin(angle)
         }
-        return CadEntity(xy, closed)
+        return CadEntity(xy, closed, layer, color)
     }
+
+    private const val DEFAULT_COLOR = 0xFFE0E5EA.toInt()
 }
