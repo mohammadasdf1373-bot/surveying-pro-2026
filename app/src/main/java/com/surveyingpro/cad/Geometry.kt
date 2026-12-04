@@ -6,7 +6,16 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
-data class CadEntity(val xy: DoubleArray, val closed: Boolean = false) {
+/**
+ * Geometry plus the source DXF layer and resolved ARGB color.
+ * The trailing defaults preserve compatibility with existing constructors.
+ */
+data class CadEntity(
+    val xy: DoubleArray,
+    val closed: Boolean = false,
+    val layer: String = "0",
+    val colorArgb: Int? = null
+) {
     val vertexCount: Int get() = xy.size / 2
     private val cachedBounds: DoubleArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
         var ax = Double.POSITIVE_INFINITY; var ay = Double.POSITIVE_INFINITY
@@ -35,7 +44,6 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     private val entities = ArrayList<CadEntity>()
     private val cells = HashMap<Long, MutableList<Int>>()
     private val overflow = ArrayList<Int>()
-    // A bounded reservoir prevents fit-to-drawing from copying/sorting millions of entities.
     private val fitSamples = ArrayList<FitSample>(MAX_FIT_SAMPLES)
     private val sampler = Random(0x5A17C0DEL)
     private var entitiesSeen = 0L
@@ -47,9 +55,8 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         val b = entity.bounds()
         val sample = FitSample(b[0], b[1], b[2], b[3])
         entitiesSeen++
-        if (fitSamples.size < MAX_FIT_SAMPLES) {
-            fitSamples.add(sample)
-        } else {
+        if (fitSamples.size < MAX_FIT_SAMPLES) fitSamples.add(sample)
+        else {
             val slot = (sampler.nextDouble() * entitiesSeen).toLong()
             if (slot < MAX_FIT_SAMPLES) fitSamples[slot.toInt()] = sample
         }
@@ -72,14 +79,12 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         return found.asSequence().map { entities[it] }.filter { intersects(it,r) }.toList()
     }
 
-    /** Returns median center X/Y and the 90th-percentile sampled radius, without copying all entities. */
     @Synchronized fun fitTarget(): DoubleArray? {
         if (fitSamples.isEmpty()) return null
         val cxValues = fitSamples.map { it.centerX }.sorted()
         val cyValues = fitSamples.map { it.centerY }.sorted()
         fun median(values: List<Double>) = values[(values.size - 1) / 2]
-        val cx = median(cxValues)
-        val cy = median(cyValues)
+        val cx = median(cxValues); val cy = median(cyValues)
         val radii = fitSamples.map { s ->
             max(max(abs(s.minX - cx), abs(s.maxX - cx)), max(abs(s.minY - cy), abs(s.maxY - cy)))
         }.sorted()
