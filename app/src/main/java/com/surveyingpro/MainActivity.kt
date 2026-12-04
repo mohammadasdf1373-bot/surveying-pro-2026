@@ -3071,7 +3071,13 @@ class PlotView(context: Context) : View(context) {
                     paint.alpha = 255
                     paint.style = Paint.Style.STROKE
                 }
-                canvas.drawPath(path, paint)
+                if (coords.size == 2) {
+                    val point = screen(Vertex(coords[0], coords[1]))
+                    paint.style = Paint.Style.FILL
+                    canvas.drawCircle(point.x, point.y, 3.5f, paint)
+                } else {
+                    canvas.drawPath(path, paint)
+                }
             }
         }
 
