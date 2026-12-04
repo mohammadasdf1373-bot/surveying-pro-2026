@@ -3899,13 +3899,19 @@ class PlotView(context: Context) : View(context) {
             return Vertex(a.e + t * rx, a.n + t * ry, a.h + t * (b.h - a.h))
         }
 
-        // Avoid quadratic work on exceptionally dense drawings; endpoint, midpoint,
-        // and nearest-point snaps remain available for every visible entity.
-        if (segments.size <= 700) {
-            for (i in segments.indices) for (j in i + 1 until segments.size) {
-                intersection(segments[i].first, segments[i].second, segments[j].first, segments[j].second)
-                    ?.let { candidates.add(Candidate(it, "INT")) }
-            }
+        // Check intersections only for segments close to the cursor. This keeps
+        // INT snapping responsive even in drawings containing thousands of entities.
+        val snapRadius = dpLocal(42f)
+        val nearbySegments = segments.filter { (a, b) ->
+            val sa = screen(a)
+            val sb = screen(b)
+            max(sa.x, sb.x) >= x - snapRadius && min(sa.x, sb.x) <= x + snapRadius &&
+                max(sa.y, sb.y) >= y - snapRadius && min(sa.y, sb.y) <= y + snapRadius
+        }
+        for (i in nearbySegments.indices) for (j in i + 1 until nearbySegments.size) {
+            intersection(nearbySegments[i].first, nearbySegments[i].second,
+                nearbySegments[j].first, nearbySegments[j].second)
+                ?.let { candidates.add(Candidate(it, "INT")) }
         }
 
         val best = candidates.asSequence().mapNotNull { candidate ->
