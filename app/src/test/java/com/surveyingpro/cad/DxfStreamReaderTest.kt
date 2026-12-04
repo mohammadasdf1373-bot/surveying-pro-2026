@@ -240,6 +240,124 @@ class DxfStreamReaderTest {
         assertTrue(entities.isEmpty())
     }
 
+    @Test fun importsSolidHatchBoundaryAndLayerColor() {
+        val entities = read("""
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            HATCH
+            8
+            PARCEL
+            62
+            3
+            70
+            1
+            91
+            1
+            92
+            2
+            72
+            0
+            73
+            1
+            93
+            4
+            10
+            0
+            20
+            0
+            10
+            20
+            20
+            0
+            10
+            20
+            20
+            10
+            10
+            0
+            20
+            10
+            0
+            ENDSEC
+            0
+            EOF
+        """)
+        assertEquals(1, entities.size)
+        val hatch = entities.single()
+        assertTrue(hatch.closed)
+        assertTrue(hatch.hatchSolid)
+        assertEquals("PARCEL", hatch.layer)
+        assertEquals(0xFF00FF00.toInt(), hatch.colorArgb)
+        assertEquals(1, hatch.hatchLoops.size)
+        assertEquals(8, hatch.hatchLoops.single().size)
+    }
+
+    @Test fun importsPatternHatchAngleAndSpacing() {
+        val entities = read("""
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            HATCH
+            70
+            0
+            91
+            1
+            92
+            2
+            72
+            0
+            73
+            1
+            93
+            4
+            10
+            0
+            20
+            0
+            10
+            30
+            20
+            0
+            10
+            30
+            20
+            20
+            10
+            0
+            20
+            20
+            75
+            0
+            76
+            1
+            52
+            0
+            53
+            45
+            43
+            0
+            44
+            0
+            45
+            0
+            46
+            5
+            0
+            ENDSEC
+            0
+            EOF
+        """)
+        assertEquals(1, entities.size)
+        assertTrue(!entities.single().hatchSolid)
+        assertEquals(45.0, entities.single().hatchAngleDegrees, 0.0)
+        assertEquals(5.0, entities.single().hatchSpacing, 0.0)
+    }
+
     @Test fun streamsMoreThanOneThousandEntities() {
         val source = buildString {
             append("0\nSECTION\n2\nENTITIES\n")
