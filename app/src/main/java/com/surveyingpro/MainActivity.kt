@@ -497,8 +497,7 @@ class MainActivity : Activity() {
 
     private fun applyColorToSelectedGroup(color: Int, colorName: String) {
         colorGroupPointIndices.forEach { index ->
-            if (index in points.indices) points[index] = points[index].copy(color = color)        }
-        colorGroupLineIndices.forEach { index ->
+            if (index in points.indices) points[index] = points[index].copy(color = color)        }        colorGroupLineIndices.forEach { index ->
             if (index in lines.indices) lines[index] = lines[index].map { it.copy(color = color) }.toMutableList()
         }
         if (colorGroupIncludesActiveLine) {
@@ -997,8 +996,8 @@ class MainActivity : Activity() {
                         importedLines.add(boundary.toMutableList())
                         val scale=hypot(transform.a,transform.b).coerceAtLeast(1e-9)
                         val angle0=Math.toRadians(value(52) ?: 45.0)
-                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))                        val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale
-                        importedHatches.add(HatchRegion(boundary,angle,spacing.coerceAtLeast(0.05),
+                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
+                        val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale                        importedHatches.add(HatchRegion(boundary,angle,spacing.coerceAtLeast(0.05),
                             Color.rgb(190,150,235),entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
                     }
                 }
@@ -1497,8 +1496,7 @@ class MainActivity : Activity() {
         if (previous == null || previous.e != vertex.e || previous.n != vertex.n) {
             activeLine.add(vertex)
             // PlotView keeps its own immutable drawing snapshot; refresh it now
-            // so every confirmed segment appears immediately, not only on Finish.            plot.setData(points, lines, activeLine, designSurface)
-        }
+            // so every confirmed segment appears immediately, not only on Finish.            plot.setData(points, lines, activeLine, designSurface)        }
         persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
     }
@@ -1996,9 +1994,9 @@ class MainActivity : Activity() {
         return out.toString()
     }
 
-    // USB serial connection is owned by a foreground service so it survives app switching.    private fun connectUsb() {
-        val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usb)
-        if (drivers.isEmpty()) {
+    // USB serial connection is owned by a foreground service so it survives app switching.
+    private fun connectUsb() {
+        val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usb)        if (drivers.isEmpty()) {
             status.text = "مبدل USB-Serial پیدا نشد."
             return
         }
@@ -2495,10 +2493,10 @@ class PlotView(context: Context) : View(context) {
 
     private fun fitToData() {
         val coords = surveyPoints.mapNotNull {
-            val e = it.e.toDoubleOrNull()            val n = it.n.toDoubleOrNull()
+            val e = it.e.toDoubleOrNull()
+            val n = it.n.toDoubleOrNull()
             if (e != null && n != null) Vertex(e, n) else null
         } + finishedLines.flatten() + currentLine + surfaceCorners().map { Vertex(it.e, it.n) }
-
         if (coords.isEmpty() || width <= 0 || height <= 0) return
 
         val minE = coords.minOf { it.e }
