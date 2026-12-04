@@ -153,6 +153,7 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var pointList: TextView
+    private lateinit var coordinateReadout: TextView
     private lateinit var plot: PlotView
     private lateinit var mapContainer: FrameLayout
 
@@ -284,6 +285,10 @@ class MainActivity : Activity() {
         }
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
+            "کروزر مختصات" to {
+                plot.mode = PlotView.Mode.CURSOR
+                status.text = "کروزر فعال است؛ انگشت را روی نقشه حرکت بده. مختصات نوک پیکان در پایین صفحه نمایش داده می‌شود."
+            },
             "انتخاب نقاط" to {
                 drawMode = DrawMode.POINTS
                 plot.mode = PlotView.Mode.POINTS
@@ -460,6 +465,22 @@ class MainActivity : Activity() {
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        coordinateReadout = TextView(this).apply {
+            text = "X = —                         Y = —"
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.rgb(115, 245, 220))
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(18, 35, 49))
+                cornerRadius = dp(7).toFloat()
+                setStroke(dp(1), Color.rgb(45, 120, 132))
+            }
+        }
+        root.addView(coordinateReadout, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        plot.onCursorMoved = { vertex ->
+            coordinateReadout.text = String.format(Locale.US, "X = %.3f        Y = %.3f", vertex.e, vertex.n)
+        }
         pointList = TextView(this).apply { textSize = 11f; setTextColor(Color.LTGRAY); setPadding(8, 8, 8, 8) }
         val scroll = ScrollView(this).apply { addView(pointList) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
@@ -2531,7 +2552,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR }
     var mode = Mode.POINTS
     var snapEnabled = true
     var showSegmentLengths = false
@@ -2621,6 +2642,17 @@ class PlotView(context: Context) : View(context) {
 
     private var pointerX = 0f
     private var pointerY = 0f
+    var onCursorMoved: ((Vertex) -> Unit)? = null
+    private var cursorScreenX = 0f
+    private var cursorScreenY = 0f
+    private var cursorInitialized = false
+    private fun updateControlledCursor(fingerX: Float, fingerY: Float) {
+        cursorScreenX = fingerX
+        cursorScreenY = (fingerY - dpLocal(48f)).coerceIn(dpLocal(8f), height - dpLocal(8f))
+        cursorInitialized = true
+        onCursorMoved?.invoke(world(cursorScreenX, cursorScreenY))
+        invalidate()
+    }
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
     private val cursorOffsetY get() = dpLocal(58f)
     private fun cursorX(x: Float) = x
@@ -3423,6 +3455,28 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.FILL
             drawMapLabel(canvas, String.format(Locale.US, "%.3f m", mark.distance), (a.x+b.x)/2f, (a.y+b.y)/2f-dpLocal(8f))
         }
+
+        // User-controlled coordinate cursor: solid circular body with an arrow tip.
+        if (mode == Mode.CURSOR && cursorInitialized) {
+            val x = cursorScreenX
+            val y = cursorScreenY
+            val marker = Path().apply {
+                moveTo(x, y)
+                lineTo(x + dpLocal(25f), y + dpLocal(17f))
+                lineTo(x + dpLocal(12f), y + dpLocal(19f))
+                lineTo(x + dpLocal(8f), y + dpLocal(31f))
+                close()
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(0, 225, 190)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(24f), dpLocal(10f), paint)
+            canvas.drawPath(marker, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2f)
+            paint.color = Color.WHITE
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(24f), dpLocal(10f), paint)
+            canvas.drawPath(marker, paint)
+        }
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
@@ -3455,6 +3509,10 @@ class PlotView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pointerX = event.x
+                if (mode == Mode.CURSOR) {
+                    updateControlledCursor(event.x, event.y)
+                    return true
+                }
                 pointerY = event.y
                 lastX = event.x
                 lastY = event.y
@@ -3515,6 +3573,10 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 pointerX = event.x
                 pointerY = event.y
+                if (mode == Mode.CURSOR && event.pointerCount == 1) {
+                    updateControlledCursor(event.x, event.y)
+                    return true
+                }
                 if (event.pointerCount >= 2 || multiTouchGesture) {
                     moved = true
                     postInvalidateOnAnimation()
@@ -3555,6 +3617,11 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (mode == Mode.CURSOR) {
+                    updateControlledCursor(event.x, event.y)
+                    performClick()
+                    return true
+                }
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
                 longPressRunnable = null
                 pointerX = event.x
