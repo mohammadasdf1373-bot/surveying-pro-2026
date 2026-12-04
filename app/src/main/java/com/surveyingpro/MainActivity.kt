@@ -154,6 +154,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var pointList: TextView
     private lateinit var coordinateReadout: TextView
+    private lateinit var coordinatePanel: FrameLayout
     private lateinit var plot: PlotView
     private lateinit var mapContainer: FrameLayout
 
@@ -286,8 +287,9 @@ class MainActivity : Activity() {
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
+                coordinatePanel.visibility = View.VISIBLE
                 plot.mode = PlotView.Mode.CURSOR
-                status.text = "کروزر فعال است؛ انگشت را روی نقشه حرکت بده. مختصات نوک پیکان در پایین صفحه نمایش داده می‌شود."
+                status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
             },
             "انتخاب نقاط" to {
                 drawMode = DrawMode.POINTS
@@ -470,14 +472,40 @@ class MainActivity : Activity() {
             textSize = 14f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.rgb(115, 245, 220))
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(12), dp(9), dp(48), dp(9))
             background = GradientDrawable().apply {
                 setColor(Color.rgb(18, 35, 49))
                 cornerRadius = dp(7).toFloat()
                 setStroke(dp(1), Color.rgb(45, 120, 132))
             }
         }
-        root.addView(coordinateReadout, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        coordinatePanel = FrameLayout(this).apply {
+            visibility = View.GONE
+            addView(coordinateReadout, FrameLayout.LayoutParams(-1, -2))
+            val closeCursor = TextView(this@MainActivity).apply {
+                text = "×"
+                textSize = 27f
+                gravity = android.view.Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(dp(10), 0, dp(10), 0)
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(155, 55, 65))
+                    cornerRadius = dp(6).toFloat()
+                }
+                contentDescription = "بستن کروزر مختصات"
+                setOnClickListener {
+                    plot.mode = PlotView.Mode.POINTS
+                    coordinatePanel.visibility = View.GONE
+                    plot.invalidate()
+                    status.text = "کروزر بسته شد."
+                }
+            }
+            addView(closeCursor, FrameLayout.LayoutParams(dp(42), -1).apply {
+                gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                setMargins(0, dp(2), dp(2), dp(2))
+            })
+        }
+        root.addView(coordinatePanel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
         plot.onCursorMoved = { vertex ->
             coordinateReadout.text = String.format(Locale.US, "X = %.3f        Y = %.3f", vertex.e, vertex.n)
         }
