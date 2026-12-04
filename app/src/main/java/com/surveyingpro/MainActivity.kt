@@ -1434,8 +1434,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private var gpsIndicator: LinearLayout? = null
-    private var gpsIndicatorText: TextView? = null
     private var latestGpsLocation: Location? = null
     private var gpsLocationListener: LocationListener? = null
 
@@ -1448,42 +1446,12 @@ class MainActivity : Activity() {
         showGpsIndicator()
     }
 
-    // GPS is a small live phone-location overlay on the existing CAD screen.
-    // It does not create another map, load imagery, or transform coordinates.
+    // Start live GPS tracking on the existing CAD canvas; no second map or imagery.
     private fun showGpsIndicator() {
         plot.visibility = View.VISIBLE
-        val indicator = gpsIndicator ?: LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(7), dp(12), dp(7))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(20, 35, 53))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.rgb(45, 105, 145))
-            }
-            val dot = TextView(this@MainActivity).apply {
-                text = "●"
-                textSize = 19f
-                setTextColor(Color.rgb(35, 145, 255))
-                setPadding(0, 0, dp(7), 0)
-            }
-            addView(dot, LinearLayout.LayoutParams(-2, -2))
-            gpsIndicatorText = TextView(this@MainActivity).apply {
-                text = "GPS گوشی: در انتظار موقعیت"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-            }
-            addView(gpsIndicatorText, LinearLayout.LayoutParams(-2, -2))
-        }.also {
-            gpsIndicator = it
-            mapContainer.addView(it, FrameLayout.LayoutParams(-2, -2).apply {
-                gravity = android.view.Gravity.TOP or android.view.Gravity.END
-                setMargins(dp(8), dp(8), dp(8), dp(8))
-            })
-        }
-        indicator.visibility = View.VISIBLE
+        plot.beginPhoneGpsTracking()
         startGpsUpdates()
-        status.text = "GPS گوشی فعال است؛ نقشه CAD و سایر ابزارها بدون تغییر باقی می‌مانند."
+        status.text = "ردیابی زنده GPS فعال شد؛ نقطه آبی با حرکت گوشی روی صفحه CAD جابه‌جا می‌شود."
     }
 
     private fun showCadView() {
@@ -1503,31 +1471,29 @@ class MainActivity : Activity() {
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 latestGpsLocation = location
-                updateGpsMap(location)
+                plot.updatePhoneGps(location)
             }
         }
         gpsLocationListener?.let { try { manager.removeUpdates(it) } catch (_: Exception) {} }
         gpsLocationListener = listener
         try {
+            // Prefer the handset's actual GPS fix. Use network location only when
+            // Android has granted coarse location but not fine/GNSS location.
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
                     latestGpsLocation = it
-                    updateGpsMap(it)
+                    plot.updatePhoneGps(it)
                 }
                 manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener)
-            }
-            if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            } else if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
-                    if (latestGpsLocation == null || it.accuracy < latestGpsLocation!!.accuracy) {
-                        latestGpsLocation = it
-                        updateGpsMap(it)
-                    }
+                    latestGpsLocation = it
+                    plot.updatePhoneGps(it)
                 }
                 manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 2f, listener)
             }
         } catch (_: SecurityException) {
-            gpsIndicatorText?.text = "مجوز GPS داده نشده است"
-            status.text = "برای نمایش موقعیت گوشی، مجوز مکان لازم است."
+            status.text = "برای ردیابی موقعیت گوشی، مجوز مکان لازم است."
         }
     }
 
@@ -3243,6 +3209,15 @@ class PlotView(context: Context) : View(context) {
         paint.typeface = Typeface.DEFAULT
     }
 
+    // Live phone GPS is anchored to the visible CAD center at the first fix.
+    // Subsequent fixes are projected as local east/north metre offsets.
+    private var phoneGpsAnchorLat: Double? = null
+    private var phoneGpsAnchorLon: Double? = null
+    private var phoneGpsAnchorWorld: Vertex? = null
+    private var phoneGpsWorld: Vertex? = null
+    private var phoneGpsAccuracyMeters: Float = 0f
+    private var phoneGpsBearingDegrees: Float? = null
+
     private fun screen(v: Vertex): PointF = PointF(
         width / 2f + ((v.e - centerE) * baseScale * zoom).toFloat() + panX,
         height / 2f - ((v.n - centerN) * baseScale * zoom).toFloat() + panY
@@ -3253,6 +3228,83 @@ class PlotView(context: Context) : View(context) {
         centerN - ((y - height / 2f - panY) / (baseScale * zoom)).toDouble(),
         0.0
     )
+
+
+    fun beginPhoneGpsTracking() {
+        phoneGpsAnchorLat = null
+        phoneGpsAnchorLon = null
+        phoneGpsAnchorWorld = null
+        phoneGpsWorld = null
+        phoneGpsAccuracyMeters = 0f
+        phoneGpsBearingDegrees = null
+        invalidate()
+    }
+
+    fun updatePhoneGps(location: Location) {
+        if (phoneGpsAnchorLat == null || phoneGpsAnchorLon == null || phoneGpsAnchorWorld == null) {
+            // The first GPS fix is placed at the current visible CAD center.
+            val anchor = world(width / 2f, height / 2f)
+            phoneGpsAnchorLat = location.latitude
+            phoneGpsAnchorLon = location.longitude
+            phoneGpsAnchorWorld = Vertex(anchor.e, anchor.n)
+        }
+        val anchorLat = phoneGpsAnchorLat ?: return
+        val anchorLon = phoneGpsAnchorLon ?: return
+        val anchorWorld = phoneGpsAnchorWorld ?: return
+        val earthRadius = 6378137.0
+        val latitudeRadians = Math.toRadians(anchorLat)
+        val eastMeters = Math.toRadians(location.longitude - anchorLon) * earthRadius * cos(latitudeRadians)
+        val northMeters = Math.toRadians(location.latitude - anchorLat) * earthRadius
+        phoneGpsWorld = Vertex(anchorWorld.e + eastMeters, anchorWorld.n + northMeters)
+        phoneGpsAccuracyMeters = if (location.hasAccuracy()) location.accuracy else 0f
+        phoneGpsBearingDegrees = if (location.hasBearing()) location.bearing else null
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawPhoneGpsMarker(canvas: Canvas) {
+        val position = phoneGpsWorld ?: return
+        val p = screen(position)
+        val density = resources.displayMetrics.density
+        val accuracyRadius = (phoneGpsAccuracyMeters * baseScale * zoom)
+            .coerceIn(5f * density, 90f * density)
+
+        // Soft accuracy halo and the familiar blue location dot.
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(34, 35, 145, 255)
+        canvas.drawCircle(p.x, p.y, accuracyRadius, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.4f * density
+        paint.color = Color.argb(125, 105, 190, 255)
+        canvas.drawCircle(p.x, p.y, accuracyRadius, paint)
+
+        phoneGpsBearingDegrees?.let { bearing ->
+            val radians = Math.toRadians(bearing.toDouble())
+            val tipX = p.x + sin(radians).toFloat() * 25f * density
+            val tipY = p.y - cos(radians).toFloat() * 25f * density
+            val leftX = p.x + sin(radians - 2.45).toFloat() * 15f * density
+            val leftY = p.y - cos(radians - 2.45).toFloat() * 15f * density
+            val rightX = p.x + sin(radians + 2.45).toFloat() * 15f * density
+            val rightY = p.y - cos(radians + 2.45).toFloat() * 15f * density
+            val heading = Path().apply {
+                moveTo(tipX, tipY)
+                lineTo(leftX, leftY)
+                lineTo(rightX, rightY)
+                close()
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(150, 35, 145, 255)
+            canvas.drawPath(heading, paint)
+        }
+
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        canvas.drawCircle(p.x, p.y, 10f * density, paint)
+        paint.color = Color.rgb(35, 135, 255)
+        canvas.drawCircle(p.x, p.y, 7.5f * density, paint)
+        paint.color = Color.rgb(15, 95, 220)
+        canvas.drawCircle(p.x, p.y, 3f * density, paint)
+        paint.style = Paint.Style.STROKE
+    }
 
     /**
      * Draw cached-in-world-coordinate hatch spacing only for stripes intersecting
@@ -3831,6 +3883,9 @@ class PlotView(context: Context) : View(context) {
             paint.color = Color.WHITE
             canvas.drawPath(marker, paint)
         }
+
+        // Draw the live phone location above CAD entities and survey annotations.
+        drawPhoneGpsMarker(canvas)
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
