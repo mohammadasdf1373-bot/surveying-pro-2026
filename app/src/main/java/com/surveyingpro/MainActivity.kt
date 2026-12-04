@@ -1592,8 +1592,8 @@ class MainActivity : Activity() {
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
-        plot.setData(points, lines, activeLine, designSurface)
-        plot.setAnnotations(dxfTexts, dxfHatches)
+        // Publish every geometry family together: survey + CAD + surface.
+        plot.setDocument(points, lines, activeLine, designSurface, dxfTexts, dxfHatches)
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size} | متن‌ها: ${dxfTexts.size} | هاشورها: ${dxfHatches.size}"
     }
 
