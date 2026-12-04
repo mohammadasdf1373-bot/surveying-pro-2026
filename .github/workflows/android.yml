@@ -3,7 +3,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live"]
+    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live", "version-005-phone-gps-overlay"]
   pull_request:
     branches: ["main", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main"]
   workflow_dispatch:
