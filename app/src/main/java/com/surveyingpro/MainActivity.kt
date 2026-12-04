@@ -44,6 +44,9 @@ data class SurveyPoint(
 
 data class Vertex(val e: Double, val n: Double, val h: Double = 0.0, val color: Int = Color.rgb(52, 164, 255), val layer: String = "0")
 
+data class DxfText(val text: String, val e: Double, val n: Double, val z: Double, val height: Double, val rotation: Double = 0.0, val widthFactor: Double = 1.0, val horizontalAlign: Int = 0, val verticalAlign: Int = 0, val color: Int = Color.WHITE, val layer: String = "0")
+data class HatchRegion(val boundary: List<Vertex>, val angle: Double, val spacing: Double, val color: Int = Color.rgb(190, 150, 235), val layer: String = "0")
+
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
     val lineIndices: Set<Int>,
@@ -66,7 +69,9 @@ data class DrawingDocument(
     val points: MutableList<SurveyPoint> = mutableListOf(),
     val lines: MutableList<MutableList<Vertex>> = mutableListOf(),
     val activeLine: MutableList<Vertex> = mutableListOf(),
-    var surface: DesignSurface? = null
+    var surface: DesignSurface? = null,
+    val texts: MutableList<DxfText> = mutableListOf(),
+    val hatches: MutableList<HatchRegion> = mutableListOf()
 )
 
 class MainActivity : Activity() {
@@ -99,6 +104,8 @@ class MainActivity : Activity() {
 
     // سطح طراحی: محور بین دو نقطه سه‌بعدی؛ تراز در عرض ثابت است.
     private var designSurface: DesignSurface? = null
+    private val dxfTexts = mutableListOf<DxfText>()
+    private val dxfHatches = mutableListOf<HatchRegion>()
     private var surfaceControlActive = false
 
     private lateinit var status: TextView
@@ -838,6 +845,8 @@ class MainActivity : Activity() {
         }
         val importedPoints = mutableListOf<SurveyPoint>()
         val importedLines = mutableListOf<MutableList<Vertex>>()
+        val importedTexts = mutableListOf<DxfText>()
+        val importedHatches = mutableListOf<HatchRegion>()
         var pointNumber = 1
         var expandedCount = 0
         fun emit(entity: DxfEntity, transform: Affine, depth: Int) {
@@ -921,25 +930,72 @@ class MainActivity : Activity() {
                     }
                     if(verts.size>=2) importedLines.add((verts+if(verts.size>=3) listOf(verts.first()) else emptyList()).toMutableList())
                 }
+                "TEXT", "ATTRIB" -> {
+                    val rawText=entity.data.firstOrNull { it.first==1 }?.second.orEmpty()
+                    val x=value(10); val y=value(20)
+                    if(rawText.isNotBlank() && x!=null && y!=null) {
+                        val pos=transform.apply(x,y)
+                        val sy=hypot(transform.c,transform.d).coerceAtLeast(1e-9)
+                        val sx=hypot(transform.a,transform.b).coerceAtLeast(1e-9)
+                        val angle0=Math.toRadians(value(50) ?: 0.0)
+                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
+                        importedTexts.add(DxfText(rawText.replace("\\P"," "),pos.first,pos.second,value(30) ?: 0.0,
+                            (value(40) ?: 1.0)*sy,angle,(value(41) ?: 1.0)*sx/sy,
+                            value(72)?.toInt() ?: 0,value(73)?.toInt() ?: 0,Color.WHITE,
+                            entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
+                    }
+                }
+                "MTEXT" -> {
+                    val rawText=entity.data.filter { it.first==1 || it.first==3 }.joinToString("") { it.second }
+                    val x=value(10); val y=value(20)
+                    if(rawText.isNotBlank() && x!=null && y!=null) {
+                        val pos=transform.apply(x,y)
+                        val sy=hypot(transform.c,transform.d).coerceAtLeast(1e-9)
+                        val angle0=Math.toRadians(value(50) ?: 0.0)
+                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
+                        importedTexts.add(DxfText(rawText.replace("\\P"," "),pos.first,pos.second,value(30) ?: 0.0,
+                            (value(40) ?: 1.0)*sy,angle,1.0,0,0,Color.WHITE,
+                            entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
+                    }
+                }
                 "HATCH" -> {
-                    val xs=all(10); val ys=all(20)
-                    val verts=xs.zip(ys).map { vertex(it.first,it.second,value(30) ?: 0.0) }
-                    if(verts.size>=2) importedLines.add(verts.toMutableList())
+                    // Only boundary edge start points are geometry; ignore pattern origin (often 0,0).
+                    val boundary=mutableListOf<Vertex>()
+                    entity.data.forEachIndexed { idx,pair ->
+                        if(pair.first==72 && pair.second.toIntOrNull()==1) {
+                            val segment=entity.data.drop(idx+1).takeWhile { it.first!=72 }
+                            val x=segment.firstOrNull { it.first==10 }?.second?.toDoubleOrNull()
+                            val y=segment.firstOrNull { it.first==20 }?.second?.toDoubleOrNull()
+                            if(x!=null && y!=null) boundary.add(vertex(x,y,value(30) ?: 0.0))
+                        }
+                    }
+                    if(boundary.size>=3) {
+                        if(boundary.first()!=boundary.last()) boundary.add(boundary.first())
+                        importedLines.add(boundary.toMutableList())
+                        val scale=hypot(transform.a,transform.b).coerceAtLeast(1e-9)
+                        val angle0=Math.toRadians(value(52) ?: 45.0)
+                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
+                        val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale
+                        importedHatches.add(HatchRegion(boundary,angle,spacing.coerceAtLeast(0.05),
+                            Color.rgb(190,150,235),entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
+                    }
                 }
             }
         }
         parseEntities(sections["ENTITIES"] ?: emptyList()).forEach { emit(it, Affine(), 0) }
-        if (importedPoints.isEmpty() && importedLines.isEmpty()) {
+        if (importedPoints.isEmpty() && importedLines.isEmpty() && importedTexts.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
         // Parsing above is worker-thread only. Commit the completed drawing atomically on UI.
         runOnUiThread {
             points.addAll(importedPoints)
             lines.addAll(importedLines)
+            dxfTexts.addAll(importedTexts)
+            dxfHatches.addAll(importedHatches)
             persistPoints()
             refresh()
             plot.resetView()
-            status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط/پلی‌لاین/دایره/کمان/بلوک: ${importedLines.size}"
+            status.text = "DXF وارد شد | نقاط: ${importedPoints.size} | خطوط: ${importedLines.size} | متن‌ها: ${importedTexts.size} | هاشورها: ${importedHatches.size}"
         }
     }
 
@@ -1226,6 +1282,8 @@ class MainActivity : Activity() {
         lines.clear(); doc.lines.forEach { lines.add(it.toMutableList()) }
         activeLine = doc.activeLine.toMutableList()
         designSurface = doc.surface
+        dxfTexts.clear(); dxfTexts.addAll(doc.texts)
+        dxfHatches.clear(); dxfHatches.addAll(doc.hatches)
         alignmentGroupIndices.clear()
         alignmentGroupLineIndices.clear()
         alignmentGroupIncludesActiveLine = false
@@ -1256,6 +1314,8 @@ class MainActivity : Activity() {
         doc.lines.clear(); lines.forEach { doc.lines.add(it.toMutableList()) }
         doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
         doc.surface = designSurface
+        doc.texts.clear(); doc.texts.addAll(dxfTexts)
+        doc.hatches.clear(); doc.hatches.addAll(dxfHatches)
         persistDrawings()
     }
 
@@ -1268,6 +1328,8 @@ class MainActivity : Activity() {
                 doc.lines.clear(); lines.forEach { doc.lines.add(it.toMutableList()) }
                 doc.activeLine.clear(); doc.activeLine.addAll(activeLine)
                 doc.surface = designSurface
+                doc.texts.clear(); doc.texts.addAll(dxfTexts)
+                doc.hatches.clear(); doc.hatches.addAll(dxfHatches)
             }
         }
         val array = JSONArray()
@@ -1285,6 +1347,19 @@ class MainActivity : Activity() {
             doc.lines.forEach { line -> val arr=JSONArray(); line.forEach { arr.put(vertexJson(it)) }; la.put(arr) }
             obj.put("lines", la)
             val aa = JSONArray(); doc.activeLine.forEach { aa.put(vertexJson(it)) }; obj.put("activeLine", aa)
+            val ta = JSONArray()
+            doc.texts.forEach { t -> ta.put(JSONObject().apply {
+                put("text",t.text); put("e",t.e); put("n",t.n); put("z",t.z); put("height",t.height)
+                put("rotation",t.rotation); put("widthFactor",t.widthFactor); put("hAlign",t.horizontalAlign)
+                put("vAlign",t.verticalAlign); put("color",t.color); put("layer",t.layer)
+            }) }
+            obj.put("texts",ta)
+            val ha = JSONArray()
+            doc.hatches.forEach { h -> ha.put(JSONObject().apply {
+                val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba)
+                put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
+            }) }
+            obj.put("hatches",ha)
             val ds = doc.surface
             if (ds != null) obj.put("surface", JSONObject().apply {
                 put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
@@ -1335,6 +1410,20 @@ class MainActivity : Activity() {
                 }
                 val aa = obj.optJSONArray("activeLine") ?: JSONArray()
                 for (j in 0 until aa.length()) doc.activeLine.add(readVertex(aa.getJSONObject(j)))
+                val ta = obj.optJSONArray("texts") ?: JSONArray()
+                for (j in 0 until ta.length()) {
+                    val t=ta.getJSONObject(j)
+                    doc.texts.add(DxfText(t.optString("text"),t.optDouble("e"),t.optDouble("n"),t.optDouble("z"),
+                        t.optDouble("height",1.0),t.optDouble("rotation"),t.optDouble("widthFactor",1.0),
+                        t.optInt("hAlign"),t.optInt("vAlign"),t.optInt("color",Color.WHITE),t.optString("layer","0")))
+                }
+                val ha = obj.optJSONArray("hatches") ?: JSONArray()
+                for (j in 0 until ha.length()) {
+                    val h=ha.getJSONObject(j); val ba=h.optJSONArray("boundary") ?: JSONArray()
+                    val boundary=(0 until ba.length()).map { readVertex(ba.getJSONObject(it)) }
+                    if(boundary.size>=3) doc.hatches.add(HatchRegion(boundary,h.optDouble("angle"),h.optDouble("spacing",1.0),
+                        h.optInt("color",Color.rgb(190,150,235)),h.optString("layer","0")))
+                }
                 val ds = obj.optJSONObject("surface")
                 if (ds != null) doc.surface = DesignSurface(
                     readVertex(ds.getJSONObject("start")), readVertex(ds.getJSONObject("end")),
@@ -1421,8 +1510,9 @@ class MainActivity : Activity() {
         pointList.text = points.takeLast(80).joinToString("\n") {
             "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
         }
-        plot.setData(points, lines, activeLine)
-        status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size}"
+        plot.setData(points, lines, activeLine, designSurface)
+        plot.setAnnotations(dxfTexts, dxfHatches)
+        status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size} | متن‌ها: ${dxfTexts.size} | هاشورها: ${dxfHatches.size}"
     }
 
     private fun persistAlignmentGroup() {
@@ -2256,6 +2346,14 @@ class PlotView(context: Context) : View(context) {
     private var finishedLines: List<List<Vertex>> = emptyList()
     private var currentLine: List<Vertex> = emptyList()
     private var designSurface: DesignSurface? = null
+    private var dxfTexts: List<DxfText> = emptyList()
+    private var dxfHatches: List<HatchRegion> = emptyList()
+
+    fun setAnnotations(texts: List<DxfText>, hatches: List<HatchRegion>) {
+        dxfTexts = texts
+        dxfHatches = hatches
+        invalidate()
+    }
 
     // World/screen transform. Coordinates stay raw; only screen rendering is scaled.
     private var centerE = 0.0
@@ -2445,6 +2543,28 @@ class PlotView(context: Context) : View(context) {
         canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
         canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
 
+        dxfHatches.filter { isLayerVisible(it.layer) }.forEach { hatch ->
+            if(hatch.boundary.size>=3) {
+                val pts=hatch.boundary.map { screen(it) }
+                val clip=Path().apply { moveTo(pts[0].x,pts[0].y); for(k in 1 until pts.size) lineTo(pts[k].x,pts[k].y); close() }
+                canvas.save()
+                canvas.clipPath(clip)
+                val a=Math.toRadians(-hatch.angle)
+                val dx=cos(a).toFloat(); val dy=sin(a).toFloat()
+                val nx=-dy; val ny=dx
+                val minP=pts.minOf { it.x*nx+it.y*ny }; val maxP=pts.maxOf { it.x*nx+it.y*ny }
+                val span=hypot(width.toDouble(),height.toDouble()).toFloat()*2f
+                val gap=(hatch.spacing*baseScale*zoom).toFloat().coerceAtLeast(dpLocal(4f))
+                val count=ceil((maxP-minP)/gap).toInt().coerceIn(1,2000)
+                paint.style=Paint.Style.STROKE; paint.color=hatch.color; paint.strokeWidth=dpLocal(1f)
+                for(k in 0..count) {
+                    val q=minP+k*gap; val cx=nx*q; val cy=ny*q
+                    canvas.drawLine(cx-dx*span,cy-dy*span,cx+dx*span,cy+dy*span,paint)
+                }
+                canvas.restore()
+            }
+        }
+
         val surface = designSurface
         if (surface != null) {
             val corners = surfaceCorners()
@@ -2520,6 +2640,27 @@ class PlotView(context: Context) : View(context) {
                         )
                     }
                 }
+            }
+        }
+
+        dxfTexts.filter { isLayerVisible(it.layer) }.forEach { label ->
+            val p=screen(Vertex(label.e,label.n,label.z))
+            val px=(label.height*baseScale*zoom).toFloat()
+            if(px>=1f && p.x.isFinite() && p.y.isFinite()) {
+                canvas.save()
+                canvas.translate(p.x,p.y)
+                canvas.rotate(-label.rotation.toFloat())
+                paint.style=Paint.Style.FILL; paint.color=label.color
+                paint.typeface=Typeface.create(Typeface.DEFAULT,Typeface.NORMAL)
+                paint.textSize=px.coerceAtMost(dpLocal(240f))
+                val wf=label.widthFactor.toFloat().coerceIn(0.05f,20f)
+                val text=label.text.replace("\\P"," ")
+                val tw=paint.measureText(text)*wf
+                val xo=when(label.horizontalAlign) { 1 -> -tw/2f; 2 -> -tw; else -> 0f }
+                val yo=when(label.verticalAlign) { 1 -> -paint.descent(); 2 -> (paint.ascent()-paint.descent())/2f; 3 -> -paint.ascent(); else -> 0f }
+                canvas.scale(wf,1f)
+                canvas.drawText(text,xo/wf,yo,paint)
+                canvas.restore()
             }
         }
 
