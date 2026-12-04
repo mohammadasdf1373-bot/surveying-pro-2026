@@ -89,6 +89,11 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         }
     }
 
+    /** Append entities from another parsed DXF without replacing this drawing. */
+    @Synchronized fun addAll(items: Iterable<CadEntity>) {
+        items.forEach { add(it) }
+    }
+
     @Synchronized fun query(r: WorldRect): List<CadEntity> {
         val found = LinkedHashSet<Int>()
         val x0 = floor(r.minX / cellSize).toLong()
