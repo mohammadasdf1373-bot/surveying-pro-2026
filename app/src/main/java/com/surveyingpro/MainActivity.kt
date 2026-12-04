@@ -930,8 +930,15 @@ class MainActivity : Activity() {
         val importedHatches = mutableListOf<HatchRegion>()
         var pointNumber = 1
         var expandedCount = 0
+        fun directLayerColor(layer: String): Int {
+            val palette = intArrayOf(Color.rgb(52,164,255), Color.rgb(255,171,64), Color.rgb(67,190,145),
+                Color.rgb(186,120,235), Color.rgb(238,95,125), Color.rgb(225,205,90))
+            return palette[(layer.hashCode() and Int.MAX_VALUE) % palette.size]
+        }
+        fun directVertex(x: Double, y: Double, z: Double, layer: String): Vertex =
+            Vertex(x, y, z, directLayerColor(layer), layer)
         fun emit(entity: DxfEntity, transform: Affine, depth: Int) {
-            if (depth > 8 || expandedCount > 50000) return
+            if (depth > 8 || expandedCount > 500000) return
             expandedCount++
             fun value(code: Int): Double? = entity.data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
             fun all(code: Int): List<Double> = entity.data.filter { it.first == code }.mapNotNull { it.second.toDoubleOrNull() }
@@ -1088,39 +1095,88 @@ class MainActivity : Activity() {
                 if (start.first != 0) continue
                 val type = start.second.uppercase(Locale.US)
                 if (type == "ENDSEC" || type == "EOF") break
+
+                // LWPOLYLINE is commonly the largest single DXF entity. Read its
+                // coordinates directly into final Vertex objects instead of
+                // retaining a second giant List<Pair<Int,String>> for that entity.
+                if (type == "LWPOLYLINE") {
+                    var layer = "0"
+                    var elevation = 0.0
+                    var flags = 0
+                    var pendingX: Double? = null
+                    var pendingY: Double? = null
+                    val vertices = mutableListOf<Vertex>()
+                    while (true) {
+                        val pair = readPair() ?: break
+                        if (pair.first == 0) { pendingPair = pair; break }
+                        when (pair.first) {
+                            8 -> layer = pair.second.ifBlank { "0" }
+                            38 -> elevation = pair.second.toDoubleOrNull() ?: elevation
+                            70 -> flags = pair.second.toIntOrNull() ?: flags
+                            10 -> pendingX = pair.second.toDoubleOrNull()
+                            20 -> pendingY = pair.second.toDoubleOrNull()
+                        }
+                        if (pendingX != null && pendingY != null) {
+                            vertices.add(directVertex(pendingX!!, pendingY!!, elevation, layer))
+                            pendingX = null
+                            pendingY = null
+                        }
+                    }
+                    if (vertices.size >= 2) {
+                        if ((flags and 1) != 0 && vertices.first() != vertices.last()) vertices.add(vertices.first())
+                        importedLines.add(vertices)
+                    }
+                    continue
+                }
+
                 val body = mutableListOf<Pair<Int, String>>()
                 while (true) {
                     val next = readPair() ?: break
                     if (next.first == 0) { pendingPair = next; break }
                     body.add(next)
                 }
-                val children = mutableListOf<DxfEntity>()
+
+                // Legacy POLYLINE stores each coordinate as a separate VERTEX
+                // entity. Stream those records one at a time; don't retain a
+                // second entity tree containing every vertex.
                 if (type == "POLYLINE") {
+                    val layer = body.firstOrNull { it.first == 8 }?.second?.ifBlank { "0" } ?: "0"
+                    val elevation = body.firstOrNull { it.first == 30 }?.second?.toDoubleOrNull() ?: 0.0
+                    val flags = body.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0
+                    val vertices = mutableListOf<Vertex>()
                     while (true) {
                         val next = takePair() ?: break
                         if (next.first != 0 || !next.second.equals("VERTEX", true)) {
-                            pendingPair = next
+                            if (next.first == 0 && next.second.equals("SEQEND", true)) {
+                                while (true) {
+                                    val tail = readPair() ?: break
+                                    if (tail.first == 0) { pendingPair = tail; break }
+                                }
+                            } else pendingPair = next
                             break
                         }
-                        val vertexData = mutableListOf<Pair<Int, String>>()
+                        var x: Double? = null
+                        var y: Double? = null
+                        var z = elevation
                         while (true) {
                             val part = readPair() ?: break
                             if (part.first == 0) { pendingPair = part; break }
-                            vertexData.add(part)
+                            when (part.first) {
+                                10 -> x = part.second.toDoubleOrNull()
+                                20 -> y = part.second.toDoubleOrNull()
+                                30 -> z = part.second.toDoubleOrNull() ?: z
+                            }
                         }
-                        children.add(DxfEntity("VERTEX", vertexData))
+                        if (x != null && y != null) vertices.add(directVertex(x!!, y!!, z, layer))
                     }
-                    val possibleSeqEnd = takePair()
-                    if (possibleSeqEnd != null && possibleSeqEnd.first == 0 && possibleSeqEnd.second.equals("SEQEND", true)) {
-                        while (true) {
-                            val tail = readPair() ?: break
-                            if (tail.first == 0) { pendingPair = tail; break }
-                        }
-                    } else if (possibleSeqEnd != null) {
-                        pendingPair = possibleSeqEnd
+                    if (vertices.size >= 2) {
+                        if ((flags and 1) != 0 && vertices.first() != vertices.last()) vertices.add(vertices.first())
+                        importedLines.add(vertices)
                     }
+                    continue
                 }
-                emit(DxfEntity(type, body, children), Affine(), 0)
+
+                emit(DxfEntity(type, body), Affine(), 0)
             }
         }
         try { entitiesTempFile.delete() } catch (_: Exception) { }
