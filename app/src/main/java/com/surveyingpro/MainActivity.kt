@@ -378,7 +378,8 @@ class MainActivity : Activity() {
             "خروجی CSV" to { requestCsv() },
             "نقشه جدید" to { newDrawing() },
             "مدیریت نقشه‌ها" to { showDrawingManager() },
-            "فعال‌سازی GPS گوشی" to { openGpsMap() }
+            "فعال‌سازی GPS گوشی" to { openGpsMap() },
+            "غیرفعال‌سازی GPS گوشی" to { stopGpsTracking() }
         ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "ساخت گروه برداشت" to { selectAlignmentGroup() },
@@ -1436,6 +1437,7 @@ class MainActivity : Activity() {
 
     private var latestGpsLocation: Location? = null
     private var gpsLocationListener: LocationListener? = null
+    private var gpsTrackingEnabled: Boolean = false
 
     private fun openGpsMap() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
@@ -1448,10 +1450,19 @@ class MainActivity : Activity() {
 
     // Start live GPS tracking on the existing CAD canvas; no second map or imagery.
     private fun showGpsIndicator() {
+        gpsTrackingEnabled = true
         plot.visibility = View.VISIBLE
         plot.beginPhoneGpsTracking()
         startGpsUpdates()
-        status.text = "ردیابی زنده GPS فعال شد؛ نقطه آبی با حرکت گوشی روی صفحه CAD جابه‌جا می‌شود."
+        status.text = "GPS فعال شد؛ موقعیت زنده روی نقشه نمایش داده می‌شود. برای توقف از «غیرفعال‌سازی GPS گوشی» استفاده کن."
+    }
+
+    private fun stopGpsTracking() {
+        gpsTrackingEnabled = false
+        stopGpsUpdates()
+        latestGpsLocation = null
+        plot.endPhoneGpsTracking()
+        status.text = "GPS غیرفعال شد؛ دریافت موقعیت و دنبال‌کردن خودکار نقشه متوقف شد."
     }
 
     private fun showCadView() {
@@ -3294,6 +3305,16 @@ class PlotView(context: Context) : View(context) {
     }
 
     fun beginPhoneGpsTracking() {
+        phoneGpsWorld = null
+        phoneGpsAccuracyMeters = 0f
+        phoneGpsBearingDegrees = null
+        phoneGpsUtmZone = 0
+        phoneGpsSouthernHemisphere = false
+        phoneGpsMatchesDrawing = false
+        invalidate()
+    }
+
+    fun endPhoneGpsTracking() {
         phoneGpsWorld = null
         phoneGpsAccuracyMeters = 0f
         phoneGpsBearingDegrees = null
