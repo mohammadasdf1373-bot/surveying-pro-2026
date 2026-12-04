@@ -2943,9 +2943,9 @@ class PlotView(context: Context) : View(context) {
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
         surfaceCorners().forEach { include(it.e, it.n) }
-        cadGeometry.all().forEach { entity ->
-            include(entity.minX, entity.minY)
-            include(entity.maxX, entity.maxY)
+        cadGeometry.extents()?.let { bounds ->
+            include(bounds[0], bounds[1])
+            include(bounds[2], bounds[3])
         }
 
         if (coordinateCount == 0) return
