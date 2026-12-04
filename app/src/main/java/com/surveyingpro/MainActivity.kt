@@ -42,7 +42,7 @@ data class SurveyPoint(
     fun elev() = h.toDoubleOrNull() ?: 0.0
 }
 
-data class Vertex(val e: Double, val n: Double, val h: Double = 0.0, val color: Int = Color.rgb(52, 164, 255))
+data class Vertex(val e: Double, val n: Double, val h: Double = 0.0, val color: Int = Color.rgb(52, 164, 255), val layer: String = "0")
 
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
@@ -283,6 +283,19 @@ class MainActivity : Activity() {
                 status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
             }
         ))
+        category("اندازه", Color.rgb(83, 117, 151), listOf(
+            "Dimension" to {
+                plot.mode = PlotView.Mode.DIMENSION
+                status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
+            },
+            "پاک‌کردن ابعاد" to {
+                plot.clearDimensions()
+                status.text = "ابعاد ترسیمی پاک شدند."
+            }
+        ))
+        category("لایه‌ها", Color.rgb(82, 104, 126), listOf(
+            "مدیریت لایه‌ها" to { showCadLayers() }
+        ))
         category("سطح", Color.rgb(105, 83, 155), listOf(
             "تعریف سطح طراحی" to { configureDesignSurface() },
             "شروع کنترل سطح" to { startSurfaceControl() },
@@ -486,6 +499,22 @@ class MainActivity : Activity() {
         plot.setData(points, lines, activeLine, designSurface)
         val selectedLineCount = colorGroupLineIndices.size + if (colorGroupIncludesActiveLine) 1 else 0
         status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${colorGroupPointIndices.size} نقطه و $selectedLineCount پلی‌لاین."
+    }
+
+    private fun showCadLayers() {
+        val names = plot.availableLayers()
+        if (names.isEmpty()) {
+            status.text = "در نقشه فعلی لایه‌ای برای مدیریت وجود ندارد."
+            return
+        }
+        val checked = BooleanArray(names.size) { plot.isLayerVisible(names[it]) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("مدیریت لایه‌های DXF")
+            .setMultiChoiceItems(names.toTypedArray(), checked) { _, which, visible ->
+                plot.setLayerVisibility(names[which], visible)
+            }
+            .setPositiveButton("بستن", null)
+            .show()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -817,7 +846,11 @@ class MainActivity : Activity() {
             fun value(code: Int): Double? = entity.data.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
             fun all(code: Int): List<Double> = entity.data.filter { it.first == code }.mapNotNull { it.second.toDoubleOrNull() }
             fun vertex(x: Double, y: Double, z: Double = 0.0): Vertex {
-                val q = transform.apply(x, y); return Vertex(q.first, q.second, z)
+                val q = transform.apply(x, y)
+                val layerName = entity.data.firstOrNull { it.first == 8 }?.second?.takeIf { it.isNotBlank() } ?: "0"
+                val layerPalette = intArrayOf(Color.rgb(52,164,255), Color.rgb(255,171,64), Color.rgb(67,190,145), Color.rgb(186,120,235), Color.rgb(238,95,125), Color.rgb(225,205,90))
+                val layerColor = layerPalette[(layerName.hashCode() and Int.MAX_VALUE) % layerPalette.size]
+                return Vertex(q.first, q.second, z, layerColor, layerName)
             }
             when (entity.type) {
                 "POINT" -> {
@@ -1812,7 +1845,8 @@ class MainActivity : Activity() {
         // هر پلی‌لاین یک موجودیت مستقل است؛ خطوط به هم وصل نمی‌شوند.
         val allLines = lines.toList() + if (activeLine.size >= 2) listOf(activeLine) else emptyList()
         allLines.forEach { line ->
-            out.append("0\nLWPOLYLINE\n8\nLINES\n")
+            val exportLayer = line.firstOrNull()?.layer?.takeIf { it.isNotBlank() } ?: "LINES"
+            out.append("0\nLWPOLYLINE\n8\n$exportLayer\n")
             out.append("90\n${line.size}\n")
             out.append("70\n0\n")
             line.forEach { v ->
@@ -1820,6 +1854,7 @@ class MainActivity : Activity() {
             }
         }
 
+        plot.appendDimensionEntities(out)
         out.append("0\nENDSEC\n0\nEOF\n")
         return out.toString()
     }
@@ -2109,7 +2144,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION }
     var mode = Mode.POINTS
     var snapEnabled = true
     var showSegmentLengths = false
@@ -2129,6 +2164,47 @@ class PlotView(context: Context) : View(context) {
     var pasteAnchor: Vertex? = null
     var onPasteTap: ((Vertex) -> Unit)? = null
     var onMoveGroup: ((Double, Double) -> Unit)? = null
+    var onDimensionCreated: ((Double) -> Unit)? = null
+    private data class DimensionMark(val a: Vertex, val b: Vertex, val distance: Double)
+    private val dimensionMarks = mutableListOf<DimensionMark>()
+    private var dimensionStart: Vertex? = null
+    private val layerVisibility = mutableMapOf<String, Boolean>()
+
+    fun availableLayers(): List<String> =
+        (finishedLines.flatMap { it.map { vertex -> vertex.layer } } + currentLine.map { it.layer })
+            .filter { it.isNotBlank() }.distinct().sorted()
+    fun isLayerVisible(name: String): Boolean = layerVisibility[name] != false
+    fun setLayerVisibility(name: String, visible: Boolean) { layerVisibility[name] = visible; invalidate() }
+    fun clearDimensions() { dimensionMarks.clear(); dimensionStart = null; invalidate() }
+
+    fun appendDimensionEntities(out: StringBuilder) {
+        dimensionMarks.forEach { mark ->
+            val dx = mark.b.e - mark.a.e
+            val dy = mark.b.n - mark.a.n
+            val length = hypot(dx, dy).coerceAtLeast(1e-9)
+            val offset = max(length * 0.025, 0.15)
+            val nx = -dy / length * offset
+            val ny = dx / length * offset
+            val ax = mark.a.e + nx; val ay = mark.a.n + ny
+            val bx = mark.b.e + nx; val by = mark.b.n + ny
+            fun line(x1: Double, y1: Double, x2: Double, y2: Double) {
+                out.append("0\nLINE\n8\nDIMENSIONS\n10\n")
+                out.append(String.format(Locale.US, "%.6f", x1)).append("\n20\n")
+                out.append(String.format(Locale.US, "%.6f", y1)).append("\n11\n")
+                out.append(String.format(Locale.US, "%.6f", x2)).append("\n21\n")
+                out.append(String.format(Locale.US, "%.6f", y2)).append("\n")
+            }
+            line(mark.a.e, mark.a.n, ax, ay)
+            line(mark.b.e, mark.b.n, bx, by)
+            line(ax, ay, bx, by)
+            out.append("0\nTEXT\n8\nDIMENSIONS\n10\n")
+            out.append(String.format(Locale.US, "%.6f", (ax + bx) / 2.0)).append("\n20\n")
+            out.append(String.format(Locale.US, "%.6f", (ay + by) / 2.0 + offset * 0.35)).append("\n40\n")
+            out.append(String.format(Locale.US, "%.6f", max(offset * 0.45, 0.08))).append("\n1\n")
+            out.append(String.format(Locale.US, "%.3f m", mark.distance)).append("\n")
+        }
+    }
+
     private var pointerX = 0f
     private var pointerY = 0f
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
@@ -2372,7 +2448,7 @@ class PlotView(context: Context) : View(context) {
         paint.strokeWidth = 3f
         paint.style = Paint.Style.STROKE
         (finishedLines + listOf(currentLine)).forEach { line ->
-            if (line.size >= 2) {
+            if (line.size >= 2 && isLayerVisible(line.first().layer)) {
                 // Always render imported lines and polylines as outlines.
                 // Labels use FILL, so restore STROKE before each new path.
                 paint.style = Paint.Style.STROKE
@@ -2607,6 +2683,29 @@ class PlotView(context: Context) : View(context) {
             val pt = screen(v)
             canvas.drawCircle(pt.x, pt.y, 5f, paint)
         }
+
+        dimensionMarks.forEach { mark ->
+            val dx = mark.b.e - mark.a.e
+            val dy = mark.b.n - mark.a.n
+            val length = hypot(dx, dy).coerceAtLeast(1e-9)
+            val offset = max(length * 0.025, 0.15)
+            val nx = -dy / length * offset
+            val ny = dx / length * offset
+            val a = screen(Vertex(mark.a.e + nx, mark.a.n + ny))
+            val b = screen(Vertex(mark.b.e + nx, mark.b.n + ny))
+            val a0 = screen(mark.a); val b0 = screen(mark.b)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 205, 80)
+            paint.strokeWidth = dpLocal(1.6f)
+            canvas.drawLine(a0.x, a0.y, a.x, a.y, paint)
+            canvas.drawLine(b0.x, b0.y, b.x, b.y, paint)
+            canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+            val tick = dpLocal(7f)
+            canvas.drawLine(a.x-tick, a.y-tick, a.x+tick, a.y+tick, paint)
+            canvas.drawLine(b.x-tick, b.y-tick, b.x+tick, b.y+tick, paint)
+            paint.style = Paint.Style.FILL
+            drawMapLabel(canvas, String.format(Locale.US, "%.3f m", mark.distance), (a.x+b.x)/2f, (a.y+b.y)/2f-dpLocal(8f))
+        }
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
@@ -2651,11 +2750,14 @@ class PlotView(context: Context) : View(context) {
                 longPressTriggered = false
                 multiTouchGesture = false
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
-                if (mode == Mode.POINTS) {
+                if (mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK && mode != Mode.PASTE &&
+                    mode != Mode.MOVE_GROUP && mode != Mode.DIMENSION &&
+                    mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT) {
                     val startX = event.x
                     val startY = event.y
+                    val startMode = mode
                     val pending = Runnable {
-                        if (mode == Mode.POINTS && !moved && !multiTouchGesture) {
+                        if (mode == startMode && !moved && !multiTouchGesture) {
                             longPressTriggered = true
                             boxSelecting = true
                             boxEndX = startX
@@ -2798,7 +2900,10 @@ class PlotView(context: Context) : View(context) {
                     postInvalidateOnAnimation()
                     val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
                     highlightedLineIndices = selectedLines
-                    if (wasLongPressSelection) onQuickSelection?.invoke(selection)
+                    if (wasLongPressSelection) {
+                        mode = Mode.POINTS
+                        onQuickSelection?.invoke(selection)
+                    }
                     else if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
@@ -2854,7 +2959,7 @@ class PlotView(context: Context) : View(context) {
             val n = point.n.toDoubleOrNull() ?: return@forEach
             candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
         }
-        val allLines = finishedLines + listOf(currentLine)
+        val allLines = (finishedLines + listOf(currentLine)).filter { it.isNotEmpty() && isLayerVisible(it.first().layer) }
         allLines.forEach { line ->
             line.forEach { candidates.add(Candidate(it, "END")) }
             for (i in 0 until line.size - 1) {
@@ -2933,6 +3038,23 @@ class PlotView(context: Context) : View(context) {
             }
             Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
             Mode.PASTE -> onPasteTap?.invoke(world(x, y))
+            Mode.DIMENSION -> {
+                val picked = snappedVertex ?: snapped?.let { Vertex(it.east(), it.north(), it.elev()) } ?: world(x, y)
+                val first = dimensionStart
+                if (first == null) {
+                    dimensionStart = picked
+                    selectedVertex = picked
+                } else {
+                    val distance = hypot(picked.e - first.e, picked.n - first.n)
+                    if (distance > 1e-9) {
+                        dimensionMarks.add(DimensionMark(first, picked, distance))
+                        onDimensionCreated?.invoke(distance)
+                    }
+                    dimensionStart = null
+                    selectedVertex = picked
+                }
+                invalidate()
+            }
             Mode.ALIGN_PICK -> {
                 // ALIGN confirms only a real snap target. No wide-radius nearest-point fallback.
                 val picked = if (snapEnabled) findSnapVertex(x, y) else null
