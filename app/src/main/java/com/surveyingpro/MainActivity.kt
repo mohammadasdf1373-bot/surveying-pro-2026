@@ -50,7 +50,7 @@ data class SurveyPoint(
 data class Vertex(val e: Double, val n: Double, val h: Double = 0.0, val color: Int = Color.rgb(52, 164, 255), val layer: String = "0")
 
 data class DxfText(val text: String, val e: Double, val n: Double, val z: Double, val height: Double, val rotation: Double = 0.0, val widthFactor: Double = 1.0, val horizontalAlign: Int = 0, val verticalAlign: Int = 0, val color: Int = Color.WHITE, val layer: String = "0")
-data class HatchRegion(val boundary: List<Vertex>, val angle: Double, val spacing: Double, val color: Int = Color.rgb(190, 150, 235), val layer: String = "0")
+data class HatchRegion(val boundary: List<Vertex>, val angle: Double, val spacing: Double, val color: Int = Color.rgb(190, 150, 235), val layer: String = "0", val loops: List<List<Vertex>> = listOf(boundary))
 
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
@@ -1194,25 +1194,122 @@ class MainActivity : Activity() {
                     }
                 }
                 "HATCH" -> {
-                    // Only boundary edge start points are geometry; ignore pattern origin (often 0,0).
-                    val boundary=mutableListOf<Vertex>()
-                    entity.data.forEachIndexed { idx,pair ->
-                        if(pair.first==72 && pair.second.toIntOrNull()==1) {
-                            val segment=entity.data.drop(idx+1).takeWhile { it.first!=72 }
-                            val x=segment.firstOrNull { it.first==10 }?.second?.toDoubleOrNull()
-                            val y=segment.firstOrNull { it.first==20 }?.second?.toDoubleOrNull()
-                            if(x!=null && y!=null) boundary.add(vertex(x,y,value(30) ?: 0.0))
+                    // Parse each HATCH boundary path independently. Pattern-definition
+                    // coordinates (including group 10/20 near the entity header) are never
+                    // mistaken for boundary vertices.
+                    val data = entity.data
+                    val hatchLoops = mutableListOf<List<Vertex>>()
+                    var hi = 0
+                    val hatchZ = value(30) ?: 0.0
+                    while (hi < data.size) {
+                        if (data[hi].first != 92) { hi++; continue }
+                        val pathFlags = data[hi].second.toIntOrNull() ?: 0
+                        hi++
+                        while (hi < data.size && data[hi].first != 93 && data[hi].first != 92) hi++
+                        if (hi >= data.size || data[hi].first != 93) continue
+                        val itemCount = (data[hi].second.toIntOrNull() ?: 0).coerceIn(0, 100000)
+                        hi++
+                        val loop = mutableListOf<Vertex>()
+                        if ((pathFlags and 2) != 0) {
+                            var closed = false
+                            var hasBulge = false
+                            while (hi < data.size && data[hi].first != 10 && data[hi].first != 92 && data[hi].first != 93) {
+                                if (data[hi].first == 73) closed = data[hi].second.toIntOrNull() == 1
+                                if (data[hi].first == 72) hasBulge = data[hi].second.toIntOrNull() == 1
+                                hi++
+                            }
+                            val vertices = mutableListOf<Triple<Double, Double, Double>>()
+                            while (hi < data.size && vertices.size < itemCount && data[hi].first == 10) {
+                                val x = data[hi].second.toDoubleOrNull()
+                                var y: Double? = null
+                                var bulge = 0.0
+                                hi++
+                                while (hi < data.size && data[hi].first != 10 && data[hi].first != 92 && data[hi].first != 93) {
+                                    if (data[hi].first == 20) y = data[hi].second.toDoubleOrNull()
+                                    if (data[hi].first == 42) bulge = data[hi].second.toDoubleOrNull() ?: 0.0
+                                    hi++
+                                }
+                                if (x != null && y != null) vertices.add(Triple(x, y, if (hasBulge) bulge else 0.0))
+                            }
+                            if (vertices.size >= 2) {
+                                val segmentCount = if (closed) vertices.size else vertices.size - 1
+                                for (segment in 0 until segmentCount) {
+                                    val a = vertices[segment]
+                                    val b = vertices[(segment + 1) % vertices.size]
+                                    if (loop.isEmpty()) loop.add(vertex(a.first, a.second, hatchZ))
+                                    val dx = b.first - a.first
+                                    val dy = b.second - a.second
+                                    val chord = hypot(dx, dy)
+                                    val bulge = a.third
+                                    if (abs(bulge) > 1e-8 && chord > 1e-9) {
+                                        val sweep = 4.0 * atan(bulge)
+                                        val offset = chord * (1.0 - bulge * bulge) / (4.0 * bulge)
+                                        val cx = (a.first + b.first) / 2.0 - (dy / chord) * offset
+                                        val cy = (a.second + b.second) / 2.0 + (dx / chord) * offset
+                                        val radius = hypot(a.first - cx, a.second - cy)
+                                        val start = atan2(a.second - cy, a.first - cx)
+                                        val steps = ceil(abs(sweep) / (Math.PI / 36.0)).toInt().coerceIn(2, 180)
+                                        for (step in 1 until steps) {
+                                            val angle = start + sweep * step / steps
+                                            loop.add(vertex(cx + radius * cos(angle), cy + radius * sin(angle), hatchZ))
+                                        }
+                                    }
+                                    loop.add(vertex(b.first, b.second, hatchZ))
+                                }
+                            }
+                        } else {
+                            // Edge-based loops: support line and circular-arc edges.
+                            var edgesRead = 0
+                            while (hi < data.size && edgesRead < itemCount) {
+                                if (data[hi].first == 92 || data[hi].first == 93) break
+                                if (data[hi].first != 72) { hi++; continue }
+                                val edgeType = data[hi].second.toIntOrNull() ?: 0
+                                hi++
+                                edgesRead++
+                                val edgeData = mutableListOf<Pair<Int, String>>()
+                                while (hi < data.size && data[hi].first != 72 && data[hi].first != 92 && data[hi].first != 93) {
+                                    edgeData.add(data[hi++])
+                                }
+                                fun edgeValue(code: Int): Double? = edgeData.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
+                                if (edgeType == 1) {
+                                    val x1=edgeValue(10); val y1=edgeValue(20); val x2=edgeValue(11); val y2=edgeValue(21)
+                                    if (x1!=null && y1!=null && x2!=null && y2!=null) {
+                                        if (loop.isEmpty()) loop.add(vertex(x1,y1,hatchZ))
+                                        loop.add(vertex(x2,y2,hatchZ))
+                                    }
+                                } else if (edgeType == 2) {
+                                    val cx=edgeValue(10); val cy=edgeValue(20); val radius=edgeValue(40)
+                                    val start=edgeValue(50); val end=edgeValue(51)
+                                    if (cx!=null && cy!=null && radius!=null && start!=null && end!=null && radius>0.0) {
+                                        val ccw=edgeValue(73)?.toInt()==1
+                                        var sweep=if(ccw) end-start else start-end
+                                        while(sweep<0) sweep+=360.0
+                                        while(sweep>=360.0) sweep-=360.0
+                                        if(!ccw) sweep=-sweep
+                                        val steps=ceil(abs(sweep)/5.0).toInt().coerceIn(2,180)
+                                        for(step in 0..steps) {
+                                            val angle=Math.toRadians(start+sweep*step/steps)
+                                            val p=vertex(cx+radius*cos(angle),cy+radius*sin(angle),hatchZ)
+                                            if(loop.isEmpty() || step>0) loop.add(p)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (loop.size >= 3) {
+                            if (loop.first() != loop.last()) loop.add(loop.first())
+                            hatchLoops.add(loop)
                         }
                     }
-                    if(boundary.size>=3) {
-                        if(boundary.first()!=boundary.last()) boundary.add(boundary.first())
-                        importedLines.add(boundary.toMutableList())
+                    if (hatchLoops.isNotEmpty()) {
                         val scale=hypot(transform.a,transform.b).coerceAtLeast(1e-9)
                         val angle0=Math.toRadians(value(52) ?: 45.0)
                         val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
                         val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale
-                        importedHatches.add(HatchRegion(boundary,angle,spacing.coerceAtLeast(0.05),
-                            Color.rgb(190,150,235),entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
+                        val layerName=entity.data.firstOrNull { it.first==8 }?.second ?: "0"
+                        // Keep all outer/inner loops together so EVEN_ODD clipping preserves holes.
+                        importedHatches.add(HatchRegion(hatchLoops.first(),angle,spacing.coerceAtLeast(0.05),
+                            Color.rgb(190,150,235),layerName,hatchLoops))
                     }
                 }
             }
@@ -1322,7 +1419,7 @@ class MainActivity : Activity() {
             }
         }
         try { entitiesTempFile.delete() } catch (_: Exception) { }
-        if (importedPoints.isEmpty() && importedLines.isEmpty() && importedTexts.isEmpty()) {
+        if (importedPoints.isEmpty() && importedLines.isEmpty() && importedTexts.isEmpty() && importedHatches.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
         // Parsing above is worker-thread only. Commit the completed drawing atomically on UI.
@@ -1738,7 +1835,7 @@ class MainActivity : Activity() {
                 obj.put("texts",ta)
                 val ha = JSONArray()
                 doc.hatches.forEach { h -> ha.put(JSONObject().apply {
-                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba); put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
+                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba); val la=JSONArray(); h.loops.forEach { loop -> val l=JSONArray(); loop.forEach { l.put(vertexJson(it)) }; la.put(l) }; put("loops",la); put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
                 }) }
                 obj.put("hatches",ha)
                 val ds = doc.surface
@@ -1807,8 +1904,12 @@ class MainActivity : Activity() {
                 for (j in 0 until ha.length()) {
                     val h=ha.getJSONObject(j); val ba=h.optJSONArray("boundary") ?: JSONArray()
                     val boundary=(0 until ba.length()).map { readVertex(ba.getJSONObject(it)) }
+                    val la=h.optJSONArray("loops")
+                    val loops=if(la!=null && la.length()>0) (0 until la.length()).map { li ->
+                        val l=la.getJSONArray(li); (0 until l.length()).map { readVertex(l.getJSONObject(it)) }
+                    }.filter { it.size>=3 } else listOf(boundary)
                     if(boundary.size>=3) doc.hatches.add(HatchRegion(boundary,h.optDouble("angle"),h.optDouble("spacing",1.0),
-                        h.optInt("color",Color.rgb(190,150,235)),h.optString("layer","0")))
+                        h.optInt("color",Color.rgb(190,150,235)),h.optString("layer","0"),loops))
                 }
                 val ds = obj.optJSONObject("surface")
                 if (ds != null) doc.surface = DesignSurface(
@@ -3064,9 +3165,15 @@ class PlotView(context: Context) : View(context) {
         finishedLines.forEach { line -> line.forEach { include(it.e, it.n) } }
         currentLine.forEach { include(it.e, it.n) }
         surfaceCorners().forEach { include(it.e, it.n) }
-        cadGeometry.extents()?.let { bounds ->
-            include(bounds[0], bounds[1])
-            include(bounds[2], bounds[3])
+        // Use a robust CAD fit target: one malformed remote entity must not
+        // shrink the entire real drawing to a dot. The entity remains in the
+        // spatial index and can still be inspected/panned to; it is not deleted.
+        cadGeometry.fitTarget()?.let { target ->
+            val cx = target[0]
+            val cy = target[1]
+            val radius = target[2].coerceAtLeast(1.0)
+            include(cx - radius, cy - radius)
+            include(cx + radius, cy + radius)
         }
 
         if (coordinateCount == 0) return
@@ -3131,6 +3238,112 @@ class PlotView(context: Context) : View(context) {
         0.0
     )
 
+    /**
+     * Draw cached-in-world-coordinate hatch spacing only for stripes intersecting
+     * the current viewport. Clipping is performed by Canvas; no huge off-screen
+     * hatch lines or thousands of per-frame geometry allocations are created.
+     */
+    private fun drawFastHatchPattern(canvas: Canvas, entity: com.surveyingpro.cad.CadEntity, boundary: Path) {
+        val loops = entity.hatchLoops
+        if (loops.isEmpty()) return
+        val angle = Math.toRadians(entity.hatchAngleDegrees)
+        val dx = cos(angle)
+        val dy = sin(angle)
+        val nx = -dy
+        val ny = dx
+        var boundaryMin = Double.POSITIVE_INFINITY
+        var boundaryMax = Double.NEGATIVE_INFINITY
+        for (loop in loops) {
+            var i = 0
+            while (i + 1 < loop.size) {
+                val p = loop[i] * nx + loop[i + 1] * ny
+                boundaryMin = min(boundaryMin, p)
+                boundaryMax = max(boundaryMax, p)
+                i += 2
+            }
+        }
+        if (!boundaryMin.isFinite() || !boundaryMax.isFinite()) return
+
+        val viewCorners = arrayOf(world(0f, 0f), world(width.toFloat(), 0f),
+            world(width.toFloat(), height.toFloat()), world(0f, height.toFloat()))
+        var viewMin = Double.POSITIVE_INFINITY
+        var viewMax = Double.NEGATIVE_INFINITY
+        viewCorners.forEach { p ->
+            val projection = p.e * nx + p.n * ny
+            viewMin = min(viewMin, projection)
+            viewMax = max(viewMax, projection)
+        }
+        val minProjection = max(boundaryMin, viewMin)
+        val maxProjection = min(boundaryMax, viewMax)
+        if (maxProjection < minProjection) return
+
+        val spacing = entity.hatchSpacing.takeIf { it.isFinite() && it > 1e-9 } ?: return
+        val screenSpacing = spacing * baseScale.toDouble() * zoom.toDouble()
+        // At sub-pixel spacing a translucent fill is visually equivalent and much cheaper.
+        if (screenSpacing < 0.8) {
+            paint.style = Paint.Style.FILL
+            paint.alpha = 55
+            canvas.drawPath(boundary, paint)
+            paint.alpha = 255
+            paint.style = Paint.Style.STROKE
+            return
+        }
+
+        val firstIndex = kotlin.math.ceil(minProjection / spacing).toLong()
+        val lastIndex = kotlin.math.floor(maxProjection / spacing).toLong()
+        if (lastIndex < firstIndex) return
+        val total = (lastIndex - firstIndex + 1L).coerceAtLeast(0L)
+        val stride = kotlin.math.ceil(total / 1200.0).toLong().coerceAtLeast(1L)
+        val intersections = ArrayList<Double>()
+        canvas.save()
+        canvas.clipPath(boundary)
+        paint.style = Paint.Style.STROKE
+        paint.alpha = 210
+        paint.strokeWidth = 1.0f
+        var lineIndex = firstIndex
+        while (lineIndex <= lastIndex) {
+            val projection = lineIndex.toDouble() * spacing
+            intersections.clear()
+            for (loop in loops) {
+                if (loop.size < 6) continue
+                var i = 0
+                var j = loop.size - 2
+                while (i < loop.size) {
+                    val x1 = loop[j]
+                    val y1 = loop[j + 1]
+                    val x2 = loop[i]
+                    val y2 = loop[i + 1]
+                    val p1 = x1 * nx + y1 * ny
+                    val p2 = x2 * nx + y2 * ny
+                    if ((p1 <= projection && p2 > projection) || (p2 <= projection && p1 > projection)) {
+                        val t = (projection - p1) / (p2 - p1)
+                        intersections.add((x1 + t * (x2 - x1)) * dx + (y1 + t * (y2 - y1)) * dy)
+                    }
+                    j = i
+                    i += 2
+                }
+            }
+            intersections.sort()
+            var k = 0
+            while (k + 1 < intersections.size) {
+                val a = intersections[k]
+                val b = intersections[k + 1]
+                val x1 = dx * a + nx * projection
+                val y1 = dy * a + ny * projection
+                val x2 = dx * b + nx * projection
+                val y2 = dy * b + ny * projection
+                val p1 = screen(Vertex(x1, y1))
+                val p2 = screen(Vertex(x2, y2))
+                canvas.drawLine(p1.x, p1.y, p2.x, p2.y, paint)
+                k += 2
+            }
+            lineIndex += stride
+        }
+        canvas.restore()
+        paint.alpha = 255
+        paint.style = Paint.Style.STROKE
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!initialized) fitToData()
@@ -3171,28 +3384,36 @@ class PlotView(context: Context) : View(context) {
                     i += 2
                 }
                 if (entity.closed) path.close()
-                if (entity.hatchSolid && entity.hatchLoops.isNotEmpty()) {
+                if (entity.hatchLoops.isNotEmpty()) {
                     val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
+                    val boundaries = ArrayList<Path>(entity.hatchLoops.size)
                     entity.hatchLoops.forEach { loop ->
                         if (loop.size >= 6) {
+                            val loopPath = Path()
                             val p0 = screen(Vertex(loop[0], loop[1]))
-                            fill.moveTo(p0.x, p0.y)
+                            loopPath.moveTo(p0.x, p0.y)
                             var j = 2
                             while (j + 1 < loop.size) {
                                 val q = screen(Vertex(loop[j], loop[j + 1]))
-                                fill.lineTo(q.x, q.y)
+                                loopPath.lineTo(q.x, q.y)
                                 j += 2
                             }
-                            fill.close()
+                            loopPath.close()
+                            fill.addPath(loopPath)
+                            boundaries.add(loopPath)
                         }
                     }
-                    paint.style = Paint.Style.FILL
-                    paint.alpha = 70
-                    canvas.drawPath(fill, paint)
-                    paint.alpha = 255
+                    if (entity.hatchSolid) {
+                        paint.style = Paint.Style.FILL
+                        paint.alpha = 70
+                        canvas.drawPath(fill, paint)
+                        paint.alpha = 255
+                    } else {
+                        drawFastHatchPattern(canvas, entity, fill)
+                    }
                     paint.style = Paint.Style.STROKE
-                }
-                if (coords.size == 2) {
+                    boundaries.forEach { canvas.drawPath(it, paint) }
+                } else if (coords.size == 2) {
                     val point = screen(Vertex(coords[0], coords[1]))
                     paint.style = Paint.Style.FILL
                     canvas.drawCircle(point.x, point.y, 3.5f, paint)
@@ -3203,22 +3424,34 @@ class PlotView(context: Context) : View(context) {
         }
 
         dxfHatches.forEach { hatch ->
-            if(isLayerVisible(hatch.layer) && hatch.boundary.size>=3) {
-                val pts=hatch.boundary.map { screen(it) }
-                val clip=Path().apply { moveTo(pts[0].x,pts[0].y); for(k in 1 until pts.size) lineTo(pts[k].x,pts[k].y); close() }
+            val loops = hatch.loops.ifEmpty { listOf(hatch.boundary) }.filter { it.size >= 3 }
+            if (isLayerVisible(hatch.layer) && loops.isNotEmpty()) {
+                val screenLoops = loops.map { loop -> loop.map { screen(it) } }
+                val clip = Path().apply {
+                    fillType = Path.FillType.EVEN_ODD
+                    screenLoops.forEach { pts ->
+                        if (pts.isNotEmpty()) {
+                            moveTo(pts[0].x, pts[0].y)
+                            for (k in 1 until pts.size) lineTo(pts[k].x, pts[k].y)
+                            close()
+                        }
+                    }
+                }
                 canvas.save()
                 canvas.clipPath(clip)
-                val a=Math.toRadians(-hatch.angle)
-                val dx=cos(a).toFloat(); val dy=sin(a).toFloat()
-                val nx=-dy; val ny=dx
-                val minP=pts.minOf { it.x*nx+it.y*ny }; val maxP=pts.maxOf { it.x*nx+it.y*ny }
-                val span=hypot(width.toDouble(),height.toDouble()).toFloat()*2f
-                val gap=(hatch.spacing*baseScale*zoom).toFloat().coerceAtLeast(dpLocal(4f))
-                val count=ceil((maxP-minP)/gap).toInt().coerceIn(1,2000)
-                paint.style=Paint.Style.STROKE; paint.color=hatch.color; paint.strokeWidth=dpLocal(1f)
-                for(k in 0..count) {
-                    val q=minP+k*gap; val cx=nx*q; val cy=ny*q
-                    canvas.drawLine(cx-dx*span,cy-dy*span,cx+dx*span,cy+dy*span,paint)
+                val allPts = screenLoops.flatten()
+                val a = Math.toRadians(-hatch.angle)
+                val dx = cos(a).toFloat(); val dy = sin(a).toFloat()
+                val nx = -dy; val ny = dx
+                val minP = allPts.minOf { it.x * nx + it.y * ny }
+                val maxP = allPts.maxOf { it.x * nx + it.y * ny }
+                val span = hypot(width.toDouble(), height.toDouble()).toFloat() * 2f
+                val gap = (hatch.spacing * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(4f))
+                val count = ceil((maxP - minP) / gap).toInt().coerceIn(1, 2000)
+                paint.style = Paint.Style.STROKE; paint.color = hatch.color; paint.strokeWidth = dpLocal(1f)
+                for (k in 0..count) {
+                    val q = minP + k * gap; val cx = nx * q; val cy = ny * q
+                    canvas.drawLine(cx - dx * span, cy - dy * span, cx + dx * span, cy + dy * span, paint)
                 }
                 canvas.restore()
             }
