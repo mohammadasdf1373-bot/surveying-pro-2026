@@ -2838,7 +2838,13 @@ class PlotView(context: Context) : View(context) {
         cursorScreenX = fingerX
         cursorScreenY = (fingerY - dpLocal(48f)).coerceIn(dpLocal(8f), height - dpLocal(8f))
         cursorInitialized = true
-        onCursorMoved?.invoke(world(cursorScreenX, cursorScreenY))
+
+        // Resolve object snaps continuously at the visible arrow tip.
+        // Keep the cursor graphic fixed to the finger offset; report the exact
+        // snapped world coordinate and render the snap marker separately.
+        snapPreview = if (snapEnabled) findSnapVertex(cursorScreenX, cursorScreenY) else null
+        if (!snapEnabled) snapKind = ""
+        onCursorMoved?.invoke(snapPreview ?: world(cursorScreenX, cursorScreenY))
         invalidate()
     }
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
