@@ -1459,13 +1459,6 @@ class MainActivity : Activity() {
         status.text = "نمای نقشه‌برداری CAD"
     }
 
-    private fun updateGpsMap(location: Location) {
-        gpsIndicatorText?.text = String.format(
-            Locale.US, "GPS گوشی  %.6f, %.6f  ±%.0fm",
-            location.latitude, location.longitude, location.accuracy
-        )
-    }
-
     private fun startGpsUpdates() {
         val manager = getSystemService(LOCATION_SERVICE) as LocationManager
         val listener = object : LocationListener {
@@ -3256,8 +3249,8 @@ class PlotView(context: Context) : View(context) {
         val eastMeters = Math.toRadians(location.longitude - anchorLon) * earthRadius * cos(latitudeRadians)
         val northMeters = Math.toRadians(location.latitude - anchorLat) * earthRadius
         phoneGpsWorld = Vertex(anchorWorld.e + eastMeters, anchorWorld.n + northMeters)
-        phoneGpsAccuracyMeters = if (location.hasAccuracy()) location.accuracy else 0f
-        phoneGpsBearingDegrees = if (location.hasBearing()) location.bearing else null
+        phoneGpsAccuracyMeters = location.accuracy.coerceAtLeast(0f)
+        phoneGpsBearingDegrees = if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasBearing()) location.bearing else null
         postInvalidateOnAnimation()
     }
 
