@@ -798,7 +798,7 @@ class MainActivity : Activity() {
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
         var sectionName = ""
         var inSection = false
-        i = 0
+        var i = 0
         while (i < pairs.size) {
             val p = pairs[i]
             if (p.first == 0 && p.second.equals("SECTION", true)) {
