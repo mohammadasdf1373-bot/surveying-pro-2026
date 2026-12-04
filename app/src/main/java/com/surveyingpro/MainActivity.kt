@@ -1419,7 +1419,7 @@ class MainActivity : Activity() {
             }
         }
         try { entitiesTempFile.delete() } catch (_: Exception) { }
-        if (importedPoints.isEmpty() && importedLines.isEmpty() && importedTexts.isEmpty()) {
+        if (importedPoints.isEmpty() && importedLines.isEmpty() && importedTexts.isEmpty() && importedHatches.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
         // Parsing above is worker-thread only. Commit the completed drawing atomically on UI.
