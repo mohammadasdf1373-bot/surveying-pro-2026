@@ -513,8 +513,9 @@ class MainActivity : Activity() {
         }
         val xCell = coordinateCell("X")
         val yCell = coordinateCell("Y")
-        coordinateRow.addView(xCell, LinearLayout.LayoutParams(0, -2, 1f))
+        // Swap the two cells so X is clear of the close (×) control.
         coordinateRow.addView(yCell, LinearLayout.LayoutParams(0, -2, 1f))
+        coordinateRow.addView(xCell, LinearLayout.LayoutParams(0, -2, 1f))
         coordinatePanel = FrameLayout(this).apply {
             visibility = View.GONE
             background = GradientDrawable().apply {
@@ -3537,19 +3538,19 @@ class PlotView(context: Context) : View(context) {
                 lineTo(x + dpLocal(8f), y + dpLocal(31f))
                 close()
             }
-            // Short connector belongs between the arrow tip and the circular cursor body.
+            // Longer cursor stem: a clear 40 dp connector between the arrow and circle.
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2.5f)
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawLine(x + dpLocal(3f), y + dpLocal(5f), x + dpLocal(9f), y + dpLocal(15f), paint)
+            canvas.drawLine(x + dpLocal(8f), y + dpLocal(30f), x + dpLocal(15f), y + dpLocal(70f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(24f), dpLocal(10f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(80f), dpLocal(10f), paint)
             canvas.drawPath(marker, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(24f), dpLocal(10f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(80f), dpLocal(10f), paint)
             canvas.drawPath(marker, paint)
         }
     }
