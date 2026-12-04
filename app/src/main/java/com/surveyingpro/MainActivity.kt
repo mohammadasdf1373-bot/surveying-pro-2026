@@ -2858,6 +2858,12 @@ class PlotView(context: Context) : View(context) {
     // every frame. Path generation runs off the UI thread; rendering only applies
     // the current pan/zoom matrix and draws a small number of cached paths.
     private val pathCacheLock = Any()
+    // One bounded worker owns CAD path-cache construction. New requests replace
+    // queued stale work instead of spawning an unbounded number of threads.
+    private val pathCacheExecutor = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.LinkedBlockingQueue()
+    )
     @Volatile private var cachedLinePaths: Map<Pair<String, Int>, Path> = emptyMap()
     @Volatile private var cachedSelectedPaths: Map<String, Path> = emptyMap()
     @Volatile private var cachedOriginE = 0.0
@@ -2926,38 +2932,50 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun scheduleLinePathBuild() {
-        val signature = lineGeometrySignature()
         val selection = highlightedLineIndices.toSet()
         val originE = centerE
         val originN = centerN
-        if (signature == lastScheduledLineSignature &&
-            selection == lastScheduledSelection &&
-            originE == lastScheduledOriginE && originN == lastScheduledOriginN) return
-
-        lastScheduledLineSignature = signature
-        lastScheduledSelection = selection
-        lastScheduledOriginE = originE
-        lastScheduledOriginN = originN
-
         val snapshot = finishedLines
         val version = synchronized(pathCacheLock) {
             pathBuildVersion += 1
             pathBuildVersion
         }
-        if (snapshot.isEmpty()) {
-            cachedLinePaths = emptyMap()
-            cachedSelectedPaths = emptyMap()
-            cachedOriginE = originE
-            cachedOriginN = originN
-            postInvalidateOnAnimation()
-            return
-        }
 
-        kotlin.concurrent.thread(name = "SurveyingPro-CAD-PathCache") {
+        // Keep only the newest pending cache request. This prevents rapid GPS,
+        // survey, or view updates from creating a backlog of obsolete CAD jobs.
+        pathCacheExecutor.queue.clear()
+        pathCacheExecutor.execute {
             try {
+                val signature = lineGeometrySignature()
+                val alreadyBuilt = synchronized(pathCacheLock) {
+                    signature == lastScheduledLineSignature &&
+                        selection == lastScheduledSelection &&
+                        originE == lastScheduledOriginE &&
+                        originN == lastScheduledOriginN
+                }
+                if (alreadyBuilt) return@execute
+
+                if (snapshot.isEmpty()) {
+                    synchronized(pathCacheLock) {
+                        if (version == pathBuildVersion) {
+                            cachedLinePaths = emptyMap()
+                            cachedSelectedPaths = emptyMap()
+                            cachedOriginE = originE
+                            cachedOriginN = originN
+                            lastScheduledLineSignature = signature
+                            lastScheduledSelection = selection
+                            lastScheduledOriginE = originE
+                            lastScheduledOriginN = originN
+                        }
+                    }
+                    postInvalidateOnAnimation()
+                    return@execute
+                }
+
                 val paths = HashMap<Pair<String, Int>, Path>()
                 val selectedPaths = HashMap<String, Path>()
                 snapshot.forEachIndexed { index, line ->
+                    if (synchronized(pathCacheLock) { version != pathBuildVersion }) return@execute
                     if (line.size < 2) return@forEachIndexed
                     val layer = line.first().layer
                     val target = if (index in selection) {
@@ -2984,6 +3002,10 @@ class PlotView(context: Context) : View(context) {
                         cachedSelectedPaths = selectedPaths
                         cachedOriginE = originE
                         cachedOriginN = originN
+                        lastScheduledLineSignature = signature
+                        lastScheduledSelection = selection
+                        lastScheduledOriginE = originE
+                        lastScheduledOriginN = originN
                     }
                 }
                 postInvalidateOnAnimation()
