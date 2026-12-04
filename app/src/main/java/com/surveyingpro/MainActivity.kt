@@ -497,8 +497,7 @@ class MainActivity : Activity() {
 
     private fun applyColorToSelectedGroup(color: Int, colorName: String) {
         colorGroupPointIndices.forEach { index ->
-            if (index in points.indices) points[index] = points[index].copy(color = color)
-        }
+            if (index in points.indices) points[index] = points[index].copy(color = color)        }
         colorGroupLineIndices.forEach { index ->
             if (index in lines.indices) lines[index] = lines[index].map { it.copy(color = color) }.toMutableList()
         }
@@ -697,7 +696,8 @@ class MainActivity : Activity() {
         val dy = b.n - a.n
         val length = hypot(dx, dy)
         if (length < 0.001) return "خطای سطح طراحی: طول محور صفر است."
-        val pe = point.east() - a.e        val pn = point.north() - a.n
+        val pe = point.east() - a.e
+        val pn = point.north() - a.n
         val stationRatio = (pe * dx + pn * dy) / (length * length)
         val leftOffset = pe * (-dy / length) + pn * (dx / length)
         val station = stationRatio * length
@@ -997,8 +997,7 @@ class MainActivity : Activity() {
                         importedLines.add(boundary.toMutableList())
                         val scale=hypot(transform.a,transform.b).coerceAtLeast(1e-9)
                         val angle0=Math.toRadians(value(52) ?: 45.0)
-                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
-                        val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale
+                        val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))                        val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale
                         importedHatches.add(HatchRegion(boundary,angle,spacing.coerceAtLeast(0.05),
                             Color.rgb(190,150,235),entity.data.firstOrNull { it.first==8 }?.second ?: "0"))
                     }
@@ -1396,7 +1395,8 @@ class MainActivity : Activity() {
                 doc.hatches.forEach { h -> ha.put(JSONObject().apply {
                     val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba); put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
                 }) }
-                obj.put("hatches",ha)                val ds = doc.surface
+                obj.put("hatches",ha)
+                val ds = doc.surface
                 if (ds != null) obj.put("surface", JSONObject().apply {
                     put("start",vertexJson(ds.start)); put("end",vertexJson(ds.end))
                     put("leftWidth",ds.leftWidth); put("rightWidth",ds.rightWidth)
@@ -1497,8 +1497,7 @@ class MainActivity : Activity() {
         if (previous == null || previous.e != vertex.e || previous.n != vertex.n) {
             activeLine.add(vertex)
             // PlotView keeps its own immutable drawing snapshot; refresh it now
-            // so every confirmed segment appears immediately, not only on Finish.
-            plot.setData(points, lines, activeLine, designSurface)
+            // so every confirmed segment appears immediately, not only on Finish.            plot.setData(points, lines, activeLine, designSurface)
         }
         persistDrawings()
         status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
@@ -1997,8 +1996,7 @@ class MainActivity : Activity() {
         return out.toString()
     }
 
-    // USB serial connection is owned by a foreground service so it survives app switching.
-    private fun connectUsb() {
+    // USB serial connection is owned by a foreground service so it survives app switching.    private fun connectUsb() {
         val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usb)
         if (drivers.isEmpty()) {
             status.text = "مبدل USB-Serial پیدا نشد."
@@ -2497,8 +2495,7 @@ class PlotView(context: Context) : View(context) {
 
     private fun fitToData() {
         val coords = surveyPoints.mapNotNull {
-            val e = it.e.toDoubleOrNull()
-            val n = it.n.toDoubleOrNull()
+            val e = it.e.toDoubleOrNull()            val n = it.n.toDoubleOrNull()
             if (e != null && n != null) Vertex(e, n) else null
         } + finishedLines.flatten() + currentLine + surfaceCorners().map { Vertex(it.e, it.n) }
 
@@ -2998,312 +2995,3 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
                 longPressRunnable = null
-                multiTouchGesture = true
-                moved = true
-                boxSelecting = false
-                return true
-            }
-            MotionEvent.ACTION_POINTER_UP -> {
-                multiTouchGesture = true
-                moved = true
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                pointerX = event.x
-                pointerY = event.y
-                if (event.pointerCount >= 2 || multiTouchGesture) {
-                    moved = true
-                    postInvalidateOnAnimation()
-                    return true
-                }
-                val cx = cursorX(event.x)
-                val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
-                val needsSnapPreview = mode == Mode.POLYLINE || mode == Mode.ALIGN_PICK || mode == Mode.FREE
-                snapPreview = if (snapEnabled && needsSnapPreview) findSnapVertex(cx, cy) else null
-                if (!snapEnabled || !needsSnapPreview) snapKind = ""
-                if (mode == Mode.POLYLINE) {
-                    // Fixed finger-to-cursor offset: cursor follows every finger movement
-                    // one-for-one; snapping is accepted only inside the small capture radius.
-                    polylinePreview = snapPreview ?: world(cx, cy)
-                    invalidate()
-                }
-                if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.POLYLINE || snapPreview != null) invalidate()
-                if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
-                    val dx = event.x - lastX
-                    val dy = event.y - lastY
-                    if (abs(event.x - boxStartX) > touchSlop || abs(event.y - boxStartY) > touchSlop) moved = true
-                    if (longPressTriggered) {
-                        boxEndX = event.x
-                        boxEndY = event.y
-                        boxSelecting = true
-                        postInvalidateOnAnimation()
-                    } else if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
-                        boxEndX = event.x; boxEndY = event.y
-                        boxSelecting = true
-                        invalidate()
-                    } else if (mode == Mode.POINTS && moved) {
-                        panX += dx; panY += dy
-                        invalidate()
-                    } else if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.MOVE_GROUP) invalidate()
-                    lastX = event.x
-                    lastY = event.y
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
-                longPressRunnable = null
-                pointerX = event.x
-                pointerY = event.y
-                if (multiTouchGesture) {
-                    multiTouchGesture = false
-                    longPressTriggered = false
-                    boxSelecting = false
-                    snapPreview = null
-                    snapKind = ""
-                    postInvalidateOnAnimation()
-                    return true
-                }
-                // Re-evaluate at the actual release coordinate, not the last MOVE event.
-                val releaseX = cursorX(event.x)
-                val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
-                snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
-                if (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
-                    boxEndX = event.x
-                    boxEndY = event.y
-                    val left = min(boxStartX, boxEndX)
-                    val right = max(boxStartX, boxEndX)
-                    val top = min(boxStartY, boxEndY)
-                    val bottom = max(boxStartY, boxEndY)
-                    val selectedPoints = surveyPoints.mapIndexedNotNull { index, p ->
-                        val e = p.e.toDoubleOrNull() ?: return@mapIndexedNotNull null
-                        val n = p.n.toDoubleOrNull() ?: return@mapIndexedNotNull null
-                        if (pointInsideRect(screen(Vertex(e, n)), left, top, right, bottom)) index else null
-                    }.toMutableSet()
-                    // Select the whole polyline when any vertex or segment touches the box.
-                    fun lineTouchesBox(line: List<Vertex>): Boolean {
-                        if (line.isEmpty()) return false
-                        if (line.any { pointInsideRect(screen(it), left, top, right, bottom) }) return true
-                        return (0 until line.size - 1).any { i ->
-                            segmentIntersectsRect(screen(line[i]), screen(line[i + 1]), left, top, right, bottom)
-                        }
-                    }
-                    val selectedLines = finishedLines.mapIndexedNotNull { index, line ->
-                        if (lineTouchesBox(line)) index else null
-                    }.toSet()
-                    val includeActive = lineTouchesBox(currentLine)
-
-                    // When a polyline is selected, include every surveyed point
-                    // that is one of its vertices, not only vertices inside the box.
-                    val selectedLineVertices = selectedLines.flatMap { finishedLines[it] } +
-                        if (includeActive) currentLine.toList() else emptyList()
-                    selectedLineVertices.forEach { vertex ->
-                        surveyPoints.forEachIndexed { index, point ->
-                            val e = point.e.toDoubleOrNull() ?: return@forEachIndexed
-                            val n = point.n.toDoubleOrNull() ?: return@forEachIndexed
-                            if (abs(e - vertex.e) <= 0.001 && abs(n - vertex.n) <= 0.001) {
-                                selectedPoints.add(index)
-                            }
-                        }
-                    }
-                    boxSelecting = false
-                    val wasColorSelection = mode == Mode.COLOR_SELECT
-                    val wasLongPressSelection = longPressTriggered
-                    longPressTriggered = false
-                    postInvalidateOnAnimation()
-                    val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
-                    highlightedLineIndices = selectedLines
-                    if (wasLongPressSelection) {
-                        mode = Mode.POINTS
-                        onQuickSelection?.invoke(selection)
-                    }
-                    else if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
-                    else onGroupBoxSelected?.invoke(selection)
-                } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
-                else if (mode == Mode.MOVE_GROUP) {
-                    val dx = event.x - boxStartX
-                    val dy = event.y - boxStartY
-                    onMoveGroup?.invoke((dx / (baseScale * zoom)).toDouble(), (-dy / (baseScale * zoom)).toDouble())
-                } else if (mode == Mode.ALIGN_PICK) {
-                    // First contact only establishes cursor control. Never auto-pick on entry.
-                    if (!alignCursorInitialized) {
-                        alignCursorInitialized = true
-                    } else {
-                        handleTap(event.x, event.y - dpLocal(48f))
-                    }
-                } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
-                    // Commit exactly at the offset CAD cursor, not at the fingertip.
-                    handleTap(releaseX, releaseY)
-                } else if (!moved && !scaleDetector.isInProgress) {
-                    handleTap(event.x, event.y)
-                }
-                snapPreview = null
-                snapKind = ""
-                polylinePreview = null
-                invalidate()
-                performClick()
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
-                longPressRunnable = null
-                longPressTriggered = false
-                multiTouchGesture = false
-                boxSelecting = false
-                snapPreview = null
-                snapKind = ""
-                postInvalidateOnAnimation()
-                return true
-            }
-        }
-        return true
-    }
-
-    private fun findSnapVertex(x: Float, y: Float): Vertex? {
-        data class Candidate(val vertex: Vertex, val kind: String)
-        val candidates = mutableListOf<Candidate>()
-        surveyPoints.forEach { p ->
-            val e = p.e.toDoubleOrNull() ?: return@forEach
-            val n = p.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, p.elev()), "NODE"))
-        }
-        surveyPoints.forEach { point ->
-            val e = point.e.toDoubleOrNull() ?: return@forEach
-            val n = point.n.toDoubleOrNull() ?: return@forEach
-            candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
-        }
-        val allLines = (finishedLines + listOf(currentLine)).filter { it.isNotEmpty() && isLayerVisible(it.first().layer) }
-        allLines.forEach { line ->
-            line.forEach { candidates.add(Candidate(it, "END")) }
-            for (i in 0 until line.size - 1) {
-                val a = line[i]; val b = line[i + 1]
-                candidates.add(Candidate(Vertex((a.e+b.e)/2.0, (a.n+b.n)/2.0, (a.h+b.h)/2.0), "MID"))
-                // Nearest point on each segment (orthogonal projection, clamped to segment).
-                val dx=b.e-a.e; val dy=b.n-a.n
-                val len2=dx*dx+dy*dy
-                if (len2 > 1e-18) {
-                    val raw=((world(x,y).e-a.e)*dx+(world(x,y).n-a.n)*dy)/len2
-                    val t=raw.coerceIn(0.0,1.0)
-                    candidates.add(Candidate(Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h)), "NEAR"))
-                }
-            }
-        }
-        fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
-            val rx=b.e-a.e; val ry=b.n-a.n; val sx=d.e-c.e; val sy=d.n-c.n
-            val den=rx*sy-ry*sx
-            if (abs(den)<1e-10) return null
-            val t=((c.e-a.e)*sy-(c.n-a.n)*sx)/den
-            val u=((c.e-a.e)*ry-(c.n-a.n)*rx)/den
-            if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
-            return Vertex(a.e+t*rx,a.n+t*ry,a.h+t*(b.h-a.h))
-        }
-        val segments=allLines.flatMap { line -> (0 until line.size-1).map { line[it] to line[it+1] } }
-        for (i in segments.indices) for (j in i+1 until segments.size) {
-            intersection(segments[i].first,segments[i].second,segments[j].first,segments[j].second)
-                ?.let { candidates.add(Candidate(it, "INT")) }
-        }
-        val best = candidates.mapNotNull { candidate ->
-            val p = screen(candidate.vertex)
-            val d = hypot(p.x-x, p.y-y)
-            if (d <= dpLocal(42f)) Triple(candidate.vertex, d, candidate.kind) else null
-        }.minByOrNull { it.second }
-        snapKind = best?.third ?: ""
-        return best?.first
-    }
-
-    private fun handleTap(x: Float, y: Float) {
-        // Snap to the nearest surveyed point within 36 screen pixels.
-        val snappedVertex = if (snapEnabled) findSnapVertex(x, y) else null
-        val snapped = if (snapEnabled) {
-            surveyPoints.mapNotNull { point ->
-                val e = point.e.toDoubleOrNull() ?: return@mapNotNull null
-                val n = point.n.toDoubleOrNull() ?: return@mapNotNull null
-                val pt = screen(Vertex(e, n))
-                val d = hypot(pt.x - x, pt.y - y)
-                if (d <= 36f) point to d else null
-            }.minByOrNull { it.second }?.first
-        } else null
-
-        when (mode) {
-            Mode.POINTS -> {
-                val point = snapped ?: surveyPoints.mapNotNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
-                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
-                    val pt = screen(Vertex(e, n))
-                    val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= 48f) p to d else null
-                }.minByOrNull { it.second }?.first
-                point?.let { onPointTap?.invoke(it) }
-            }
-            Mode.POLYLINE -> {
-                // In polyline mode, accept only the explicit snap resolver result.
-                // Never use the wider generic tap radius here: that caused cursor jumps
-                // to unrelated DXF points when the user was aiming elsewhere.
-                val picked = snappedVertex ?: world(x, y)
-                selectedVertex = picked
-                selectedPointId = surveyPoints.firstOrNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@firstOrNull false
-                    val n = p.n.toDoubleOrNull() ?: return@firstOrNull false
-                    abs(e - picked.e) <= 0.001 && abs(n - picked.n) <= 0.001
-                }?.id
-                onPolylineTap?.invoke(picked)
-                invalidate()
-            }
-            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP -> Unit
-            Mode.PASTE -> onPasteTap?.invoke(world(x, y))
-            Mode.DIMENSION -> {
-                val picked = snappedVertex ?: snapped?.let { Vertex(it.east(), it.north(), it.elev()) } ?: world(x, y)
-                val first = dimensionStart
-                if (first == null) {
-                    dimensionStart = picked
-                    selectedVertex = picked
-                } else {
-                    val distance = hypot(picked.e - first.e, picked.n - first.n)
-                    if (distance > 1e-9) {
-                        dimensionMarks.add(DimensionMark(first, picked, distance))
-                        onDimensionCreated?.invoke(distance)
-                    }
-                    dimensionStart = null
-                    selectedVertex = picked
-                }
-                invalidate()
-            }
-            Mode.ALIGN_PICK -> {
-                // ALIGN confirms only a real snap target. No wide-radius nearest-point fallback.
-                val picked = if (snapEnabled) findSnapVertex(x, y) else null
-                if (picked != null) {
-                    selectedVertex = picked
-                    selectedPointId = surveyPoints.firstOrNull { p ->
-                        abs(p.east() - picked.e) <= 0.001 && abs(p.north() - picked.n) <= 0.001
-                    }?.id
-                    onAlignPointTap?.invoke(picked)
-                    invalidate()
-                }
-            }
-            Mode.FREE -> {
-                if (snappedVertex != null) {
-                    onFreeTap?.invoke(snappedVertex)
-                } else if (snapped != null) {
-                    onFreeTap?.invoke(Vertex(snapped.east(), snapped.north(), snapped.elev()))
-                } else {
-                    onFreeTap?.invoke(world(x, y))
-                }
-            }
-            Mode.DELETE_POINT -> {
-                val point = snapped ?: surveyPoints.mapNotNull { p ->
-                    val e = p.e.toDoubleOrNull() ?: return@mapNotNull null
-                    val n = p.n.toDoubleOrNull() ?: return@mapNotNull null
-                    val pt = screen(Vertex(e, n))
-                    val d = hypot(pt.x - x, pt.y - y)
-                    if (d <= 48f) p to d else null
-                }.minByOrNull { it.second }?.first
-                point?.let { onPointTap?.invoke(it) }
-            }
-        }
-    }
-
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
-    }
-}
