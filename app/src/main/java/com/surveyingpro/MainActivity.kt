@@ -27,7 +27,6 @@ import java.util.concurrent.Executors
 import kotlin.math.*
 import org.json.JSONArray
 import org.json.JSONObject
-import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.DxfStreamReader
 import com.surveyingpro.cad.GeometryStore
 import com.surveyingpro.cad.WorldRect
@@ -826,25 +825,26 @@ class MainActivity : Activity() {
      */
     private fun importDxf(uri: Uri) {
         val staging = GeometryStore()
-        var imported = 0
         try {
             val input = contentResolver.openInputStream(uri)
                 ?: throw Exception("فایل DXF خوانده نشد.")
             input.use { stream ->
-                DxfStreamReader.read(stream, onEntity = { entity ->
+                val summary = DxfStreamReader.read(stream, onEntity = { entity ->
                     staging.add(entity)
-                    imported++
                 }, onProgress = { bytes ->
                     if (bytes % 1_000_000L < 40_000L) {
                         runOnUiThread { status.text = "در حال ورود DXF با موتور CAD سریع… ${bytes / 1_000_000L} MB" }
                     }
                 })
-            }
-            if (imported == 0) throw Exception("موتور جدید هیچ عارضه قابل‌نمایشی پیدا نکرد.")
-            runOnUiThread {
-                plot.setCadGeometry(staging)
-                plot.resetView()
-                status.text = "DXF با موتور CAD سریع وارد شد | عوارض: $imported"
+                if (summary.unsupportedEntities > 0) {
+                    throw Exception("برای حفظ همه اجزای نقشه، مسیر سازگاری فعال شد؛ عوارض پشتیبانی‌نشده: ${summary.unsupportedTypes.take(8).joinToString()}")
+                }
+                if (summary.importedEntities == 0) throw Exception("موتور جدید هیچ عارضه قابل‌نمایشی پیدا نکرد.")
+                runOnUiThread {
+                    plot.setCadGeometry(staging)
+                    plot.resetView()
+                    status.text = "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
+                }
             }
         } catch (fastError: Exception) {
             // Keep the mature legacy parser as a fallback for older DXF variants,
@@ -852,7 +852,7 @@ class MainActivity : Activity() {
             try {
                 importDxfLegacy(uri)
                 runOnUiThread {
-                    status.text = "این فایل با قالب قدیمی DXF پردازش شد؛ موتور سریع برای این نوع عارضه پشتیبانی کامل ندارد."
+                    status.text = "برای حفظ متن‌ها، بلوک‌ها و اجزای دیگر، فایل با واردکنندهٔ سازگار قدیمی پردازش شد."
                 }
             } catch (legacyError: Exception) {
                 throw Exception("موتور CAD سریع: ${fastError.message} | مسیر سازگاری: ${legacyError.message}")
