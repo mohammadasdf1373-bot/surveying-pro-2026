@@ -842,6 +842,10 @@ class MainActivity : Activity() {
             )
         }
         val sections = mutableMapOf<String, MutableList<Pair<Int, String>>>()
+        // Keep the potentially huge ENTITIES section on disk instead of retaining
+        // millions of Kotlin Pair/String objects in the Android heap.
+        val entitiesTempFile = java.io.File.createTempFile("surveying-dxf-entities-", ".tmp", cacheDir)
+        val entitiesSpool = entitiesTempFile.bufferedWriter(Charsets.UTF_8)
         var sectionName = ""
         var inSection = false
         fun nextPair(): Pair<Int, String>? {
@@ -862,15 +866,22 @@ class MainActivity : Activity() {
                 } else if (pair.first == 0 && pair.second.equals("ENDSEC", true)) {
                     inSection = false
                     sectionName = ""
-                } else if (inSection && (sectionName == "BLOCKS" || sectionName == "ENTITIES")) {
-                    sections.getOrPut(sectionName) { mutableListOf() }.add(pair)
+                } else if (inSection && sectionName == "BLOCKS") {
+                    sections.getOrPut("BLOCKS") { mutableListOf() }.add(pair)
+                } else if (inSection && sectionName == "ENTITIES") {
+                    entitiesSpool.write(pair.first.toString())
+                    entitiesSpool.newLine()
+                    entitiesSpool.write(pair.second)
+                    entitiesSpool.newLine()
                 }
                 pair = nextPair()
             }
+            entitiesSpool.flush()
         } finally {
+            try { entitiesSpool.close() } catch (_: Exception) {}
             pairReader.close()
         }
-        if ((sections["ENTITIES"]?.isEmpty() != false) && (sections["BLOCKS"]?.isEmpty() != false)) {
+        if (entitiesTempFile.length() == 0L && (sections["BLOCKS"]?.isEmpty() != false)) {
             throw Exception("در فایل DXF بخش‌های ENTITIES یا BLOCKS قابل‌خواندن پیدا نشد.")
         }
         fun parseEntities(data: List<Pair<Int, String>>): List<DxfEntity> {
@@ -1056,7 +1067,62 @@ class MainActivity : Activity() {
                 }
             }
         }
-        parseEntities(sections["ENTITIES"] ?: emptyList()).forEach { emit(it, Affine(), 0) }
+        // Parse the large ENTITIES spool one record at a time. This avoids
+        // constructing a second full in-memory entity tree before geometry creation.
+        entitiesTempFile.bufferedReader(Charsets.UTF_8).use { reader ->
+            var pendingPair: Pair<Int, String>? = null
+            fun readPair(): Pair<Int, String>? {
+                val codeLine = reader.readLine() ?: return null
+                val valueLine = reader.readLine() ?: return null
+                val code = codeLine.trim().toIntOrNull() ?: return null
+                return code to valueLine.trim()
+            }
+            fun takePair(): Pair<Int, String>? {
+                val result = pendingPair ?: readPair()
+                pendingPair = null
+                return result
+            }
+            while (true) {
+                val start = takePair() ?: break
+                if (start.first != 0) continue
+                val type = start.second.uppercase(Locale.US)
+                if (type == "ENDSEC" || type == "EOF") break
+                val body = mutableListOf<Pair<Int, String>>()
+                while (true) {
+                    val next = readPair() ?: break
+                    if (next.first == 0) { pendingPair = next; break }
+                    body.add(next)
+                }
+                val children = mutableListOf<DxfEntity>()
+                if (type == "POLYLINE") {
+                    while (true) {
+                        val next = takePair() ?: break
+                        if (next.first != 0 || !next.second.equals("VERTEX", true)) {
+                            pendingPair = next
+                            break
+                        }
+                        val vertexData = mutableListOf<Pair<Int, String>>()
+                        while (true) {
+                            val part = readPair() ?: break
+                            if (part.first == 0) { pendingPair = part; break }
+                            vertexData.add(part)
+                        }
+                        children.add(DxfEntity("VERTEX", vertexData))
+                    }
+                    val possibleSeqEnd = takePair()
+                    if (possibleSeqEnd != null && possibleSeqEnd.first == 0 && possibleSeqEnd.second.equals("SEQEND", true)) {
+                        while (true) {
+                            val tail = readPair() ?: break
+                            if (tail.first == 0) { pendingPair = tail; break }
+                        }
+                    } else if (possibleSeqEnd != null) {
+                        pendingPair = possibleSeqEnd
+                    }
+                }
+                emit(DxfEntity(type, body, children), Affine(), 0)
+            }
+        }
+        try { entitiesTempFile.delete() } catch (_: Exception) { }
         if (importedPoints.isEmpty() && importedLines.isEmpty() && importedTexts.isEmpty()) {
             throw Exception("در بخش ENTITIES هیچ عارضه قابل‌نمایشی پیدا نشد. فایل باینری یا عوارض خاص پشتیبانی‌نشده ممکن است نیاز به تبدیل به DXF ASCII داشته باشد.")
         }
