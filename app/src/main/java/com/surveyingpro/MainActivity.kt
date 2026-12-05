@@ -612,7 +612,7 @@ class MainActivity : Activity() {
         val cadCount = selection.cadEntityIndices.size
         val options = arrayOf("حذف", "کپی", "تغییر رنگ", "انتقال گروه (Move)")
         android.app.AlertDialog.Builder(this)
-            .setTitle("گروه انتخاب شد: " + selection.pointIndices.size + " نقطه و " + lineCount + " خط")
+            .setTitle("گروه انتخاب شد: " + selection.pointIndices.size + " نقطه، " + lineCount + " خط و " + cadCount + " عارضه CAD")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> confirmDeleteSelectedGroup()
