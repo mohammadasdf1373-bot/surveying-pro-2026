@@ -602,7 +602,7 @@ class MainActivity : Activity() {
         colorGroupIncludesActiveLine = selection.includesActiveLine
         persistAlignmentGroup()
         val lineCount = selection.lineIndices.size + if (selection.includesActiveLine) 1 else 0
-        val options = arrayOf("حذف", "کپی", "حرکت", "تغییر رنگ")
+        val options = arrayOf("حذف", "کپی", "تغییر رنگ")
         android.app.AlertDialog.Builder(this)
             .setTitle("گروه انتخاب شد: " + selection.pointIndices.size + " نقطه و " + lineCount + " خط")
             .setItems(options) { _, which ->
@@ -612,8 +612,7 @@ class MainActivity : Activity() {
                         captureDrawingSelection()
                         status.text = "گروه در حافظه کپی شد؛ هر زمان Paste را بزنی، محل جدید را انتخاب کن."
                     }
-                    2 -> startMoveSelectedGroup()
-                    3 -> chooseGroupColor()
+                    2 -> chooseGroupColor()
                 }
             }
             .setNegativeButton("انصراف", null).show()
@@ -623,30 +622,26 @@ class MainActivity : Activity() {
         val pointIndices = alignmentGroupIndices.filter { it in points.indices }.sortedDescending()
         val lineIndices = alignmentGroupLineIndices.filter { it in lines.indices }.sortedDescending()
         val includesActive = alignmentGroupIncludesActiveLine
-        android.app.AlertDialog.Builder(this)
-            .setTitle("حذف محدوده انتخاب‌شده")
-            .setMessage("نقاط و پلی‌لاین‌های انتخاب‌شده حذف شوند؟")
-            .setNegativeButton("انصراف", null)
-            .setPositiveButton("حذف") { _, _ ->
-                lineIndices.forEach { lines.removeAt(it) }
-                if (includesActive) activeLine.clear()
-                pointIndices.forEach { points.removeAt(it) }
-                alignmentGroupIndices.clear(); alignmentGroupLineIndices.clear()
-                alignmentGroupIncludesActiveLine = false
-                colorGroupPointIndices.clear(); colorGroupLineIndices.clear()
-                plot.highlightedLineIndices = emptySet()
-                persistAlignmentGroup(); persistPoints(); persistDrawings(); refresh()
-                status.text = "محدوده انتخاب‌شده حذف شد."
-            }.show()
+        lineIndices.forEach { lines.removeAt(it) }
+        if (includesActive) activeLine.clear()
+        pointIndices.forEach { points.removeAt(it) }
+        alignmentGroupIndices.clear(); alignmentGroupLineIndices.clear()
+        alignmentGroupIncludesActiveLine = false
+        colorGroupPointIndices.clear(); colorGroupLineIndices.clear()
+        colorGroupIncludesActiveLine = false
+        plot.highlightedLineIndices = emptySet()
+        persistAlignmentGroup(); persistPoints(); persistDrawings(); refresh()
+        status.text = "محدوده انتخاب‌شده حذف شد."
     }
 
     private fun chooseGroupColor() {
-        val names = arrayOf("قرمز", "سبز", "آبی", "صورتی")
+        val names = arrayOf("سبز", "صورتی", "آبی", "قرمز", "زرد")
         val colors = intArrayOf(
-            Color.rgb(229, 57, 53),
             Color.rgb(67, 160, 71),
+            Color.rgb(236, 64, 122),
             Color.rgb(30, 136, 229),
-            Color.rgb(236, 64, 122)
+            Color.rgb(229, 57, 53),
+            Color.rgb(253, 216, 53)
         )
         android.app.AlertDialog.Builder(this)
             .setTitle("انتخاب رنگ گروه")
@@ -4128,9 +4123,7 @@ class PlotView(context: Context) : View(context) {
                 longPressTriggered = false
                 multiTouchGesture = false
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
-                if (mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK && mode != Mode.PASTE &&
-                    mode != Mode.MOVE_GROUP && mode != Mode.DIMENSION &&
-                    mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT) {
+                if (mode != Mode.CURSOR) {
                     val startX = event.x
                     val startY = event.y
                     val startMode = mode
@@ -4144,7 +4137,7 @@ class PlotView(context: Context) : View(context) {
                         }
                     }
                     longPressRunnable = pending
-                    longPressHandler.postDelayed(pending, 2000L)
+                    longPressHandler.postDelayed(pending, 900L)
                 }
                 if (mode == Mode.ALIGN_PICK) {
                     snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
