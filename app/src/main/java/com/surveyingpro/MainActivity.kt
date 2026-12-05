@@ -246,41 +246,43 @@ class MainActivity : Activity() {
             val heading = TextView(this).apply {
                 text = "ابزارهای $title"
                 setTextColor(Color.rgb(0, 210, 190))
-                textSize = 12f
-                setPadding(dp(5), dp(2), dp(5), dp(6))
+                textSize = 11f
+                setPadding(dp(5), dp(1), dp(5), dp(3))
             }
             toolsPanel.addView(heading)
-            actions.chunked(3).forEach { group ->
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                group.forEach { item ->
-                    row.addView(Button(this).apply {
-                        text = item.first
-                        textSize = 11f
-                        isAllCaps = false
-                        minHeight = dp(42)
-                        setTextColor(Color.WHITE)
-                        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(34, 91, 126))
-                        setOnClickListener { item.second.invoke() }
-                    }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                        setMargins(dp(3), dp(2), dp(3), dp(2))
-                    })
-                }
-                repeat(3 - group.size) {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(44), 1f))
-                }
-                toolsPanel.addView(row)
+            val actionScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = false
             }
+            val actionRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            actions.forEach { item ->
+                actionRow.addView(Button(this).apply {
+                    text = item.first
+                    textSize = 11f
+                    isAllCaps = false
+                    minHeight = dp(40)
+                    setTextColor(Color.WHITE)
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(34, 91, 126))
+                    setOnClickListener { item.second.invoke() }
+                }, LinearLayout.LayoutParams(dp(116), dp(42)).apply {
+                    setMargins(dp(3), dp(1), dp(3), dp(1))
+                })
+            }
+            actionScroll.addView(actionRow)
+            toolsPanel.addView(actionScroll, LinearLayout.LayoutParams(-1, dp(44)))
         }
         fun category(title: String, color: Int, actions: List<Pair<String, () -> Unit>>) {
             categoryRow.addView(Button(this).apply {
                 text = title
-                textSize = 12f
+                textSize = 11f
                 isAllCaps = false
-                minHeight = dp(44)
+                minHeight = dp(48)
                 setTextColor(Color.WHITE)
                 backgroundTintList = android.content.res.ColorStateList.valueOf(color)
                 setOnClickListener { toolGroup(title, actions) }
-            }, LinearLayout.LayoutParams(dp(92), dp(44)).apply {
+            }, LinearLayout.LayoutParams(dp(82), dp(50)).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             })
         }
@@ -558,6 +560,12 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(pointList) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, dp(66)))
 
+        // Version 013: keep the existing tool callbacks and engine intact; dock only the UI controls at the bottom.
+        root.removeView(toolsPanel)
+        root.removeView(categoryScroll)
+        root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
+        root.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(54)))
+        
         setContentView(root)
         restoreDrawings()
         restoreAlignmentGroup()
