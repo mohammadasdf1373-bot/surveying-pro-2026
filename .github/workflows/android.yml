@@ -3,7 +3,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live", "version-005-phone-gps-overlay", "version-006-live-gps-blue-dot", "version-007-gps-utm-live-overlay", "version-008-performance-engine", "version-009-gps-manual-toggle", "version-010-safe-zoom-snap", "version-011-multitouch-performance", "version-012-dxf-import-append", "version-013-bottom-cad-ui", "version-014-group-move-copy", "version-015-quick-select-colors", "version-016-finish-color-selection"]
+    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live", "version-005-phone-gps-overlay", "version-006-live-gps-blue-dot", "version-007-gps-utm-live-overlay", "version-008-performance-engine", "version-009-gps-manual-toggle", "version-010-safe-zoom-snap", "version-011-multitouch-performance", "version-012-dxf-import-append", "version-013-bottom-cad-ui", "version-014-group-move-copy", "version-015-quick-select-colors", "version-016-finish-color-selection", "version-017-full-cad-copy"]
   pull_request:
     branches: ["main", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main"]
   workflow_dispatch:
