@@ -667,10 +667,7 @@ class MainActivity : Activity() {
 
         // Finish the quick-selection workflow immediately after a color is chosen.
         // Do not leave MOVE_GROUP, box selection, or stale selection highlights active.
-        plot.mode = PlotView.Mode.POINTS
-        plot.boxSelecting = false
-        plot.longPressTriggered = false
-        plot.highlightedLineIndices = emptySet()
+        plot.finishQuickSelection()
         colorGroupPointIndices.clear()
         colorGroupLineIndices.clear()
         colorGroupIncludesActiveLine = false
@@ -3147,6 +3144,16 @@ class PlotView(context: Context) : View(context) {
     private val longPressHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var longPressRunnable: Runnable? = null
     private var longPressTriggered = false
+
+    fun finishQuickSelection() {
+        mode = Mode.POINTS
+        boxSelecting = false
+        longPressTriggered = false
+        longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+        longPressRunnable = null
+        highlightedLineIndices = emptySet()
+        postInvalidateOnAnimation()
+    }
     private var multiTouchGesture = false
     private var lastMultiTouchFocusX = 0f
     private var lastMultiTouchFocusY = 0f
