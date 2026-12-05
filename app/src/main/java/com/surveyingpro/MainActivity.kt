@@ -28,6 +28,7 @@ import kotlin.math.*
 import org.json.JSONArray
 import org.json.JSONObject
 import com.surveyingpro.cad.DxfStreamReader
+import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.GeometryStore
 import com.surveyingpro.cad.WorldRect
 
@@ -55,7 +56,8 @@ data class HatchRegion(val boundary: List<Vertex>, val angle: Double, val spacin
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
     val lineIndices: Set<Int>,
-    val includesActiveLine: Boolean
+    val includesActiveLine: Boolean,
+    val cadEntityIndices: Set<Int> = emptySet()
 )
 
 data class DesignSurface(
@@ -130,6 +132,7 @@ class MainActivity : Activity() {
     // Selected points and complete polylines that move together during ALIGN.
     private val alignmentGroupIndices = mutableSetOf<Int>()
     private val alignmentGroupLineIndices = mutableSetOf<Int>()
+    private val alignmentGroupCadEntityIndices = mutableSetOf<Int>()
     private var alignmentGroupIncludesActiveLine = false
     // Separate storage: changing colors must never replace the ALIGN selection.
     private val colorGroupPointIndices = mutableSetOf<Int>()
@@ -138,6 +141,7 @@ class MainActivity : Activity() {
     private val alignPicked = mutableListOf<Vertex>()
     private var clipboardPoints: List<SurveyPoint> = emptyList()
     private var clipboardLines: List<List<Vertex>> = emptyList()
+    private var clipboardCadEntities: List<CadEntity> = emptyList()
     private var clipboardAnchor: Vertex? = null
     private var activeLine = mutableListOf<Vertex>()
     private val buffer = StringBuilder()
@@ -596,6 +600,7 @@ class MainActivity : Activity() {
     private fun showSelectionActions(selection: AlignGroupSelection) {
         alignmentGroupIndices.clear(); alignmentGroupIndices.addAll(selection.pointIndices)
         alignmentGroupLineIndices.clear(); alignmentGroupLineIndices.addAll(selection.lineIndices)
+        alignmentGroupCadEntityIndices.clear(); alignmentGroupCadEntityIndices.addAll(selection.cadEntityIndices)
         alignmentGroupIncludesActiveLine = selection.includesActiveLine
         colorGroupPointIndices.clear(); colorGroupPointIndices.addAll(selection.pointIndices)
         colorGroupLineIndices.clear(); colorGroupLineIndices.addAll(selection.lineIndices)
@@ -2093,15 +2098,19 @@ class MainActivity : Activity() {
         val selectedPoints = alignmentGroupIndices.filter { it in points.indices }.map { points[it] }
         val selectedLines = alignmentGroupLineIndices.filter { it in lines.indices }.map { lines[it].toList() }
         val selectedActive = if (alignmentGroupIncludesActiveLine && activeLine.size >= 2) listOf(activeLine.toList()) else emptyList()
-        if (selectedPoints.isEmpty() && selectedLines.isEmpty() && selectedActive.isEmpty()) {
+        val selectedCad = plot.cadEntitiesAt(alignmentGroupCadEntityIndices)
+        if (selectedPoints.isEmpty() && selectedLines.isEmpty() && selectedActive.isEmpty() && selectedCad.isEmpty()) {
             status.text = "ابتدا با ابزار انتخاب گروه، نقاط و خطوط موردنظر را انتخاب کن."
             return
         }
-        clipboardPoints = selectedPoints
-        clipboardLines = selectedLines + selectedActive
+        clipboardPoints = selectedPoints.toList()
+        clipboardLines = (selectedLines + selectedActive).map { it.toList() }
+        clipboardCadEntities = selectedCad.map { entity -> entity.copy(xy = entity.xy.copyOf(), hatchLoops = entity.hatchLoops.map { it.copyOf() }) }
         clipboardAnchor = selectedPoints.firstOrNull()?.let { Vertex(it.east(), it.north(), it.elev()) }
             ?: clipboardLines.firstOrNull()?.firstOrNull()
-        status.text = "گروه کپی شد: ${clipboardPoints.size} نقطه و ${clipboardLines.size} خط/پلی‌لاین."
+            ?: clipboardCadEntities.firstOrNull()?.xy?.takeIf { it.size >= 2 }?.let { Vertex(it[0], it[1]) }
+        plot.finishQuickSelection()
+        status.text = "کپی کامل شد: ${clipboardPoints.size} نقطه، ${clipboardLines.size} خط/پلی‌لاین و ${clipboardCadEntities.size} عارضه CAD (شامل هاشور)."
     }
 
     private var moveAnchor: Vertex? = null
@@ -2155,7 +2164,7 @@ class MainActivity : Activity() {
 
     private fun startPaste(originalCoordinates: Boolean) {
         val anchor = clipboardAnchor
-        if (anchor == null || (clipboardPoints.isEmpty() && clipboardLines.isEmpty())) {
+        if (anchor == null || (clipboardPoints.isEmpty() && clipboardLines.isEmpty() && clipboardCadEntities.isEmpty())) {
             status.text = "ابتدا یک گروه را Copy کن."
             return
         }
@@ -2193,10 +2202,18 @@ class MainActivity : Activity() {
         clipboardLines.forEach { line ->
             lines.add(line.map { it.copy(e = it.e+de, n = it.n+dn) }.toMutableList())
         }
+        val translatedCad = clipboardCadEntities.map { entity ->
+            entity.copy(
+                xy = entity.xy.copyOf().also { coords -> for (i in coords.indices step 2) { coords[i] += de; if (i + 1 < coords.size) coords[i + 1] += dn } },
+                hatchLoops = entity.hatchLoops.map { loop -> loop.copyOf().also { coords -> for (i in coords.indices step 2) { coords[i] += de; if (i + 1 < coords.size) coords[i + 1] += dn } } }
+            )
+        }
+        plot.appendCadEntities(translatedCad)
         alignmentGroupIndices.clear()
         alignmentGroupIndices.addAll(firstNewPointIndex until points.size)
         alignmentGroupLineIndices.clear()
         alignmentGroupLineIndices.addAll(firstNewLineIndex until lines.size)
+        alignmentGroupCadEntityIndices.clear()
         alignmentGroupIncludesActiveLine = false
         persistAlignmentGroup()
         plot.highlightedLineIndices = alignmentGroupLineIndices.toSet()
@@ -2912,6 +2929,16 @@ class PlotView(context: Context) : View(context) {
         if (store.size() == 0) return
         cadGeometry.addAll(store.all())
         invalidate()
+    }
+
+    fun cadEntitiesAt(indices: Set<Int>): List<CadEntity> =
+        cadGeometry.all().mapIndexedNotNull { index, entity -> if (index in indices) entity else null }
+
+    fun appendCadEntities(entities: List<CadEntity>) {
+        if (entities.isEmpty()) return
+        val store = GeometryStore()
+        store.addAll(entities)
+        appendCadGeometry(store)
     }
 
     private val drawingEngine = UnifiedDrawingEngine()
@@ -4163,7 +4190,7 @@ class PlotView(context: Context) : View(context) {
                         }
                     }
                     longPressRunnable = pending
-                    longPressHandler.postDelayed(pending, 900L)
+                    longPressHandler.postDelayed(pending, 500L)
                 }
                 if (mode == Mode.ALIGN_PICK) {
                     snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
@@ -4326,7 +4353,20 @@ class PlotView(context: Context) : View(context) {
                     val wasLongPressSelection = longPressTriggered
                     longPressTriggered = false
                     postInvalidateOnAnimation()
-                    val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive)
+                    val selectedCad = cadGeometry.all().mapIndexedNotNull { index, entity ->
+                        fun touches(coords: DoubleArray): Boolean {
+                            if (coords.size < 2) return false
+                            var i = 0
+                            while (i + 1 < coords.size) {
+                                if (pointInsideRect(screen(Vertex(coords[i], coords[i + 1])), left, top, right, bottom)) return true
+                                if (i + 3 < coords.size && segmentIntersectsRect(screen(Vertex(coords[i], coords[i + 1])), screen(Vertex(coords[i + 2], coords[i + 3])), left, top, right, bottom)) return true
+                                i += 2
+                            }
+                            return false
+                        }
+                        if (touches(entity.xy) || entity.hatchLoops.any { touches(it) }) index else null
+                    }.toSet()
+                    val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive, selectedCad)
                     highlightedLineIndices = selectedLines
                     if (wasLongPressSelection) {
                         mode = Mode.POINTS
