@@ -179,6 +179,23 @@ object DxfStreamReader {
                 return sampledCurve(cx, cy, radius, start, end, segments, false, layer, color)
             }
             "HATCH" -> return decodeHatch(fields, layer, color)
+            "TEXT", "MTEXT" -> {
+                val x = number(10) ?: return null
+                val y = number(20) ?: return null
+                val textValue = if (type == "MTEXT") {
+                    fields.filter { it.first == 3 || it.first == 1 }.joinToString("") { it.second }
+                } else first(1).orEmpty()
+                if (textValue.isBlank()) return null
+                return CadEntity(
+                    xy = doubleArrayOf(x, y),
+                    layer = layer,
+                    colorArgb = color,
+                    textContent = textValue,
+                    textHeight = (number(40) ?: 1.0).coerceAtLeast(0.01),
+                    textRotationDegrees = number(50) ?: 0.0,
+                    textWidthFactor = (number(41) ?: 1.0).coerceAtLeast(0.01)
+                )
+            }
         }
         return null
     }
