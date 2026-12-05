@@ -4316,11 +4316,7 @@ class PlotView(context: Context) : View(context) {
                     else if (wasColorSelection) onColorGroupBoxSelected?.invoke(selection)
                     else onGroupBoxSelected?.invoke(selection)
                 } else if (mode == Mode.PASTE) handleTap(event.x, event.y - dpLocal(48f))
-                else if (mode == Mode.MOVE_GROUP) {
-                    val dx = event.x - boxStartX
-                    val dy = event.y - boxStartY
-                    onMoveGroup?.invoke((dx / (baseScale * zoom)).toDouble(), (-dy / (baseScale * zoom)).toDouble())
-                } else if (mode == Mode.ALIGN_PICK) {
+                else if (mode == Mode.ALIGN_PICK) {
                     // First contact only establishes cursor control. Never auto-pick on entry.
                     if (!alignCursorInitialized) {
                         alignCursorInitialized = true
