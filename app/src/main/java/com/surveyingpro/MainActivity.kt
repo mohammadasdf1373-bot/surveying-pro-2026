@@ -452,6 +452,8 @@ class MainActivity : Activity() {
             alignmentGroupIndices.addAll(selection.pointIndices)
             alignmentGroupLineIndices.clear()
             alignmentGroupLineIndices.addAll(selection.lineIndices)
+            alignmentGroupCadEntityIndices.clear()
+            alignmentGroupCadEntityIndices.addAll(selection.cadEntityIndices)
             alignmentGroupIncludesActiveLine = selection.includesActiveLine
             persistAlignmentGroup()
             plot.mode = PlotView.Mode.POINTS
@@ -3679,8 +3681,19 @@ class PlotView(context: Context) : View(context) {
                     path.lineTo(p.x, p.y)
                     i += 2
                 }
-                if (entity.closed) path.close()
-                if (entity.hatchLoops.isNotEmpty()) {
+                if (entity.textContent != null) {
+                    val anchor = screen(Vertex(coords[0], coords[1]))
+                    paint.style = Paint.Style.FILL
+                    paint.textSize = (entity.textHeight * baseScale * zoom).toFloat().coerceIn(8f, 128f)
+                    paint.textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.1f, 10f)
+                    canvas.save()
+                    canvas.rotate(-entity.textRotationDegrees.toFloat(), anchor.x, anchor.y)
+                    canvas.drawText(entity.textContent, anchor.x, anchor.y, paint)
+                    canvas.restore()
+                } else if (entity.closed) path.close()
+                if (entity.textContent != null) {
+                    // Text is rendered at its insertion point above; do not draw a point marker.
+                } else if (entity.hatchLoops.isNotEmpty()) {
                     // During a two-finger gesture, draw the entity outline only.
                     // The exact hatch fill/pattern is restored on the first full frame
                     // after the gesture; hatch geometry and import data are untouched.
