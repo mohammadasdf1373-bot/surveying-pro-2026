@@ -426,6 +426,7 @@ class MainActivity : Activity() {
         plot.snapEnabled = snapEnabled
         plot.onPasteTap = { target -> pasteClipboardAt(target) }
         plot.onAlignPointTap = { vertex -> handleAlignPointPicked(vertex) }
+        plot.onMovePointTap = { vertex -> handleMovePointPicked(vertex) }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
                 confirmDeletePoint(point)
@@ -601,14 +602,18 @@ class MainActivity : Activity() {
         colorGroupIncludesActiveLine = selection.includesActiveLine
         persistAlignmentGroup()
         val lineCount = selection.lineIndices.size + if (selection.includesActiveLine) 1 else 0
-        val options = arrayOf("گروه‌بندی و آماده‌سازی Copy", "تغییر رنگ", "حذف محدوده")
+        val options = arrayOf("حذف", "کپی", "حرکت", "تغییر رنگ")
         android.app.AlertDialog.Builder(this)
-            .setTitle("محدوده انتخاب‌شده: " + selection.pointIndices.size + " نقطه و " + lineCount + " خط")
+            .setTitle("گروه انتخاب شد: " + selection.pointIndices.size + " نقطه و " + lineCount + " خط")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> { captureDrawingSelection(); status.text = "گروه‌بندی انجام شد؛ گروه برای Move و Copy آماده است." }
-                    1 -> chooseGroupColor()
-                    2 -> confirmDeleteSelectedGroup()
+                    0 -> confirmDeleteSelectedGroup()
+                    1 -> {
+                        captureDrawingSelection()
+                        status.text = "گروه در حافظه کپی شد؛ هر زمان Paste را بزنی، محل جدید را انتخاب کن."
+                    }
+                    2 -> startMoveSelectedGroup()
+                    3 -> chooseGroupColor()
                 }
             }
             .setNegativeButton("انصراف", null).show()
@@ -2088,16 +2093,32 @@ class MainActivity : Activity() {
         status.text = "گروه کپی شد: ${clipboardPoints.size} نقطه و ${clipboardLines.size} خط/پلی‌لاین."
     }
 
+    private var moveAnchor: Vertex? = null
+
     private fun startMoveSelectedGroup() {
         val hasPoints = alignmentGroupIndices.any { it in points.indices }
         val hasLines = alignmentGroupLineIndices.any { it in lines.indices } ||
             (alignmentGroupIncludesActiveLine && activeLine.isNotEmpty())
         if (!hasPoints && !hasLines) {
-            status.text = "ابتدا با «انتخاب گروه با کادر» محدوده موردنظر را انتخاب کن."
+            status.text = "ابتدا محدوده موردنظر را با نگه‌داشتن انگشت انتخاب کن."
             return
         }
+        moveAnchor = null
         plot.mode = PlotView.Mode.MOVE_GROUP
-        status.text = "MOVE فعال است؛ انگشت را روی نقشه بکش و در محل جدید رها کن. فقط گروه انتخاب‌شده حرکت می‌کند."
+        status.text = "MOVE: ابتدا یک نقطه مبنا روی گروه انتخاب کن؛ سپس نقطه مقصد را لمس کن."
+    }
+
+    private fun handleMovePointPicked(vertex: Vertex) {
+        val first = moveAnchor
+        if (first == null) {
+            moveAnchor = vertex
+            plot.movePickAnchor = vertex
+            status.text = "نقطه مبنا ثبت شد؛ حالا نقطه مقصد را روی نقشه لمس کن."
+        } else {
+            moveAnchor = null
+            plot.movePickAnchor = null
+            moveSelectedGroupBy(vertex.e - first.e, vertex.n - first.n)
+        }
     }
 
     private fun moveSelectedGroupBy(de: Double, dn: Double) {
@@ -2752,6 +2773,8 @@ class PlotView(context: Context) : View(context) {
             invalidate()
         }
     var onAlignPointTap: ((Vertex) -> Unit)? = null
+    var onMovePointTap: ((Vertex) -> Unit)? = null
+    var movePickAnchor: Vertex? = null
     var alignRubberAnchor: Vertex? = null
     var alignInstruction: String = "برای شروع، نقطه اولِ گروه مبدأ را انتخاب کنید"
     var pastePreviewPoints: List<Vertex> = emptyList()
@@ -4490,6 +4513,10 @@ class PlotView(context: Context) : View(context) {
                     selectedVertex = picked
                 }
                 invalidate()
+            }
+            Mode.MOVE_GROUP -> {
+                val picked = snappedVertex ?: world(x, y)
+                onMovePointTap?.invoke(picked)
             }
             Mode.ALIGN_PICK -> {
                 // ALIGN confirms only a real snap target. No wide-radius nearest-point fallback.
