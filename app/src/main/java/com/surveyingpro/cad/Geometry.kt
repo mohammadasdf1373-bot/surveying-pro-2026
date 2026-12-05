@@ -18,7 +18,11 @@ data class CadEntity(
     val hatchLoops: List<DoubleArray> = emptyList(),
     val hatchSolid: Boolean = false,
     val hatchAngleDegrees: Double = 45.0,
-    val hatchSpacing: Double = 1.0
+    val hatchSpacing: Double = 1.0,
+    val textContent: String? = null,
+    val textHeight: Double = 1.0,
+    val textRotationDegrees: Double = 0.0,
+    val textWidthFactor: Double = 1.0
 ) {
     val vertexCount: Int get() = xy.size / 2
     private val cachedBounds: DoubleArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
