@@ -98,6 +98,12 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         items.forEach { add(it) }
     }
 
+    /** Replace the current entity set and rebuild its spatial index after edits. */
+    @Synchronized fun replaceAll(items: List<CadEntity>) {
+        clear()
+        items.forEach { add(it) }
+    }
+
     @Synchronized fun query(r: WorldRect): List<CadEntity> {
         val found = LinkedHashSet<Int>()
         val x0 = floor(r.minX / cellSize).toLong()
