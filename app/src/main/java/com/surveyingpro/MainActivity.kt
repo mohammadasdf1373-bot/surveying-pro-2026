@@ -609,7 +609,8 @@ class MainActivity : Activity() {
         colorGroupIncludesActiveLine = selection.includesActiveLine
         persistAlignmentGroup()
         val lineCount = selection.lineIndices.size + if (selection.includesActiveLine) 1 else 0
-        val options = arrayOf("حذف", "کپی", "تغییر رنگ")
+        val cadCount = selection.cadEntityIndices.size
+        val options = arrayOf("حذف", "کپی", "تغییر رنگ", "انتقال گروه (Move)")
         android.app.AlertDialog.Builder(this)
             .setTitle("گروه انتخاب شد: " + selection.pointIndices.size + " نقطه و " + lineCount + " خط")
             .setItems(options) { _, which ->
@@ -620,6 +621,7 @@ class MainActivity : Activity() {
                         status.text = "گروه در حافظه کپی شد؛ هر زمان Paste را بزنی، محل جدید را انتخاب کن."
                     }
                     2 -> chooseGroupColor()
+                    3 -> startMoveSelectedGroup()
                 }
             }
             .setNegativeButton("انصراف", null).show()
@@ -628,11 +630,13 @@ class MainActivity : Activity() {
     private fun confirmDeleteSelectedGroup() {
         val pointIndices = alignmentGroupIndices.filter { it in points.indices }.sortedDescending()
         val lineIndices = alignmentGroupLineIndices.filter { it in lines.indices }.sortedDescending()
+        val cadIndices = alignmentGroupCadEntityIndices.toSet()
         val includesActive = alignmentGroupIncludesActiveLine
         lineIndices.forEach { lines.removeAt(it) }
+        plot.removeCadEntitiesAt(cadIndices)
         if (includesActive) activeLine.clear()
         pointIndices.forEach { points.removeAt(it) }
-        alignmentGroupIndices.clear(); alignmentGroupLineIndices.clear()
+        alignmentGroupIndices.clear(); alignmentGroupLineIndices.clear(); alignmentGroupCadEntityIndices.clear()
         alignmentGroupIncludesActiveLine = false
         colorGroupPointIndices.clear(); colorGroupLineIndices.clear()
         colorGroupIncludesActiveLine = false
@@ -661,6 +665,8 @@ class MainActivity : Activity() {
         val changedPointCount = colorGroupPointIndices.count { it in points.indices }
         val changedLineCount = colorGroupLineIndices.count { it in lines.indices } +
             if (colorGroupIncludesActiveLine && activeLine.isNotEmpty()) 1 else 0
+        val changedCadCount = alignmentGroupCadEntityIndices.size
+        plot.updateCadEntitiesAt(alignmentGroupCadEntityIndices) { entity -> entity.copy(colorArgb = color) }
 
         colorGroupPointIndices.forEach { index ->
             if (index in points.indices) points[index] = points[index].copy(color = color)
@@ -680,13 +686,14 @@ class MainActivity : Activity() {
         colorGroupIncludesActiveLine = false
         alignmentGroupIndices.clear()
         alignmentGroupLineIndices.clear()
+        alignmentGroupCadEntityIndices.clear()
         alignmentGroupIncludesActiveLine = false
 
         persistAlignmentGroup()
         persistDrawings()
         plot.setData(points, lines, activeLine, designSurface)
         plot.invalidate()
-        status.text = "عملیات انتخاب تمام شد؛ رنگ گروه به $colorName تغییر کرد. $changedPointCount نقطه و $changedLineCount پلی‌لاین."
+        status.text = "عملیات انتخاب تمام شد؛ رنگ گروه به $colorName تغییر کرد. $changedPointCount نقطه، $changedLineCount پلی‌لاین و $changedCadCount عارضه CAD."
     }
 
     private fun showCadLayers() {
@@ -2121,7 +2128,8 @@ class MainActivity : Activity() {
         val hasPoints = alignmentGroupIndices.any { it in points.indices }
         val hasLines = alignmentGroupLineIndices.any { it in lines.indices } ||
             (alignmentGroupIncludesActiveLine && activeLine.isNotEmpty())
-        if (!hasPoints && !hasLines) {
+        val hasCad = alignmentGroupCadEntityIndices.isNotEmpty()
+        if (!hasPoints && !hasLines && !hasCad) {
             status.text = "ابتدا محدوده موردنظر را با نگه‌داشتن انگشت انتخاب کن."
             return
         }
@@ -2159,7 +2167,26 @@ class MainActivity : Activity() {
             val v = activeLine[i]
             activeLine[i] = v.copy(e = v.e + de, n = v.n + dn)
         }
+        plot.updateCadEntitiesAt(alignmentGroupCadEntityIndices) { entity ->
+            entity.copy(
+                xy = entity.xy.copyOf().also { coords ->
+                    for (i in coords.indices step 2) {
+                        coords[i] += de
+                        if (i + 1 < coords.size) coords[i + 1] += dn
+                    }
+                },
+                hatchLoops = entity.hatchLoops.map { loop ->
+                    loop.copyOf().also { coords ->
+                        for (i in coords.indices step 2) {
+                            coords[i] += de
+                            if (i + 1 < coords.size) coords[i + 1] += dn
+                        }
+                    }
+                }
+            )
+        }
         plot.mode = PlotView.Mode.POINTS
+        plot.movePickAnchor = null
         persistPoints(); persistDrawings(); refresh()
         status.text = "MOVE انجام شد؛ فقط گروه انتخاب‌شده جابه‌جا شد و پس‌زمینه ثابت ماند."
     }
@@ -2935,6 +2962,24 @@ class PlotView(context: Context) : View(context) {
 
     fun cadEntitiesAt(indices: Set<Int>): List<CadEntity> =
         cadGeometry.all().mapIndexedNotNull { index, entity -> if (index in indices) entity else null }
+
+    fun updateCadEntitiesAt(indices: Set<Int>, transform: (CadEntity) -> CadEntity) {
+        if (indices.isEmpty()) return
+        val all = cadGeometry.all()
+        cadGeometry.replaceAll(all.mapIndexed { index, entity ->
+            if (index in indices) transform(entity) else entity
+        })
+        scheduleLinePathBuild()
+        invalidate()
+    }
+
+    fun removeCadEntitiesAt(indices: Set<Int>) {
+        if (indices.isEmpty()) return
+        val all = cadGeometry.all()
+        cadGeometry.replaceAll(all.filterIndexed { index, _ -> index !in indices })
+        scheduleLinePathBuild()
+        invalidate()
+    }
 
     fun appendCadEntities(entities: List<CadEntity>) {
         if (entities.isEmpty()) return
