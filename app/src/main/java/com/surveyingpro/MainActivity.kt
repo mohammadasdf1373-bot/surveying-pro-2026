@@ -651,6 +651,10 @@ class MainActivity : Activity() {
     }
 
     private fun applyColorToSelectedGroup(color: Int, colorName: String) {
+        val changedPointCount = colorGroupPointIndices.count { it in points.indices }
+        val changedLineCount = colorGroupLineIndices.count { it in lines.indices } +
+            if (colorGroupIncludesActiveLine && activeLine.isNotEmpty()) 1 else 0
+
         colorGroupPointIndices.forEach { index ->
             if (index in points.indices) points[index] = points[index].copy(color = color)
         }
@@ -660,10 +664,25 @@ class MainActivity : Activity() {
         if (colorGroupIncludesActiveLine) {
             activeLine.indices.forEach { index -> activeLine[index] = activeLine[index].copy(color = color) }
         }
+
+        // Finish the quick-selection workflow immediately after a color is chosen.
+        // Do not leave MOVE_GROUP, box selection, or stale selection highlights active.
+        plot.mode = PlotView.Mode.POINTS
+        plot.boxSelecting = false
+        plot.longPressTriggered = false
+        plot.highlightedLineIndices = emptySet()
+        colorGroupPointIndices.clear()
+        colorGroupLineIndices.clear()
+        colorGroupIncludesActiveLine = false
+        alignmentGroupIndices.clear()
+        alignmentGroupLineIndices.clear()
+        alignmentGroupIncludesActiveLine = false
+
+        persistAlignmentGroup()
         persistDrawings()
         plot.setData(points, lines, activeLine, designSurface)
-        val selectedLineCount = colorGroupLineIndices.size + if (colorGroupIncludesActiveLine) 1 else 0
-        status.text = "رنگ گروه انتخاب‌شده به $colorName تغییر کرد؛ ${colorGroupPointIndices.size} نقطه و $selectedLineCount پلی‌لاین."
+        plot.invalidate()
+        status.text = "عملیات انتخاب تمام شد؛ رنگ گروه به $colorName تغییر کرد. $changedPointCount نقطه و $changedLineCount پلی‌لاین."
     }
 
     private fun showCadLayers() {
