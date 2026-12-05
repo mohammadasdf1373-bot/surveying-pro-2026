@@ -161,6 +161,8 @@ class MainActivity : Activity() {
     private lateinit var coordinatePanel: FrameLayout
     private lateinit var plot: PlotView
     private lateinit var mapContainer: FrameLayout
+    private lateinit var polylineLengthPanel: LinearLayout
+    private lateinit var polylineLengthText: TextView
 
     private enum class DrawMode { POINTS, FREE }
     private var drawMode = DrawMode.POINTS
@@ -325,12 +327,9 @@ class MainActivity : Activity() {
                 autoLineEnabled = false
                 drawMode = DrawMode.POINTS
                 plot.mode = PlotView.Mode.POLYLINE
-                status.text = "ترسیم آزاد فعال است؛ هر جای صفحه لمس کنی رأس ساخته می‌شود و اسنپ به نقاط و رأس‌های خطوط اولویت دارد."
-            },
-            "قطع پلی‌لاین" to {
-                if (plot.mode == PlotView.Mode.POLYLINE) finishLine()
-                plot.mode = PlotView.Mode.POINTS
-                status.text = "پلی‌لاین قطع و ذخیره شد. برای مسیر بعدی «ترسیم پلی‌لاین» را بزن."
+                polylineLengthPanel.visibility = View.VISIBLE
+                updatePolylineLengthPanel()
+                status.text = "ترسیم پلی‌لاین فعال است؛ طول مسیر در کادر پایین صفحه نمایش داده می‌شود. برای پایان، ضربدر کادر را بزن."
             },
             "قطع ترسیم خودکار" to {
                 autoLineEnabled = false
@@ -474,6 +473,55 @@ class MainActivity : Activity() {
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
+
+        // Compact live polyline measurement overlay; the close control finishes and saves the line.
+        polylineLengthPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(5), dp(5), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(20, 34, 49))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(0, 190, 170))
+            }
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+        }
+        polylineLengthText = TextView(this).apply {
+            text = "طول: 0.000 m"
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            setPadding(dp(4), dp(2), dp(10), dp(2))
+            textDirection = View.TEXT_DIRECTION_LTR
+        }
+        polylineLengthPanel.addView(polylineLengthText, LinearLayout.LayoutParams(-2, -2))
+        polylineLengthPanel.addView(Button(this).apply {
+            text = "×"
+            textSize = 23f
+            isAllCaps = false
+            minWidth = dp(38)
+            minimumWidth = dp(38)
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            setPadding(0, 0, 0, dp(3))
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(185, 62, 67))
+            contentDescription = "پایان و ذخیره پلی‌لاین"
+            setOnClickListener {
+                if (plot.mode == PlotView.Mode.POLYLINE) {
+                    plot.mode = PlotView.Mode.POINTS
+                    finishLine()
+                } else {
+                    polylineLengthPanel.visibility = View.GONE
+                }
+            }
+        }, LinearLayout.LayoutParams(dp(42), dp(40)))
+        mapContainer.addView(polylineLengthPanel, FrameLayout.LayoutParams(
+            -2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        ).apply {
+            bottomMargin = dp(12)
+        })
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val coordinateRow = LinearLayout(this).apply {
@@ -1977,7 +2025,23 @@ class MainActivity : Activity() {
             plot.setData(points, lines, activeLine, designSurface)
         }
         persistDrawings()
-        status.text = "رأس‌های خط جاری: ${activeLine.size} — برای قطع خط «پایان خط» را بزن."
+        updatePolylineLengthPanel()
+        status.text = if (plot.mode == PlotView.Mode.POLYLINE) {
+            "رأس‌های پلی‌لاین: ${activeLine.size} — برای پایان و ذخیره، ضربدر کادر پایین صفحه را بزن."
+        } else {
+            "رأس‌های خط جاری: ${activeLine.size} — برای پایان خط از ابزار مربوطه استفاده کن."
+        }
+    }
+
+    private fun updatePolylineLengthPanel() {
+        if (!::polylineLengthText.isInitialized) return
+        var totalLength = 0.0
+        for (index in 1 until activeLine.size) {
+            val previous = activeLine[index - 1]
+            val current = activeLine[index]
+            totalLength += hypot(current.e - previous.e, current.n - previous.n)
+        }
+        polylineLengthText.text = "طول: ${String.format(Locale.US, "%.3f", totalLength)} m"
     }
 
     private fun finishLine() {
@@ -1985,6 +2049,7 @@ class MainActivity : Activity() {
         if (activeLine.size >= 2) lines.add(activeLine.toMutableList())
         val count = activeLine.size
         activeLine = mutableListOf()
+        if (::polylineLengthPanel.isInitialized) polylineLengthPanel.visibility = View.GONE
         plot.setData(points, lines, activeLine, designSurface)
         persistDrawings()
         status.text = if (count >= 2) {
@@ -2015,6 +2080,7 @@ class MainActivity : Activity() {
             lines.isNotEmpty() -> lines.removeAt(lines.lastIndex)
         }
         plot.setData(points, lines, activeLine)
+        updatePolylineLengthPanel()
         status.text = "آخرین رأس یا خط برگشت داده شد."
     }
 
