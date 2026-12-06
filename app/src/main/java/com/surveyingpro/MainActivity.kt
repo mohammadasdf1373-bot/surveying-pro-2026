@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.app.AlertDialog
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -99,6 +100,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun showOpenSourceLicense() {
+        try {
+            val licenseText = assets.open("dwg/LIBREDWG-LICENSE").bufferedReader().use { it.readText() }
+            val body = TextView(this).apply {
+                setTextColor(android.graphics.Color.DKGRAY)
+                setPadding(24, 16, 24, 16)
+                text = licenseText
+                textSize = 12f
+            }
+            val scroll = android.widget.ScrollView(this).apply { addView(body) }
+            AlertDialog.Builder(this).setTitle("مجوز LibreDWG — GNU GPL v3")
+                .setView(scroll).setPositiveButton("بستن", null).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "متن مجوز در دسترس نیست: " + error.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun onDwgConverted(file: File) {
         status.text = "DWG با موفقیت تبدیل شد؛ در حال بارگذاری DXF..."
         worker.execute {
@@ -134,6 +152,7 @@ class MainActivity : ComponentActivity() {
         bar.addView(button("باز کردن DWG / DXF") { openFile.launch(arrayOf("*/*")) })
         bar.addView(button("نمایش کامل") { cad.fitDrawing() })
         bar.addView(button("نقشه جدید") { cad.clearDrawing(); status.text = "نقشه خالی است" })
+        bar.addView(button("مجوزها") { showOpenSourceLicense() })
         root.addView(bar, LinearLayout.LayoutParams(-1, -2))
         cad = CadView(this)
         root.addView(cad, LinearLayout.LayoutParams(-1, 0, 1f))
