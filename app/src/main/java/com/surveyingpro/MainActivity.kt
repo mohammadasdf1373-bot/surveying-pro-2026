@@ -51,7 +51,7 @@ data class SurveyPoint(
 data class Vertex(val e: Double, val n: Double, val h: Double = 0.0, val color: Int = Color.rgb(52, 164, 255), val layer: String = "0")
 
 data class DxfText(val text: String, val e: Double, val n: Double, val z: Double, val height: Double, val rotation: Double = 0.0, val widthFactor: Double = 1.0, val horizontalAlign: Int = 0, val verticalAlign: Int = 0, val color: Int = Color.WHITE, val layer: String = "0")
-data class HatchRegion(val boundary: List<Vertex>, val angle: Double, val spacing: Double, val color: Int = Color.rgb(190, 150, 235), val layer: String = "0", val loops: List<List<Vertex>> = listOf(boundary))
+data class HatchRegion(val boundary: List<Vertex>, val angle: Double, val spacing: Double, val color: Int = Color.rgb(190, 150, 235), val layer: String = "0", val loops: List<List<Vertex>> = listOf(boundary), val solid: Boolean = false)
 
 data class AlignGroupSelection(
     val pointIndices: Set<Int>,
@@ -1450,13 +1450,13 @@ class MainActivity : Activity() {
                     }
                     if (hatchLoops.isNotEmpty()) {
                         val scale=hypot(transform.a,transform.b).coerceAtLeast(1e-9)
-                        val angle0=Math.toRadians(value(52) ?: 45.0)
+                        val angle0=Math.toRadians(value(53) ?: value(52) ?: 45.0)
                         val angle=Math.toDegrees(atan2(transform.b*cos(angle0)+transform.d*sin(angle0),transform.a*cos(angle0)+transform.c*sin(angle0)))
                         val spacing=hypot(value(45) ?: 0.0,value(46) ?: 0.0)*(value(41) ?: 1.0)*scale
                         val layerName=entity.data.firstOrNull { it.first==8 }?.second ?: "0"
                         // Keep all outer/inner loops together so EVEN_ODD clipping preserves holes.
                         importedHatches.add(HatchRegion(hatchLoops.first(),angle,spacing.coerceAtLeast(0.05),
-                            Color.rgb(190,150,235),layerName,hatchLoops))
+                            Color.rgb(190,150,235),layerName,hatchLoops,value(70)?.toInt()==1))
                     }
                 }
             }
@@ -1968,7 +1968,7 @@ class MainActivity : Activity() {
                 obj.put("texts",ta)
                 val ha = JSONArray()
                 doc.hatches.forEach { h -> ha.put(JSONObject().apply {
-                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba); val la=JSONArray(); h.loops.forEach { loop -> val l=JSONArray(); loop.forEach { l.put(vertexJson(it)) }; la.put(l) }; put("loops",la); put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer)
+                    val ba=JSONArray(); h.boundary.forEach { ba.put(vertexJson(it)) }; put("boundary",ba); val la=JSONArray(); h.loops.forEach { loop -> val l=JSONArray(); loop.forEach { l.put(vertexJson(it)) }; la.put(l) }; put("loops",la); put("angle",h.angle); put("spacing",h.spacing); put("color",h.color); put("layer",h.layer); put("solid",h.solid)
                 }) }
                 obj.put("hatches",ha)
                 val ds = doc.surface
@@ -2042,7 +2042,7 @@ class MainActivity : Activity() {
                         val l=la.getJSONArray(li); (0 until l.length()).map { readVertex(l.getJSONObject(it)) }
                     }.filter { it.size>=3 } else listOf(boundary)
                     if(boundary.size>=3) doc.hatches.add(HatchRegion(boundary,h.optDouble("angle"),h.optDouble("spacing",1.0),
-                        h.optInt("color",Color.rgb(190,150,235)),h.optString("layer","0"),loops))
+                        h.optInt("color",Color.rgb(190,150,235)),h.optString("layer","0"),loops,h.optBoolean("solid",false)))
                 }
                 val ds = obj.optJSONObject("surface")
                 if (ds != null) doc.surface = DesignSurface(
@@ -3927,6 +3927,13 @@ class PlotView(context: Context) : View(context) {
                 }
                 canvas.save()
                 canvas.clipPath(clip)
+                if (hatch.solid) {
+                    paint.style = Paint.Style.FILL; paint.color = hatch.color; paint.alpha = 70
+                    canvas.drawPath(clip, paint)
+                    paint.alpha = 255; paint.style = Paint.Style.STROKE
+                    canvas.restore()
+                    return@forEach
+                }
                 val allPts = screenLoops.flatten()
                 val a = Math.toRadians(-hatch.angle)
                 val dx = cos(a).toFloat(); val dy = sin(a).toFloat()
