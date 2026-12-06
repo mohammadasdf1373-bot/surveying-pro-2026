@@ -363,8 +363,12 @@ object DxfStreamReader {
             boundaryLoops = loops,
             patternName = fields.firstOrNull { it.first == 2 }?.second ?: if (solid) "SOLID" else "CUSTOM",
             solid = solid,
+            patternAngleRadians = Math.toRadians(value(fields, 52) ?: 0.0),
+            patternScale = (value(fields, 41) ?: 1.0).coerceAtLeast(1e-6),
             patternLines = patternLines,
-            colorArgb = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()?.let { aciColor(it) }
+            colorArgb = fields.firstOrNull { it.first == 420 }?.second?.toLongOrNull()
+                ?.let { (0xFF000000L or (it and 0x00FFFFFFL)).toInt() }
+                ?: fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()?.let { aciColor(it) }
                 ?: 0xFF808080.toInt()
         )
     }
