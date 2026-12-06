@@ -40,6 +40,7 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         var x = x0
         while (x <= x1) { var y = y0; while (y <= y1) { cells.getOrPut(key(x,y)) { ArrayList() }.add(id); y++ }; x++ }
     }
+    @Synchronized fun addAll(batch: Collection<CadEntity>) { batch.forEach { add(it) } }
     @Synchronized fun query(r: WorldRect): List<CadEntity> {
         val found = LinkedHashSet<Int>()
         val x0 = floor(r.minX / cellSize).toLong(); val x1 = floor(r.maxX / cellSize).toLong()
