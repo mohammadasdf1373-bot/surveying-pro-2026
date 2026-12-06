@@ -8,11 +8,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.surveyingpro"
+        applicationId = "com.surveyingpro.test"
         minSdk = 23
         targetSdk = 28
-        versionCode = 19
-        versionName = "0.19"
+        versionCode = 20
+        versionName = "test"
     }
 
     buildTypes {
