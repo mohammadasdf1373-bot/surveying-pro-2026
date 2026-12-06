@@ -1,4 +1,4 @@
-import { LibreDwg } from "./libredwg-wrapper.js";
+import { LibreDwg } from "./lib/libredwg-wrapper.js";
 
 let runtime = null;
 let inputStream = null;
@@ -18,7 +18,7 @@ self.onmessage = async event => {
   try {
     if (message.type === "start") {
       self.postMessage({ type: "progress", message: "راه‌اندازی موتور LibreDWG..." });
-      runtime = await LibreDwg.create(new URL("./", import.meta.url).href);
+      runtime = await LibreDwg.create(new URL("./wasm/", import.meta.url).href);
       inputStream = runtime.FS.open(INPUT_PATH, "w");
       inputPosition = 0;
       self.postMessage({ type: "ready" });
