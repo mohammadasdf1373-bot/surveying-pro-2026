@@ -84,7 +84,7 @@ class DwgWebViewConverter(
         view.destroy()
     }
 
-    private inner class Bridge {
+    inner class Bridge {
         @JavascriptInterface fun inputLength(): Int = inputHandle?.length()?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
 
         @JavascriptInterface fun readInputChunk(offset: Int, requestedLength: Int): String {
