@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.CadView
 import com.surveyingpro.cad.DxfStreamReader
+import com.surveyingpro.cad.engine.HatchRenderer
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.Executors
@@ -84,7 +85,8 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread { status.text = "در حال پردازش DXF... $count عارضه" }
                 }
             }, onHatch = { definition ->
-                runOnUiThread { cad.addHatch(definition) }
+                val segments = try { HatchRenderer.generateSegments(definition) } catch (_: Exception) { emptyList() }
+                runOnUiThread { cad.addHatch(definition, segments) }
             })
             flushBatch()
             runOnUiThread {
