@@ -4,7 +4,16 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
-data class CadEntity(val xy: DoubleArray, val closed: Boolean = false) {
+data class CadEntity(
+    val xy: DoubleArray,
+    val closed: Boolean = false,
+    val layer: String = "0",
+    val colorArgb: Int? = null,
+    val kind: String = "GEOMETRY",
+    val text: String = "",
+    val textHeight: Double = 2.5,
+    val rotationDegrees: Double = 0.0
+) {
     val vertexCount: Int get() = xy.size / 2
     val minX: Double get() = bounds()[0]
     val minY: Double get() = bounds()[1]
