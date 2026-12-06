@@ -11,8 +11,8 @@ android {
         applicationId = "com.surveyingpro"
         minSdk = 23
         targetSdk = 28
-        versionCode = 18
-        versionName = "0.18"
+        versionCode = 20
+        versionName = "0.20"
     }
 
     buildTypes {
