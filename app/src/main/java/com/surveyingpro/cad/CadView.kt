@@ -8,45 +8,39 @@ import android.graphics.Path
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sqrt
+import java.util.Locale
+import kotlin.math.*
 
-/**
- * CAD renderer. Geometry is transformed in Double precision before converting to
- * Canvas floats; this avoids losing detail when zooming into large survey coordinates.
- */
+/** Double-precision CAD viewport with shared DXF, hatch, drawing and measurement geometry. */
 class CadView(context: Context) : View(context) {
+    enum class Tool { PAN, POLYLINE, CIRCLE, ARC, ANGLE, DIMENSION }
+
     private val store = GeometryStore()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(220, 225, 230)
-        style = Paint.Style.STROKE
-        strokeWidth = 1.4f
-    }
+    private val history = ArrayList<CadEntity>()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var centerX = 0.0
     private var centerY = 0.0
     private var scale = 1.0
     private var lastX = 0f
     private var lastY = 0f
+    private var downX = 0f
+    private var downY = 0f
     private var dragging = false
+    private var moved = false
+    private var tool = Tool.PAN
+    private val picks = ArrayList<Pair<Double,Double>>()
+    private val draftPolyline = ArrayList<Pair<Double,Double>>()
     private val layerVisibility = HashMap<String, Boolean>()
 
-    fun availableLayers(): List<String> = store.all().asSequence()
-        .map { it.layer }.filter { it.isNotBlank() }.distinct().sorted().toList()
+    var onToolMessage: ((String) -> Unit)? = null
 
+    fun availableLayers(): List<String> = store.all().asSequence().map { it.layer }
+        .filter { it.isNotBlank() }.distinct().sorted().toList()
     fun isLayerVisible(layer: String): Boolean = layerVisibility[layer] != false
-
-    fun setLayerVisibility(layer: String, visible: Boolean) {
-        layerVisibility[layer] = visible
-        invalidate()
-    }
+    fun setLayerVisibility(layer: String, visible: Boolean) { layerVisibility[layer] = visible; invalidate() }
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            // Keep the world coordinate under the pinch focus fixed.
             val anchorX = screenToWorldX(detector.focusX)
             val anchorY = screenToWorldY(detector.focusY)
             scale = (scale * detector.scaleFactor).coerceIn(1e-10, 1e10)
@@ -57,17 +51,59 @@ class CadView(context: Context) : View(context) {
         }
     })
 
+    fun setTool(next: Tool) {
+        if (tool == Tool.POLYLINE && next != Tool.POLYLINE && draftPolyline.size >= 2) finishPolyline()
+        tool = next
+        picks.clear()
+        if (next != Tool.POLYLINE) draftPolyline.clear()
+        onToolMessage?.invoke(when(next) {
+            Tool.PAN -> "حالت جابه‌جایی نقشه فعال شد."
+            Tool.POLYLINE -> "پلی‌لاین: رأس‌ها را انتخاب کن؛ برای پایان «پایان پلی‌لاین» را بزن."
+            Tool.CIRCLE -> "دایره: ابتدا مرکز و سپس نقطه روی محیط را انتخاب کن."
+            Tool.ARC -> "کمان: مرکز، نقطه شروع و نقطه پایان را انتخاب کن."
+            Tool.ANGLE -> "زاویه: نقطه اول ضلع، رأس زاویه و نقطه دوم ضلع را انتخاب کن."
+            Tool.DIMENSION -> "اندازه‌گیری: دو نقطه را انتخاب کن."
+        })
+        invalidate()
+    }
+
+    fun finishPolyline() {
+        if (draftPolyline.size >= 2) {
+            addEntity(CadEntity(CadGeometryEngine.polyline(draftPolyline), false, "0", Color.rgb(65, 220, 170)))
+            onToolMessage?.invoke("پلی‌لاین با ${draftPolyline.size} رأس ثبت شد.")
+        } else onToolMessage?.invoke("برای ثبت پلی‌لاین حداقل دو رأس لازم است.")
+        draftPolyline.clear()
+        tool = Tool.PAN
+        picks.clear()
+        invalidate()
+    }
+
+    fun undo() {
+        if (tool == Tool.POLYLINE && draftPolyline.isNotEmpty()) {
+            draftPolyline.removeAt(draftPolyline.lastIndex)
+            onToolMessage?.invoke("آخرین رأس پلی‌لاین برگشت داده شد.")
+        } else if (history.isNotEmpty()) {
+            history.removeAt(history.lastIndex)
+            store.replaceAll(history)
+            onToolMessage?.invoke("آخرین عارضه ترسیمی/واردشده حذف شد.")
+        }
+        invalidate()
+    }
+
     fun addEntity(entity: CadEntity) {
+        history.add(entity)
         store.add(entity)
         postInvalidateOnAnimation()
     }
 
     fun clearDrawing() {
+        history.clear()
         store.clear()
         layerVisibility.clear()
-        centerX = 0.0
-        centerY = 0.0
-        scale = 1.0
+        picks.clear()
+        draftPolyline.clear()
+        tool = Tool.PAN
+        centerX = 0.0; centerY = 0.0; scale = 1.0
         invalidate()
     }
 
@@ -75,8 +111,7 @@ class CadView(context: Context) : View(context) {
 
     fun fitDrawing() {
         val target = store.fitTarget() ?: return
-        centerX = target[0]
-        centerY = target[1]
+        centerX = target[0]; centerY = target[1]
         scale = (min(width.toDouble(), height.toDouble()) / (target[2] * 2.4)).coerceIn(1e-10, 1e10)
         invalidate()
     }
@@ -90,163 +125,188 @@ class CadView(context: Context) : View(context) {
         super.onDraw(canvas)
         canvas.drawColor(Color.rgb(17, 21, 27))
         if (width <= 0 || height <= 0) return
-
-        // A tiny world-space margin prevents hairline entities on the viewport edge
-        // from disappearing due to rounding in the spatial-index query.
         val margin = 2.0 / scale
         val halfW = width / 2.0 / scale
         val halfH = height / 2.0 / scale
-        val visible = store.query(
-            WorldRect(centerX - halfW - margin, centerY - halfH - margin,
-                centerX + halfW + margin, centerY + halfH + margin)
-        )
-
+        val visible = store.query(WorldRect(centerX-halfW-margin,centerY-halfH-margin,centerX+halfW+margin,centerY+halfH+margin))
         for (entity in visible) {
             if (!isLayerVisible(entity.layer)) continue
-            paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+            paint.color = entity.colorArgb ?: Color.rgb(220,225,230)
             paint.strokeWidth = 1.4f
             paint.style = Paint.Style.STROKE
-
-            if (entity.vertexCount == 1) {
-                canvas.drawCircle(worldToScreenX(entity.xy[0]), worldToScreenY(entity.xy[1]), 3.0f, paint)
+            if (entity.textContent != null) {
+                paint.style = Paint.Style.FILL
+                paint.textSize = (entity.textHeight * scale).toFloat().coerceIn(9f,72f)
+                canvas.drawText(entity.textContent,worldToScreenX(entity.xy[0]),worldToScreenY(entity.xy[1]),paint)
                 continue
             }
-
-            val boundary = buildScreenPath(entity.xy, entity.closed)
-            if (entity.hatchLoops.isNotEmpty()) {
-                drawHatch(canvas, entity, boundary)
-            } else {
-                canvas.drawPath(boundary, paint)
+            if (entity.vertexCount == 1) {
+                canvas.drawCircle(worldToScreenX(entity.xy[0]),worldToScreenY(entity.xy[1]),3f,paint)
+                continue
             }
+            val path = buildScreenPath(entity.xy,entity.closed)
+            if (entity.hatchLoops.isNotEmpty()) drawHatch(canvas,entity,path) else canvas.drawPath(path,paint)
         }
+        drawDraft(canvas)
     }
 
     private fun buildScreenPath(coords: DoubleArray, closed: Boolean): Path {
-        val path = Path()
-        if (coords.size < 2) return path
-        path.moveTo(worldToScreenX(coords[0]), worldToScreenY(coords[1]))
-        var i = 2
-        while (i + 1 < coords.size) {
-            path.lineTo(worldToScreenX(coords[i]), worldToScreenY(coords[i + 1]))
-            i += 2
-        }
-        if (closed) path.close()
+        val path=Path()
+        if(coords.size<2) return path
+        path.moveTo(worldToScreenX(coords[0]),worldToScreenY(coords[1]))
+        var i=2
+        while(i+1<coords.size) { path.lineTo(worldToScreenX(coords[i]),worldToScreenY(coords[i+1])); i+=2 }
+        if(closed) path.close()
         return path
     }
 
-    private fun drawHatch(canvas: Canvas, entity: CadEntity, outerBoundary: Path) {
-        val fillPath = Path()
-        fillPath.fillType = Path.FillType.EVEN_ODD
-        val loops = entity.hatchLoops
-        for (loop in loops) {
-            if (loop.size >= 6) fillPath.addPath(buildScreenPath(loop, true))
-        }
-
-        if (entity.hatchSolid) {
-            paint.style = Paint.Style.FILL
-            canvas.drawPath(fillPath, paint)
-        } else {
-            drawPatternLines(canvas, entity)
-        }
-        // Always draw the hatch boundary above its fill/pattern.
-        paint.style = Paint.Style.STROKE
-        canvas.drawPath(outerBoundary, paint)
+    private fun drawHatch(canvas: Canvas, entity: CadEntity, boundary: Path) {
+        val fill=Path().apply { fillType=Path.FillType.EVEN_ODD }
+        entity.hatchLoops.forEach { if(it.size>=6) fill.addPath(buildScreenPath(it,true)) }
+        if(entity.hatchSolid) {
+            paint.style=Paint.Style.FILL
+            canvas.drawPath(fill,paint)
+        } else drawPatternLines(canvas,entity)
+        paint.style=Paint.Style.STROKE
+        canvas.drawPath(boundary,paint)
     }
 
-    /**
-     * Draws parallel hatch lines clipped to polygon loops using even/odd edge
-     * intersections. This handles the common single- and multi-loop DXF hatch case.
-     */
+    /** Pattern lines are clipped by even/odd intersections across every outer and inner loop. */
     private fun drawPatternLines(canvas: Canvas, entity: CadEntity) {
-        val loops = entity.hatchLoops.filter { it.size >= 6 }
-        if (loops.isEmpty()) return
-        val angle = Math.toRadians(entity.hatchAngleDegrees)
-        val dx = kotlin.math.cos(angle)
-        val dy = kotlin.math.sin(angle)
-        val nx = -dy
-        val ny = dx
-        var minProjection = Double.POSITIVE_INFINITY
-        var maxProjection = Double.NEGATIVE_INFINITY
-        for (loop in loops) {
-            var i = 0
-            while (i + 1 < loop.size) {
-                val projection = loop[i] * nx + loop[i + 1] * ny
-                minProjection = min(minProjection, projection)
-                maxProjection = max(maxProjection, projection)
-                i += 2
-            }
+        val loops=entity.hatchLoops.filter { it.size>=6 }
+        if(loops.isEmpty()) return
+        val angle=Math.toRadians(entity.hatchAngleDegrees)
+        val dx=cos(angle); val dy=sin(angle); val nx=-dy; val ny=dx
+        var minP=Double.POSITIVE_INFINITY; var maxP=Double.NEGATIVE_INFINITY
+        loops.forEach { loop ->
+            var i=0
+            while(i+1<loop.size) { val p=loop[i]*nx+loop[i+1]*ny; minP=min(minP,p); maxP=max(maxP,p); i+=2 }
         }
-        val spacing = entity.hatchSpacing.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-        val first = floor(minProjection / spacing) * spacing
-        val lineCount = ceil((maxProjection - first) / spacing).toInt().coerceIn(0, 20000)
-        val points = ArrayList<Double>()
-        val intersections = ArrayList<Double>()
-        paint.style = Paint.Style.STROKE
-        for (lineIndex in 0..lineCount) {
-            val projection = first + lineIndex * spacing
-            intersections.clear()
-            for (loop in loops) {
-                var i = 0
-                var j = loop.size - 2
-                while (i < loop.size) {
-                    val x1 = loop[j]
-                    val y1 = loop[j + 1]
-                    val x2 = loop[i]
-                    val y2 = loop[i + 1]
-                    val p1 = x1 * nx + y1 * ny
-                    val p2 = x2 * nx + y2 * ny
-                    if ((p1 <= projection && p2 > projection) || (p2 <= projection && p1 > projection)) {
-                        val t = (projection - p1) / (p2 - p1)
-                        intersections.add((x1 + t * (x2 - x1)) * dx + (y1 + t * (y2 - y1)) * dy)
+        val spacing=entity.hatchSpacing.takeIf { it.isFinite() && it>0.0 } ?: 1.0
+        val first=floor(minP/spacing)*spacing
+        val count=ceil((maxP-first)/spacing).toInt().coerceIn(0,20000)
+        val hits=ArrayList<Double>()
+        paint.style=Paint.Style.STROKE
+        for(line in 0..count) {
+            val projection=first+line*spacing
+            hits.clear()
+            for(loop in loops) {
+                var i=0; var j=loop.size-2
+                while(i<loop.size) {
+                    val x1=loop[j]; val y1=loop[j+1]; val x2=loop[i]; val y2=loop[i+1]
+                    val p1=x1*nx+y1*ny; val p2=x2*nx+y2*ny
+                    if((p1<=projection && p2>projection)||(p2<=projection && p1>projection)) {
+                        val t=(projection-p1)/(p2-p1)
+                        hits.add((x1+t*(x2-x1))*dx+(y1+t*(y2-y1))*dy)
                     }
-                    j = i
-                    i += 2
+                    j=i; i+=2
                 }
             }
-            intersections.sort()
-            var k = 0
-            while (k + 1 < intersections.size) {
-                val a = intersections[k]
-                val b = intersections[k + 1]
-                val x1 = dx * a + nx * projection
-                val y1 = dy * a + ny * projection
-                val x2 = dx * b + nx * projection
-                val y2 = dy * b + ny * projection
-                canvas.drawLine(worldToScreenX(x1), worldToScreenY(y1),
-                    worldToScreenX(x2), worldToScreenY(y2), paint)
-                k += 2
+            hits.sort()
+            var k=0
+            while(k+1<hits.size) {
+                val a=hits[k]; val b=hits[k+1]
+                canvas.drawLine(worldToScreenX(dx*a+nx*projection),worldToScreenY(dy*a+ny*projection),
+                    worldToScreenX(dx*b+nx*projection),worldToScreenY(dy*b+ny*projection),paint)
+                k+=2
             }
         }
+    }
+
+    private fun drawDraft(canvas: Canvas) {
+        paint.style=Paint.Style.STROKE
+        paint.strokeWidth=2f
+        paint.color=Color.rgb(0,220,190)
+        if(draftPolyline.isNotEmpty()) {
+            val path=Path()
+            draftPolyline.forEachIndexed { i,p -> if(i==0) path.moveTo(worldToScreenX(p.first),worldToScreenY(p.second)) else path.lineTo(worldToScreenX(p.first),worldToScreenY(p.second)) }
+            canvas.drawPath(path,paint)
+            draftPolyline.forEach { canvas.drawCircle(worldToScreenX(it.first),worldToScreenY(it.second),4f,paint) }
+        }
+        picks.forEach { canvas.drawCircle(worldToScreenX(it.first),worldToScreenY(it.second),5f,paint) }
+    }
+
+    private fun worldTap(x: Float,y: Float) {
+        val point=screenToWorldX(x) to screenToWorldY(y)
+        when(tool) {
+            Tool.PAN -> Unit
+            Tool.POLYLINE -> { draftPolyline.add(point); onToolMessage?.invoke("رأس ${draftPolyline.size} ثبت شد."); invalidate() }
+            Tool.CIRCLE -> {
+                picks.add(point)
+                if(picks.size==2) {
+                    val radius=CadGeometryEngine.distance(picks[0],picks[1])
+                    if(radius>1e-9) addEntity(CadEntity(CadGeometryEngine.circle(picks[0].first,picks[0].second,radius),true,"0",Color.CYAN))
+                    onToolMessage?.invoke("دایره ثبت شد؛ شعاع ${String.format(Locale.US,"%.3f",radius)}")
+                    picks.clear(); tool=Tool.PAN
+                }
+            }
+            Tool.ARC -> {
+                picks.add(point)
+                if(picks.size==3) {
+                    val center=picks[0]; val start=picks[1]; val end=picks[2]
+                    val radius=CadGeometryEngine.distance(center,start)
+                    val a1=Math.toDegrees(atan2(start.second-center.second,start.first-center.first))
+                    val a2=Math.toDegrees(atan2(end.second-center.second,end.first-center.first))
+                    if(radius>1e-9) addEntity(CadEntity(CadGeometryEngine.arc(center.first,center.second,radius,a1,a2,true),false,"0",Color.rgb(255,190,75)))
+                    onToolMessage?.invoke("کمان ثبت شد.")
+                    picks.clear(); tool=Tool.PAN
+                }
+            }
+            Tool.ANGLE -> {
+                picks.add(point)
+                if(picks.size==3) {
+                    val value=CadGeometryEngine.angleDegrees(picks[0],picks[1],picks[2])
+                    if(value.isFinite()) {
+                        val arc=CadGeometryEngine.angleArc(picks[1],picks[0],picks[2],max(CadGeometryEngine.distance(picks[1],picks[0]),CadGeometryEngine.distance(picks[1],picks[2]))*0.22)
+                        addEntity(CadEntity(arc,false,"0",Color.YELLOW))
+                        val mid=arc.size/4
+                        addEntity(CadEntity(doubleArrayOf(arc[mid],arc[mid+1]),false,"0",Color.YELLOW,textContent=String.format(Locale.US,"%.3f°",value),textHeight=0.8))
+                        onToolMessage?.invoke("زاویه اندازه‌گیری‌شده: ${String.format(Locale.US,"%.3f",value)} درجه")
+                    }
+                    picks.clear(); tool=Tool.PAN
+                }
+            }
+            Tool.DIMENSION -> {
+                picks.add(point)
+                if(picks.size==2) {
+                    val a=picks[0]; val b=picks[1]; val d=CadGeometryEngine.distance(a,b)
+                    addEntity(CadEntity(CadGeometryEngine.polyline(listOf(a,b)),false,"0",Color.rgb(255,205,80)))
+                    addEntity(CadEntity(doubleArrayOf((a.first+b.first)/2,(a.second+b.second)/2),false,"0",Color.WHITE,
+                        textContent=String.format(Locale.US,"%.3f m",d),textHeight=0.8))
+                    onToolMessage?.invoke("فاصله: ${String.format(Locale.US,"%.3f",d)}")
+                    picks.clear(); tool=Tool.PAN
+                }
+            }
+        }
+        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
-        when (event.actionMasked) {
+        when(event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lastX = event.x
-                lastY = event.y
-                dragging = true
+                lastX=event.x; lastY=event.y; downX=event.x; downY=event.y
+                dragging=true; moved=false
             }
-            MotionEvent.ACTION_MOVE -> if (dragging && !scaleDetector.isInProgress && event.pointerCount == 1) {
-                val dx = event.x - lastX
-                val dy = event.y - lastY
-                centerX -= dx / scale
-                centerY += dy / scale
-                lastX = event.x
-                lastY = event.y
+            MotionEvent.ACTION_POINTER_DOWN -> { dragging=false; moved=true }
+            MotionEvent.ACTION_MOVE -> if(dragging && !scaleDetector.isInProgress && event.pointerCount==1) {
+                val dx=event.x-lastX; val dy=event.y-lastY
+                if(abs(event.x-downX)>8f || abs(event.y-downY)>8f) moved=true
+                if(tool==Tool.PAN) {
+                    centerX-=dx/scale; centerY+=dy/scale
+                }
+                lastX=event.x; lastY=event.y
                 invalidate()
             }
-            MotionEvent.ACTION_POINTER_DOWN -> dragging = false
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                dragging = false
+            MotionEvent.ACTION_UP -> {
+                if(dragging && !moved && !scaleDetector.isInProgress && event.pointerCount==1) worldTap(event.x,event.y)
+                dragging=false
                 performClick()
             }
+            MotionEvent.ACTION_CANCEL -> { dragging=false; moved=true }
         }
         return true
     }
 
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
-    }
+    override fun performClick(): Boolean { super.performClick(); return true }
 }
