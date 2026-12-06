@@ -379,7 +379,7 @@ object DxfStreamReader {
 
     private fun cleanMText(text: String): String = text
         .replace("\\P", "\n").replace("\\~", " ")
-        .replace(Regex("\\{[^}]*}"), "")
+        .replace(Regex("\\{[^}]*\\}"), "")
 
     private fun aciColor(index: Int): Int {
         val colors = intArrayOf(
