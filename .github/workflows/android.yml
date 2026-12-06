@@ -28,6 +28,7 @@ jobs:
           mkdir -p /tmp/libredwg-package app/src/main/assets/dwg
           cd /tmp/libredwg-package
           npm pack @mlightcad/libredwg-web@0.7.9
+          echo '840bb79cf8ba5599fd2f6e1077eb82e2fb942162  mlightcad-libredwg-web-0.7.9.tgz' | sha1sum -c -
           tar -xzf mlightcad-libredwg-web-0.7.9.tgz
           test -s package/wasm/libredwg-web.js
           test -s package/wasm/libredwg-web.wasm
