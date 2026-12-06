@@ -409,6 +409,10 @@ class MainActivity : Activity() {
         // CAD tools operate on the same production PlotView as survey tools.
         // There is deliberately no separate CAD demo canvas or duplicate document.
         category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
+            "محیط CAD جدید (test)" to {
+                startActivity(Intent(this, CadEngineDemoActivity::class.java))
+                status.text = "محیط آزمایشی CAD باز شد؛ ابزارهای هندسی و اندازه‌گیری در آن قرار دارند."
+            },
             "ورود فایل DXF" to { openDxf() },
             "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
             "انتخاب کادری عوارض" to {
