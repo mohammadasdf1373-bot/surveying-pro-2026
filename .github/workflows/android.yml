@@ -25,6 +25,8 @@ jobs:
           test -d "$ANDROID_HOME/platforms"
           ls "$ANDROID_HOME/platforms"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+      - name: Run unit tests
+        run: gradle --no-daemon testDebugUnitTest
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
