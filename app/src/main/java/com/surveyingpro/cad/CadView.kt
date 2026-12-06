@@ -40,7 +40,10 @@ class CadView(context: Context) : View(context) {
     fun addEntities(batch: Collection<CadEntity>){ if(batch.isNotEmpty()){ store.addAll(batch); postInvalidateOnAnimation() } }
     /** Call from a background worker for complex patterned hatches. */
     fun addHatch(definition: HatchDefinition){
-        val segments = HatchRenderer.generateSegments(definition)
+        addHatch(definition, HatchRenderer.generateSegments(definition))
+    }
+    /** Accept precomputed pattern geometry so large hatches never block the UI thread. */
+    fun addHatch(definition: HatchDefinition, segments: List<HatchSegment>){
         synchronized(hatches){ hatches.add(HatchDrawItem(definition, segments)) }
         postInvalidateOnAnimation()
     }
