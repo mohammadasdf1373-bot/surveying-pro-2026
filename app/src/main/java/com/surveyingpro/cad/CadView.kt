@@ -8,11 +8,17 @@ import android.graphics.Path
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import com.surveyingpro.cad.engine.HatchDefinition
+import com.surveyingpro.cad.engine.HatchRenderer
+import com.surveyingpro.cad.engine.HatchSegment
+import com.surveyingpro.cad.engine.Vec2
 import kotlin.math.max
 import kotlin.math.min
 
 class CadView(context: Context) : View(context) {
     private val store = GeometryStore()
+    private data class HatchDrawItem(val definition: HatchDefinition, val segments: List<HatchSegment>)
+    private val hatches = ArrayList<HatchDrawItem>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(220,225,230); style=Paint.Style.STROKE; strokeWidth=1.4f }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(42,49,58); strokeWidth=1f }
     private var centerX=0.0; private var centerY=0.0; private var scale=1.0
@@ -28,7 +34,14 @@ class CadView(context: Context) : View(context) {
         }
     })
     fun addEntity(e:CadEntity){ store.add(e); postInvalidateOnAnimation() }
-    fun clearDrawing(){ store.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
+    fun addEntities(batch: Collection<CadEntity>){ if(batch.isNotEmpty()){ store.addAll(batch); postInvalidateOnAnimation() } }
+    /** Call from a background worker for complex patterned hatches. */
+    fun addHatch(definition: HatchDefinition){
+        val segments = HatchRenderer.generateSegments(definition)
+        synchronized(hatches){ hatches.add(HatchDrawItem(definition, segments)) }
+        postInvalidateOnAnimation()
+    }
+    fun clearDrawing(){ store.clear(); synchronized(hatches){hatches.clear()}; centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
     fun entityCount()=store.size()
     fun fitDrawing() {
         val all=store.all(); if(all.isEmpty()) return
@@ -51,6 +64,25 @@ class CadView(context: Context) : View(context) {
         val visible=store.query(WorldRect(centerX-halfW,centerY-halfH,centerX+halfW,centerY+halfH))
         c.save(); c.translate(width/2f,height/2f); c.scale(scale.toFloat(),-scale.toFloat()); c.translate(-centerX.toFloat(),-centerY.toFloat())
         paint.strokeWidth=(1.4/scale).toFloat().coerceIn(.00001f,10000f)
+        val hatchSnapshot = synchronized(hatches){ hatches.toList() }
+        for(item in hatchSnapshot){
+            val hatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=item.definition.colorArgb; style=Paint.Style.FILL }
+            if(item.definition.solid){
+                val hatchPath=Path().apply { fillType=Path.FillType.EVEN_ODD }
+                item.definition.boundaryLoops.forEach { loop ->
+                    if(loop.vertices.isNotEmpty()){
+                        hatchPath.moveTo(loop.vertices[0].x.toFloat(),loop.vertices[0].y.toFloat())
+                        loop.vertices.drop(1).forEach { hatchPath.lineTo(it.x.toFloat(),it.y.toFloat()) }
+                        hatchPath.close()
+                    }
+                }
+                c.drawPath(hatchPath,hatchPaint)
+            } else {
+                hatchPaint.style=Paint.Style.STROKE
+                hatchPaint.strokeWidth=(1.0/scale).toFloat().coerceIn(.00001f,10000f)
+                item.segments.forEach { seg -> c.drawLine(seg.start.x.toFloat(),seg.start.y.toFloat(),seg.end.x.toFloat(),seg.end.y.toFloat(),hatchPaint) }
+            }
+        }
         for(e in visible){
             if(e.vertexCount==1){ c.drawCircle(e.xy[0].toFloat(),e.xy[1].toFloat(),(3.0/scale).toFloat(),paint); continue }
             val path=Path(); path.moveTo(e.xy[0].toFloat(),e.xy[1].toFloat())
