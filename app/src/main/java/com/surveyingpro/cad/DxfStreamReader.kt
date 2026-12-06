@@ -138,28 +138,37 @@ object DxfStreamReader {
                 return CadEntity(doubleArrayOf(x, y), false, layer, color)
             }
             "LWPOLYLINE" -> {
-                val points = ArrayList<Pair<Double, Double>>()
+                // Group 42 belongs to the preceding vertex and describes its bulge.
+                val vertices = ArrayList<Triple<Double, Double, Double>>()
                 var pendingX: Double? = null
+                var pendingY: Double? = null
+                var pendingBulge = 0.0
+                fun commitVertex() {
+                    val x = pendingX; val y = pendingY
+                    if (x != null && y != null && x.isFinite() && y.isFinite()) vertices.add(Triple(x, y, pendingBulge))
+                    pendingX = null; pendingY = null; pendingBulge = 0.0
+                }
                 for ((code, value) in fields) {
-                    if (code == 10) pendingX = value.toDoubleOrNull()?.takeIf { it.isFinite() }
-                    if (code == 20 && pendingX != null) {
-                        val y = value.toDoubleOrNull()?.takeIf { it.isFinite() }
-                        if (y != null) points.add(pendingX!! to y)
-                        pendingX = null
+                    when (code) {
+                        10 -> { if (pendingX != null || pendingY != null) commitVertex(); pendingX = value.toDoubleOrNull()?.takeIf { it.isFinite() } }
+                        20 -> pendingY = value.toDoubleOrNull()?.takeIf { it.isFinite() }
+                        42 -> pendingBulge = value.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
                     }
                 }
-                if (points.size < 2) return null
+                commitVertex()
+                if (vertices.size < 2) return null
+                val closed = ((number(70)?.toInt() ?: 0) and 1) != 0
+                val sampled = CadGeometryEngine.polylineWithBulges(vertices, closed)
                 val elevation = number(38) ?: 0.0
                 val normalX = number(210) ?: 0.0
                 val normalY = number(220) ?: 0.0
                 val normalZ = number(230) ?: 1.0
-                val xy = DoubleArray(points.size * 2)
-                points.forEachIndexed { index, p ->
-                    val wcs = ocsToWcs(p.first, p.second, elevation, normalX, normalY, normalZ)
-                    xy[index * 2] = wcs.first
-                    xy[index * 2 + 1] = wcs.second
+                val xy = DoubleArray(sampled.size)
+                var i = 0
+                while (i + 1 < sampled.size) {
+                    val wcs = ocsToWcs(sampled[i], sampled[i + 1], elevation, normalX, normalY, normalZ)
+                    xy[i] = wcs.first; xy[i + 1] = wcs.second; i += 2
                 }
-                val closed = ((number(70)?.toInt() ?: 0) and 1) != 0
                 return CadEntity(xy, closed, layer, color)
             }
             "CIRCLE" -> {
