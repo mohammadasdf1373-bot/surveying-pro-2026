@@ -163,7 +163,7 @@ class DxfStreamReaderTest {
             40
             3
             1
-            First\PSecond
+            {\fArial|b1;First}\PSecond
         """)
         assertEquals(2, result.size)
         assertEquals("NOTES", result[0].layer)
