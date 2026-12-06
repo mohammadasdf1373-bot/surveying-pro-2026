@@ -15,7 +15,7 @@
         android:allowBackup="true"
         android:largeHeap="true"
         android:hardwareAccelerated="true"
-        android:label="Surveying Pro"
+        android:label="Surveying Pro TEST"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
