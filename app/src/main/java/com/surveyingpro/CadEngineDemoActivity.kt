@@ -62,6 +62,7 @@ class CadEngineDemoActivity : Activity() {
 
         cadView = CadView(this)
         cadView.onToolMessage = { message -> runOnUiThread { info.text = message } }
+        info.text = "موتور CAD جدید فعال | ترسیم‌های آزمایشی با رنگ قرمز نمایش داده می‌شوند."
         root.addView(cadView, LinearLayout.LayoutParams(-1, 0, 1f))
 
         fun tool(label: String, action: () -> Unit) {
@@ -80,7 +81,10 @@ class CadEngineDemoActivity : Activity() {
         tool("انتخاب/جابجایی") { cadView.setTool(CadView.Tool.PAN) }
         tool("پلی‌لاین") { cadView.setTool(CadView.Tool.POLYLINE) }
         tool("پایان پلی‌لاین") { cadView.finishPolyline() }
+        tool("خط") { cadView.setTool(CadView.Tool.LINE) }
         tool("دایره") { cadView.setTool(CadView.Tool.CIRCLE) }
+        tool("مساحت") { cadView.setTool(CadView.Tool.AREA) }
+        tool("ثبت مساحت") { cadView.finishArea() }
         tool("کمان") { cadView.setTool(CadView.Tool.ARC) }
         tool("اندازه زاویه") { cadView.setTool(CadView.Tool.ANGLE) }
         tool("فاصله") { cadView.setTool(CadView.Tool.DIMENSION) }
