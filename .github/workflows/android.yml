@@ -33,7 +33,7 @@ jobs:
           test -s package/wasm/libredwg-web.wasm
           cp package/wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/"
           cp package/wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/"
-          cp package/LICENSE "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
+          cp "$GITHUB_WORKSPACE/COPYING" "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
       - name: Verify Android SDK
         run: |
           test -d "$ANDROID_HOME/platforms"
