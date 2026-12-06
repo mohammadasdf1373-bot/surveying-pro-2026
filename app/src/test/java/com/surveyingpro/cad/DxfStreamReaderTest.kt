@@ -199,7 +199,7 @@ class DxfStreamReaderTest {
         assertEquals(1, result.size)
         assertEquals("DIMENSION", result.single().kind)
         assertEquals("10.000", result.single().text)
-        assertEquals(6.0, result.single().xy[5], 1e-8)
+        assertEquals(6.0, result.single().xy[9], 1e-8)
     }
 
     @Test fun readsPolylineHatchBoundary() {
