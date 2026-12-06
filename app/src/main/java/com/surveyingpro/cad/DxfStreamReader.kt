@@ -360,7 +360,7 @@ object DxfStreamReader {
                         4 -> {
                             fun coordinatePairs(xCode:Int,yCode:Int):List<Pair<Double,Double>> {
                                 val xs=edgeData.filter { it.first==xCode }.mapNotNull { it.second.toDoubleOrNull()?.takeIf { it.isFinite() } }
-                                val ys=edgeData.filter { it.first==yCode }.mapNotNull { it.second.toDoubleOrNull()?.takeIf(Double::isFinite) }
+                                val ys=edgeData.filter { it.first==yCode }.mapNotNull { it.second.toDoubleOrNull()?.takeIf { it.isFinite() } }
                                 return xs.zip(ys)
                             }
                             val fit=coordinatePairs(11,21)
@@ -384,7 +384,6 @@ object DxfStreamReader {
                         if(wcs.size>=6) loops.add(wcs)
                     }
                 }
-            }
             }
 
             if (loop.size >= 3) {
