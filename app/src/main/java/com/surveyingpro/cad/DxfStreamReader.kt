@@ -25,6 +25,7 @@ object DxfStreamReader {
     ) {
         val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII), 64 * 1024)
         val blocks = HashMap<String, MutableList<CadEntity>>()
+        val layerColors = HashMap<String, Int>()
         var section = ""
         var activeBlock: String? = null
         var type = ""
@@ -35,7 +36,13 @@ object DxfStreamReader {
         var entityCount = 0
 
         fun layerOf(f: List<Pair<Int, String>>) = f.firstOrNull { it.first == 8 }?.second ?: "0"
-        fun colorOf(f: List<Pair<Int, String>>) = f.firstOrNull { it.first == 62 }?.second?.toIntOrNull()?.let { aciColor(it) }
+        fun colorOf(f: List<Pair<Int, String>>): Int? {
+            val trueColor = f.firstOrNull { it.first == 420 }?.second?.toLongOrNull()
+            if (trueColor != null) return (0xFF000000L or (trueColor and 0x00FFFFFFL)).toInt()
+            val index = f.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
+            return if (index == null || index == 256 || index == 0) layerColors[layerOf(f)]
+                else aciColor(index)
+        }
 
         fun emit(entity: CadEntity?) {
             if (entity == null) return
@@ -75,6 +82,16 @@ object DxfStreamReader {
                         ?: record.firstOrNull { it.first == 3 }?.second
                 }
                 "ENDBLK" -> activeBlock = null
+                "LAYER" -> {
+                    val name = record.firstOrNull { it.first == 2 }?.second
+                    if (name != null) {
+                        val rgb = record.firstOrNull { it.first == 420 }?.second?.toLongOrNull()
+                        val index = record.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
+                        val color = if (rgb != null) (0xFF000000L or (rgb and 0x00FFFFFFL)).toInt()
+                            else index?.let { aciColor(it) }
+                        if (color != null) layerColors[name] = color
+                    }
+                }
                 "HATCH" -> decodeHatch(record)?.let(onHatch)
                 "INSERT" -> {
                     val name = record.firstOrNull { it.first == 2 }?.second ?: return
@@ -180,6 +197,33 @@ object DxfStreamReader {
             val xy = DoubleArray(vertices.size * 2)
             vertices.forEachIndexed { i, p -> xy[i * 2] = p.first; xy[i * 2 + 1] = p.second }
             return CadEntity(xy, (flag() and 1) == 1 && vertices.size >= 3, layer, color, type)
+        }
+        if (type == "ELLIPSE") {
+            val cx = v(10) ?: return null; val cy = v(20) ?: return null
+            val ax = v(11) ?: return null; val ay = v(21) ?: return null
+            val ratio = (v(40) ?: return null).coerceIn(1e-6, 1.0)
+            val start = v(41) ?: 0.0
+            val end = v(42) ?: (2.0 * PI)
+            var sweep = end - start
+            if (sweep <= 0.0) sweep += 2.0 * PI
+            val steps = ((sweep * kotlin.math.hypot(ax, ay) / 4.0).toInt()).coerceIn(16, 512)
+            val xy = DoubleArray((steps + 1) * 2)
+            for (i in 0..steps) {
+                val t = start + sweep * i / steps
+                xy[i * 2] = cx + ax * cos(t) - ay * ratio * sin(t)
+                xy[i * 2 + 1] = cy + ay * cos(t) + ax * ratio * sin(t)
+            }
+            return CadEntity(xy, false, layer, color, type)
+        }
+        if (type == "3DFACE" || type == "SOLID" || type == "TRACE") {
+            val coords = ArrayList<Double>()
+            for (code in listOf(10, 11, 12, 13)) {
+                val x = v(code) ?: continue
+                val y = v(code + 10) ?: continue
+                coords += x; coords += y
+            }
+            if (coords.size < 6) return null
+            return CadEntity(coords.toDoubleArray(), true, layer, color, type)
         }
         if (type == "CIRCLE" || type == "ARC") {
             val cx = v(10) ?: return null; val cy = v(20) ?: return null
