@@ -12,6 +12,42 @@ object CadGeometryEngine {
         }
     }
 
+    /** Expand DXF LWPOLYLINE bulge values into sampled circular segments. */
+    fun polylineWithBulges(vertices: List<Triple<Double, Double, Double>>, closed: Boolean = false, maxStepDegrees: Double = 4.0): DoubleArray {
+        val pts = vertices.filter { it.first.isFinite() && it.second.isFinite() && it.third.isFinite() }
+        if (pts.size < 2) return polyline(pts.map { it.first to it.second }, closed)
+        val out = ArrayList<Pair<Double, Double>>()
+        val segmentCount = if (closed) pts.size else pts.size - 1
+        val maxStep = maxStepDegrees.coerceIn(0.25, 30.0)
+        for (i in 0 until segmentCount) {
+            val a = pts[i]
+            val b = pts[(i + 1) % pts.size]
+            if (out.isEmpty()) out.add(a.first to a.second)
+            val bulge = a.third
+            val dx = b.first - a.first
+            val dy = b.second - a.second
+            val chord = hypot(dx, dy)
+            if (abs(bulge) > 1e-12 && chord > 1e-12) {
+                val sweep = 4.0 * atan(bulge)
+                val offset = chord * (1.0 - bulge * bulge) / (4.0 * bulge)
+                val cx = (a.first + b.first) / 2.0 - dy / chord * offset
+                val cy = (a.second + b.second) / 2.0 + dx / chord * offset
+                val radius = hypot(a.first - cx, a.second - cy)
+                val start = atan2(a.second - cy, a.first - cx)
+                val steps = ceil(abs(Math.toDegrees(sweep)) / maxStep).toInt().coerceIn(1, 4096)
+                for (step in 1..steps) {
+                    val angle = start + sweep * step / steps
+                    val point = (cx + radius * cos(angle)) to (cy + radius * sin(angle))
+                    if (step < steps || !closed || i < segmentCount - 1) out.add(point)
+                }
+            } else if (!closed || i < segmentCount - 1) {
+                out.add(b.first to b.second)
+            }
+        }
+        if (!closed && out.lastOrNull() != (pts.last().first to pts.last().second)) out.add(pts.last().first to pts.last().second)
+        return polyline(out, closed)
+    }
+
     fun circle(cx: Double, cy: Double, radius: Double, segments: Int = 96): DoubleArray {
         require(cx.isFinite() && cy.isFinite() && radius.isFinite() && radius > 0.0)
         val count = segments.coerceIn(12, 4096)
