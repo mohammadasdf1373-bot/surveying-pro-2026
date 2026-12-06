@@ -1,19 +1,16 @@
-import createModule from "./libredwg-web.js";
+import { createModule } from "./libredwg-web.js";
 
 let runtime = null;
 let inputStream = null;
 let inputPosition = 0;
 const INPUT_PATH = "/tmp/surveying-pro-input.dwg";
-const OUTPUT_PATH = "/tmp/surveying-pro-output.dxf";
 const CHUNK_SIZE = 512 * 1024;
 
 function cleanup() {
   if (!runtime) return;
   try { if (inputStream) runtime.FS.close(inputStream); } catch (_) {}
   inputStream = null;
-  for (const path of [INPUT_PATH, OUTPUT_PATH]) {
-    try { runtime.FS.unlink(path); } catch (_) {}
-  }
+  try { runtime.FS.unlink(INPUT_PATH); } catch (_) {}
 }
 
 self.onmessage = async event => {
@@ -43,24 +40,25 @@ self.onmessage = async event => {
       runtime.FS.close(inputStream);
       inputStream = null;
       self.postMessage({ type: "progress", message: "در حال تبدیل DWG به DXF..." });
-      const errorCode = runtime.dwg_write_dxf(INPUT_PATH, OUTPUT_PATH);
-      if (errorCode !== 0) throw new Error("LibreDWG error code: " + errorCode);
-      const outputSize = runtime.FS.stat(OUTPUT_PATH).size;
-      if (!outputSize) throw new Error("خروجی DXF خالی است");
-      self.postMessage({ type: "output-start", size: outputSize });
-      const output = runtime.FS.open(OUTPUT_PATH, "r");
-      let position = 0;
-      while (position < outputSize) {
-        const count = Math.min(CHUNK_SIZE, outputSize - position);
-        const buffer = new Uint8Array(count);
-        const read = runtime.FS.read(output, buffer, 0, count, position);
-        if (read <= 0) break;
-        position += read;
-        const chunk = buffer.slice(0, read);
-        self.postMessage({ type: "output-chunk", buffer: chunk.buffer }, [chunk.buffer]);
-        self.postMessage({ type: "progress", message: "انتقال خروجی: " + Math.round(position * 100 / outputSize) + "%" });
+
+      // The public API accepts the complete byte buffer and returns DXF bytes;
+      // it does not accept filesystem paths.
+      const dwgBytes = runtime.FS.readFile(INPUT_PATH);
+      const dxfBytes = runtime.dwg_write_dxf(dwgBytes);
+      if (!dxfBytes || dxfBytes.length === 0) {
+        throw new Error("LibreDWG نتوانست فایل DWG را به DXF تبدیل کند");
       }
-      runtime.FS.close(output);
+
+      self.postMessage({ type: "output-start", size: dxfBytes.length });
+      for (let position = 0; position < dxfBytes.length; position += CHUNK_SIZE) {
+        const chunk = dxfBytes.slice(position, Math.min(position + CHUNK_SIZE, dxfBytes.length));
+        self.postMessage({ type: "output-chunk", buffer: chunk.buffer }, [chunk.buffer]);
+        self.postMessage({
+          type: "progress",
+          message: "انتقال خروجی: " + Math.round((position + chunk.length) * 100 / dxfBytes.length) + "%"
+        });
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
       self.postMessage({ type: "output-finish" });
       cleanup();
     }
