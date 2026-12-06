@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread { status.text = "در حال پردازش DXF... $count عارضه" }
                 }
             }, onHatch = { definition ->
+                count++
                 val segments = try { HatchRenderer.generateSegments(definition) } catch (_: Exception) { emptyList() }
                 runOnUiThread { cad.addHatch(definition, segments) }
             })
