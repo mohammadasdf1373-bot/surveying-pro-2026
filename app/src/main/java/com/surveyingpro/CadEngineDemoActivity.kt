@@ -61,6 +61,7 @@ class CadEngineDemoActivity : Activity() {
         root.addView(info, LinearLayout.LayoutParams(-1, -2))
 
         cadView = CadView(this)
+        cadView.onToolMessage = { message -> runOnUiThread { info.text = message } }
         root.addView(cadView, LinearLayout.LayoutParams(-1, 0, 1f))
 
         fun tool(label: String, action: () -> Unit) {
@@ -76,6 +77,14 @@ class CadEngineDemoActivity : Activity() {
             })
         }
 
+        tool("انتخاب/جابجایی") { cadView.setTool(CadView.Tool.PAN) }
+        tool("پلی‌لاین") { cadView.setTool(CadView.Tool.POLYLINE) }
+        tool("پایان پلی‌لاین") { cadView.finishPolyline() }
+        tool("دایره") { cadView.setTool(CadView.Tool.CIRCLE) }
+        tool("کمان") { cadView.setTool(CadView.Tool.ARC) }
+        tool("اندازه زاویه") { cadView.setTool(CadView.Tool.ANGLE) }
+        tool("فاصله") { cadView.setTool(CadView.Tool.DIMENSION) }
+        tool("Undo") { cadView.undo() }
         tool("باز کردن DXF") { openDxf() }
         tool("لایه‌ها") { showLayers() }
         tool("نمایش کامل") {
