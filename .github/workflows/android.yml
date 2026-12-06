@@ -1,4 +1,5 @@
 name: Build Surveying Pro APK
+# Test branch includes modular CAD geometry, HATCH topology and interactive drawing tools.
 # CI builds the full app, including the live coordinate cursor.
 
 on:
