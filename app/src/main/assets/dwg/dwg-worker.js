@@ -56,7 +56,8 @@ self.onmessage = async event => {
         const read = runtime.FS.read(output, buffer, 0, count, position);
         if (read <= 0) break;
         position += read;
-        self.postMessage({ type: "output-chunk", buffer: buffer.slice(0, read).buffer }, [buffer.slice(0, read).buffer]);
+        const chunk = buffer.slice(0, read);
+        self.postMessage({ type: "output-chunk", buffer: chunk.buffer }, [chunk.buffer]);
         self.postMessage({ type: "progress", message: "انتقال خروجی: " + Math.round(position * 100 / outputSize) + "%" });
       }
       runtime.FS.close(output);
