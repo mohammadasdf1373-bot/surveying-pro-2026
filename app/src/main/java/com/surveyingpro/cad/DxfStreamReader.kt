@@ -41,8 +41,11 @@ object DxfStreamReader {
             val trueColor = f.firstOrNull { it.first == 420 }?.second?.toLongOrNull()
             if (trueColor != null) return (0xFF000000L or (trueColor and 0x00FFFFFFL)).toInt()
             val index = f.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
-            return if (index == null || index == 256 || index == 0) layerColors[layerOf(f)]
-                else aciColor(index)
+            return when {
+                index == null || index == 256 -> layerColors[layerOf(f)]
+                index == 0 -> null
+                else -> aciColor(index)
+            }
         }
 
         fun emit(entity: CadEntity?) {
@@ -187,7 +190,8 @@ object DxfStreamReader {
         val colorIndex = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
         val color = when {
             trueColor != null -> (0xFF000000L or (trueColor and 0x00FFFFFFL)).toInt()
-            colorIndex == null || colorIndex == 0 || colorIndex == 256 -> layerColors[layer]
+            colorIndex == null || colorIndex == 256 -> layerColors[layer]
+            colorIndex == 0 -> null
             else -> aciColor(colorIndex)
         }
         fun v(code: Int) = value(fields, code)
