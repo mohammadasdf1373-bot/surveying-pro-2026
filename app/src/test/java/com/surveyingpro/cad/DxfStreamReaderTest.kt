@@ -163,7 +163,7 @@ class DxfStreamReaderTest {
             40
             3
             1
-            First\\PSecond
+            First\PSecond
         """)
         assertEquals(2, result.size)
         assertEquals("NOTES", result[0].layer)
