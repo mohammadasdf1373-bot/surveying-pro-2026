@@ -166,17 +166,15 @@ object DxfStreamReader {
                 val cx = number(10) ?: return null
                 val cy = number(20) ?: return null
                 val radius = number(40)?.takeIf { it > 0.0 } ?: return null
-                return sampledCurve(cx, cy, radius, 0.0, 360.0, 64, true, layer, color)
+                return CadEntity(CadGeometryEngine.circle(cx, cy, radius), true, layer, color)
             }
             "ARC" -> {
                 val cx = number(10) ?: return null
                 val cy = number(20) ?: return null
                 val radius = number(40)?.takeIf { it > 0.0 } ?: return null
                 val start = number(50) ?: return null
-                var end = number(51) ?: return null
-                while (end <= start) end += 360.0
-                val segments = ((end - start) / 5.0).toInt().coerceIn(8, 144)
-                return sampledCurve(cx, cy, radius, start, end, segments, false, layer, color)
+                val end = number(51) ?: return null
+                return CadEntity(CadGeometryEngine.arc(cx, cy, radius, start, end), false, layer, color)
             }
             "HATCH" -> return decodeHatch(fields, layer, color)
             "TEXT", "MTEXT" -> {
@@ -311,6 +309,8 @@ object DxfStreamReader {
                     }
                 }
             } else {
+                // Edge fragments are independent: DXF does not guarantee their order or direction.
+                val edgeFragments = ArrayList<List<Pair<Double, Double>>>()
                 var edgesRead = 0
                 while (index < fields.size && edgesRead < itemCount &&
                     fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
@@ -320,41 +320,71 @@ object DxfStreamReader {
                     val edgeData = ArrayList<Pair<Int, String>>()
                     while (index < fields.size && fields[index].first != 72 &&
                         fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
-                        edgeData.add(fields[index])
-                        index++
+                        edgeData.add(fields[index++])
                     }
                     edgesRead++
-                    fun edgeValue(code: Int): Double? = edgeData.firstOrNull { it.first == code }
+                    fun ev(code: Int): Double? = edgeData.firstOrNull { it.first == code }
                         ?.second?.toDoubleOrNull()?.takeIf { it.isFinite() }
                     when (edgeType) {
                         1 -> {
-                            val x1 = edgeValue(10); val y1 = edgeValue(20)
-                            val x2 = edgeValue(11); val y2 = edgeValue(21)
-                            if (x1 != null && y1 != null && x2 != null && y2 != null) {
-                                val a = x1 to y1
-                                if (loop.isEmpty()) loop.add(a)
-                                else if (!closeEnough(loop.last(), a)) loop.add(a)
-                                loop.add(x2 to y2)
-                            }
+                            val x1=ev(10); val y1=ev(20); val x2=ev(11); val y2=ev(21)
+                            if(x1!=null && y1!=null && x2!=null && y2!=null)
+                                edgeFragments.add(listOf(x1 to y1, x2 to y2))
                         }
                         2 -> {
-                            val cx = edgeValue(10); val cy = edgeValue(20)
-                            val radius = edgeValue(40); val start = edgeValue(50); val end = edgeValue(51)
-                            if (cx != null && cy != null && radius != null && start != null && end != null) {
-                                val ccw = edgeValue(73)?.toInt() == 1
-                                var sweep = if (ccw) end - start else start - end
-                                while (sweep < 0.0) sweep += 360.0
-                                while (sweep >= 360.0) sweep -= 360.0
-                                if (!ccw) sweep = -sweep
-                                appendArc(loop, cx, cy, radius, start, sweep)
+                            val cx=ev(10); val cy=ev(20); val radius=ev(40); val start=ev(50); val end=ev(51)
+                            if(cx!=null && cy!=null && radius!=null && radius>0.0 && start!=null && end!=null) {
+                                val points=CadGeometryEngine.arc(cx,cy,radius,start,end,ev(73)?.toInt()!=0,4.0)
+                                edgeFragments.add(pointsToPairs(points))
                             }
                         }
-                        // Ellipse and spline boundaries are not interpreted as straight
-                        // lines: unsupported curved edge types are skipped rather than
-                        // manufacturing long, incorrect chords from their control data.
-                        else -> Unit
+                        3 -> {
+                            // Ellipse edge: center + major-axis vector + minor/major ratio.
+                            val cx=ev(10); val cy=ev(20); val mx=ev(11); val my=ev(21)
+                            val ratio=ev(40); val start=ev(50); val end=ev(51)
+                            if(cx!=null && cy!=null && mx!=null && my!=null && ratio!=null && ratio>0.0 && start!=null && end!=null) {
+                                val ccw=ev(73)?.toInt()!=0
+                                var sweep=if(ccw) end-start else start-end
+                                val tau=2.0*Math.PI
+                                while(sweep<0.0) sweep+=tau
+                                while(sweep>=tau) sweep-=tau
+                                if(!ccw) sweep=-sweep
+                                val steps=ceil(abs(sweep)/(Math.PI/90.0)).toInt().coerceIn(4,720)
+                                val points=(0..steps).map { k ->
+                                    val t=start+sweep*k/steps
+                                    (cx+mx*cos(t)-my*ratio*sin(t)) to (cy+my*cos(t)+mx*ratio*sin(t))
+                                }
+                                edgeFragments.add(points)
+                            }
+                        }
+                        4 -> {
+                            fun coordinatePairs(xCode:Int,yCode:Int):List<Pair<Double,Double>> {
+                                val xs=edgeData.filter { it.first==xCode }.mapNotNull { it.second.toDoubleOrNull()?.takeIf(Double::isFinite) }
+                                val ys=edgeData.filter { it.first==yCode }.mapNotNull { it.second.toDoubleOrNull()?.takeIf(Double::isFinite) }
+                                return xs.zip(ys)
+                            }
+                            val fit=coordinatePairs(11,21)
+                            val control=coordinatePairs(10,20)
+                            val source=if(fit.size>=2) fit else control
+                            if(source.size>=2) edgeFragments.add(CadGeometryEngine.sampleSpline(source,12))
+                        }
                     }
                 }
+                val stitched=HatchTopologyEngine.stitch(edgeFragments,1e-5)
+                if(stitched.isNotEmpty()) {
+                    loop.addAll(stitched.first())
+                    // Preserve additional closed loops found inside the same edge path.
+                    stitched.drop(1).forEach { extra ->
+                        val clean=if(closeEnough(extra.first(),extra.last())) extra else extra+extra.first()
+                        val wcs=DoubleArray(clean.size*2)
+                        clean.forEachIndexed { i,p ->
+                            val q=ocsToWcs(p.first,p.second,elevation,normalX,normalY,normalZ)
+                            wcs[i*2]=q.first; wcs[i*2+1]=q.second
+                        }
+                        if(wcs.size>=6) loops.add(wcs)
+                    }
+                }
+            }
             }
 
             if (loop.size >= 3) {
@@ -376,6 +406,13 @@ object DxfStreamReader {
         }
 
         if (loops.isEmpty()) return null
+        // Larger enclosing rings are stored first; EVEN_ODD fill still preserves islands.
+        loops.sortByDescending { ring ->
+            var area=0.0
+            var k=0
+            while(k+3<ring.size) { area += ring[k]*ring[k+3]-ring[k+2]*ring[k+1]; k+=2 }
+            kotlin.math.abs(area)
+        }
         val outer = loops.first()
         val solid = fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() == 1
         val angle = fields.firstOrNull { it.first == 53 }?.second?.toDoubleOrNull()
@@ -407,6 +444,13 @@ object DxfStreamReader {
             hatchAngleDegrees = angle,
             hatchSpacing = spacing
         )
+    }
+
+    private fun pointsToPairs(coords: DoubleArray): List<Pair<Double, Double>> {
+        val out=ArrayList<Pair<Double,Double>>(coords.size/2)
+        var i=0
+        while(i+1<coords.size) { out.add(coords[i] to coords[i+1]); i+=2 }
+        return out
     }
 
     /**
