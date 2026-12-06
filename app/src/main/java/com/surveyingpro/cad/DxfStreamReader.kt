@@ -112,7 +112,7 @@ object DxfStreamReader {
                     }
                 }
                 else -> {
-                    val decoded = decode(recordType, record) ?: return
+                    val decoded = decode(recordType, record, layerColors) ?: return
                     if (section == "BLOCKS" && activeBlock != null) {
                         blocks.getOrPut(activeBlock!!) { ArrayList() }.add(decoded)
                     } else {
@@ -168,9 +168,15 @@ object DxfStreamReader {
     private fun value(fields: List<Pair<Int, String>>, code: Int): Double? =
         fields.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
 
-    private fun decode(type: String, fields: List<Pair<Int, String>>): CadEntity? {
+    private fun decode(type: String, fields: List<Pair<Int, String>>, layerColors: Map<String, Int>): CadEntity? {
         val layer = fields.firstOrNull { it.first == 8 }?.second ?: "0"
-        val color = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()?.let { aciColor(it) }
+        val trueColor = fields.firstOrNull { it.first == 420 }?.second?.toLongOrNull()
+        val colorIndex = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
+        val color = when {
+            trueColor != null -> (0xFF000000L or (trueColor and 0x00FFFFFFL)).toInt()
+            colorIndex == null || colorIndex == 0 || colorIndex == 256 -> layerColors[layer]
+            else -> aciColor(colorIndex)
+        }
         fun v(code: Int) = value(fields, code)
         fun flag() = fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0
         if (type == "LINE") {
