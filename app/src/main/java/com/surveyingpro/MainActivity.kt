@@ -2,60 +2,113 @@ package com.surveyingpro
 
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.CadView
 import com.surveyingpro.cad.DxfStreamReader
+import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     private lateinit var cad: CadView
     private lateinit var status: TextView
+    private lateinit var dwgConverter: DwgWebViewConverter
     private val worker = Executors.newSingleThreadExecutor()
+
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            status.text = "در حال خواندن فایل..."
-            worker.execute {
-                var count = 0
-                val batch = ArrayList<CadEntity>(2_000)
-                fun flushBatch() {
-                    if (batch.isEmpty()) return
-                    val chunk = batch.toList()
-                    batch.clear()
-                    runOnUiThread { cad.addEntities(chunk) }
+            val displayName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                ?: (uri.lastPathSegment ?: "")
+            if (displayName.endsWith(".dwg", ignoreCase = true)) {
+                status.text = "آماده‌سازی فایل DWG..."
+                worker.execute {
+                    try {
+                        val input = File.createTempFile("surveyingpro-input-", ".dwg", cacheDir)
+                        contentResolver.openInputStream(uri)?.use { source ->
+                            input.outputStream().use { target -> source.copyTo(target, 1024 * 1024) }
+                        } ?: throw IllegalStateException("فایل قابل خواندن نیست")
+                        runOnUiThread {
+                            status.text = "در حال تبدیل DWG به DXF..."
+                            dwgConverter.convert(input)
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            status.text = "خطا در آماده‌سازی DWG"
+                            Toast.makeText(this, error.message ?: "DWG error", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
-                try {
-                    contentResolver.openInputStream(uri)?.use { stream ->
-                        DxfStreamReader.read(stream, { entity ->
-                            batch += entity
-                            count++
-                            if (batch.size >= 2_000) flushBatch()
-                        }, { lines ->
-                            if (lines % 20_000L == 0L) {
-                                runOnUiThread { status.text = "در حال پردازش... $count عارضه" }
-                            }
-                        })
-                    } ?: throw IllegalStateException("فایل قابل خواندن نیست")
-                    flushBatch()
-                    runOnUiThread {
-                        status.text = "تعداد عوارض: $count"
-                        cad.fitDrawing()
-                        if (count == 0) Toast.makeText(
-                            this,
-                            "عارضه قابل پشتیبانی پیدا نشد؛ فایل DWG هنوز به مبدل نیاز دارد.",
-                            Toast.LENGTH_LONG
-                        ).show()
+            } else {
+                status.text = "در حال خواندن DXF..."
+                worker.execute {
+                    try {
+                        contentResolver.openInputStream(uri)?.use { importDxf(it) }
+                            ?: throw IllegalStateException("فایل قابل خواندن نیست")
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            status.text = "خطا در خواندن DXF"
+                            Toast.makeText(this, error.message ?: "DXF error", Toast.LENGTH_LONG).show()
+                        }
                     }
-                } catch (e: Exception) {
-                    runOnUiThread {
-                        status.text = "خطا در خواندن فایل"
-                        Toast.makeText(this, e.message ?: "DXF error", Toast.LENGTH_LONG).show()
-                    }
+                }
+            }
+        }
+    }
+
+    private fun importDxf(input: java.io.InputStream, temporaryFile: File? = null) {
+        try {
+            var count = 0
+            val batch = ArrayList<CadEntity>(2_000)
+            fun flushBatch() {
+                if (batch.isEmpty()) return
+                val chunk = batch.toList()
+                batch.clear()
+                runOnUiThread { cad.addEntities(chunk) }
+            }
+            DxfStreamReader.read(input, { entity ->
+                batch += entity
+                count++
+                if (batch.size >= 2_000) flushBatch()
+            }, { lines ->
+                if (lines % 20_000L == 0L) {
+                    runOnUiThread { status.text = "در حال پردازش DXF... $count عارضه" }
+                }
+            })
+            flushBatch()
+            runOnUiThread {
+                status.text = "تعداد عوارض: $count"
+                cad.fitDrawing()
+                if (count == 0) Toast.makeText(
+                    this,
+                    "عارضه قابل پشتیبانی در فایل پیدا نشد.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } finally {
+            try { input.close() } catch (_: Exception) {}
+            temporaryFile?.delete()
+        }
+    }
+
+    private fun onDwgConverted(file: File) {
+        status.text = "DWG با موفقیت تبدیل شد؛ در حال بارگذاری DXF..."
+        worker.execute {
+            try {
+                importDxf(FileInputStream(file), file)
+            } catch (error: Exception) {
+                file.delete()
+                runOnUiThread {
+                    status.text = "خطا در خواندن DXF تبدیل‌شده"
+                    Toast.makeText(this, error.message ?: "DXF import error", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -78,7 +131,7 @@ class MainActivity : ComponentActivity() {
             isAllCaps = false
             setOnClickListener { action() }
         }
-        bar.addView(button("باز کردن DXF") { openFile.launch(arrayOf("*/*")) })
+        bar.addView(button("باز کردن DWG / DXF") { openFile.launch(arrayOf("*/*")) })
         bar.addView(button("نمایش کامل") { cad.fitDrawing() })
         bar.addView(button("نقشه جدید") { cad.clearDrawing(); status.text = "نقشه خالی است" })
         root.addView(bar, LinearLayout.LayoutParams(-1, -2))
@@ -90,10 +143,22 @@ class MainActivity : ComponentActivity() {
             setPadding(12, 8, 12, 8)
         }
         root.addView(status, LinearLayout.LayoutParams(-1, -2))
+        dwgConverter = DwgWebViewConverter(
+            this,
+            onConverted = { file -> onDwgConverted(file) },
+            onStatus = { message -> status.text = message },
+            onError = { message ->
+                status.text = "خطا در تبدیل DWG"
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        )
+        dwgConverter.view.alpha = 0.01f
+        root.addView(dwgConverter.view, LinearLayout.LayoutParams(1, 1))
         setContentView(root)
     }
 
     override fun onDestroy() {
+        dwgConverter.destroy()
         worker.shutdown()
         super.onDestroy()
     }
