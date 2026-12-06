@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Surveying Pro DWG Engine</title></head>
+<body>
+<script type="module">
+let worker = null;
+const CHUNK_SIZE = 512 * 1024;
+function fail(message) {
+  try { AndroidDwgBridge.fail(String(message || "DWG conversion failed")); } catch (_) {}
+}
+function bytesToBase64(bytes) {
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length)));
+  }
+  return btoa(binary);
+}
+window.startDwgConversion = async function () {
+  try {
+    if (worker) worker.terminate();
+    worker = new Worker("./dwg-worker.js", { type: "module", name: "SurveyingPro-LibreDWG" });
+    worker.onerror = event => fail(event.message || "DWG worker failed");
+    worker.onmessage = async event => {
+      const message = event.data || {};
+      if (message.type === "ready") {
+        try {
+          const total = AndroidDwgBridge.inputLength();
+          let offset = 0;
+          while (offset < total) {
+            const encoded = AndroidDwgBridge.readInputChunk(offset, CHUNK_SIZE);
+            const binary = atob(encoded);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            worker.postMessage({ type: "chunk", buffer: bytes.buffer }, [bytes.buffer]);
+            offset += binary.length;
+            AndroidDwgBridge.progress(offset, total);
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
+          worker.postMessage({ type: "finish" });
+        } catch (error) { fail(error); }
+      } else if (message.type === "output-start") {
+        AndroidDwgBridge.beginOutput();
+      } else if (message.type === "output-chunk") {
+        AndroidDwgBridge.writeOutputChunk(bytesToBase64(new Uint8Array(message.buffer)));
+      } else if (message.type === "output-finish") {
+        AndroidDwgBridge.finishOutput();
+        worker.terminate();
+        worker = null;
+      } else if (message.type === "progress") {
+        AndroidDwgBridge.status(String(message.message || "در حال تبدیل DWG..."));
+      } else if (message.type === "error") {
+        fail(message.message || "LibreDWG conversion error");
+        worker.terminate();
+        worker = null;
+      }
+    };
+    worker.postMessage({ type: "start" });
+  } catch (error) { fail(error); }
+};
+window.cancelDwgConversion = function () {
+  if (worker) worker.terminate();
+  worker = null;
+  AndroidDwgBridge.fail("تبدیل فایل لغو شد");
+};
+</script>
+</body></html>
