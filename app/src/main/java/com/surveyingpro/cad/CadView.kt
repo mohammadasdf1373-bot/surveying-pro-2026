@@ -13,7 +13,7 @@ import kotlin.math.*
 
 /** Double-precision CAD viewport with shared DXF, hatch, drawing and measurement geometry. */
 class CadView(context: Context) : View(context) {
-    enum class Tool { PAN, POLYLINE, CIRCLE, ARC, ANGLE, DIMENSION }
+    enum class Tool { PAN, POLYLINE, LINE, CIRCLE, ARC, ANGLE, DIMENSION, AREA }
 
     private val store = GeometryStore()
     private val history = ArrayList<CadEntity>()
@@ -30,6 +30,7 @@ class CadView(context: Context) : View(context) {
     private var tool = Tool.PAN
     private val picks = ArrayList<Pair<Double,Double>>()
     private val draftPolyline = ArrayList<Pair<Double,Double>>()
+    private val draftArea = ArrayList<Pair<Double,Double>>()
     private val layerVisibility = HashMap<String, Boolean>()
 
     var onToolMessage: ((String) -> Unit)? = null
@@ -56,9 +57,12 @@ class CadView(context: Context) : View(context) {
         tool = next
         picks.clear()
         if (next != Tool.POLYLINE) draftPolyline.clear()
+        if (next != Tool.AREA) draftArea.clear()
         onToolMessage?.invoke(when(next) {
             Tool.PAN -> "حالت جابه‌جایی نقشه فعال شد."
-            Tool.POLYLINE -> "پلی‌لاین: رأس‌ها را انتخاب کن؛ برای پایان «پایان پلی‌لاین» را بزن."
+            Tool.POLYLINE -> "پلی‌لاین قرمز: رأس‌ها را انتخاب کن؛ برای پایان «پایان پلی‌لاین» را بزن."
+            Tool.LINE -> "خط قرمز: نقطه شروع و سپس نقطه پایان را انتخاب کن."
+            Tool.AREA -> "مساحت قرمز: حداقل سه رأس را انتخاب کن و «ثبت مساحت» را بزن."
             Tool.CIRCLE -> "دایره: ابتدا مرکز و سپس نقطه روی محیط را انتخاب کن."
             Tool.ARC -> "کمان: مرکز، نقطه شروع و نقطه پایان را انتخاب کن."
             Tool.ANGLE -> "زاویه: نقطه اول ضلع، رأس زاویه و نقطه دوم ضلع را انتخاب کن."
@@ -69,7 +73,7 @@ class CadView(context: Context) : View(context) {
 
     fun finishPolyline() {
         if (draftPolyline.size >= 2) {
-            addEntity(CadEntity(CadGeometryEngine.polyline(draftPolyline), false, "0", Color.rgb(65, 220, 170)))
+            addEntity(CadEntity(CadGeometryEngine.polyline(draftPolyline), false, "0", Color.RED))
             onToolMessage?.invoke("پلی‌لاین با ${draftPolyline.size} رأس ثبت شد.")
         } else onToolMessage?.invoke("برای ثبت پلی‌لاین حداقل دو رأس لازم است.")
         draftPolyline.clear()
@@ -78,6 +82,25 @@ class CadView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun finishArea() {
+        if (draftArea.size < 3) {
+            onToolMessage?.invoke("برای محاسبه مساحت حداقل سه رأس لازم است.")
+            return
+        }
+        var twiceArea = 0.0
+        for (i in draftArea.indices) {
+            val p = draftArea[i]; val q = draftArea[(i + 1) % draftArea.size]
+            twiceArea += p.first * q.second - q.first * p.second
+        }
+        val area = abs(twiceArea) / 2.0
+        addEntity(CadEntity(CadGeometryEngine.polyline(draftArea, closed = true), true, "0", Color.RED))
+        val labelX = draftArea.map { it.first }.average()
+        val labelY = draftArea.map { it.second }.average()
+        addEntity(CadEntity(doubleArrayOf(labelX, labelY), false, "0", Color.RED,
+            textContent = String.format(Locale.US, "A = %.3f m²", area), textHeight = 0.9))
+        onToolMessage?.invoke("مساحت محاسبه شد: " + String.format(Locale.US, "%.3f", area) + " واحد مربع | ترسیم قرمز")
+        draftArea.clear(); picks.clear(); tool = Tool.PAN; invalidate()
+    }
     fun undo() {
         if (tool == Tool.POLYLINE && draftPolyline.isNotEmpty()) {
             draftPolyline.removeAt(draftPolyline.lastIndex)
@@ -102,6 +125,7 @@ class CadView(context: Context) : View(context) {
         layerVisibility.clear()
         picks.clear()
         draftPolyline.clear()
+        draftArea.clear()
         tool = Tool.PAN
         centerX = 0.0; centerY = 0.0; scale = 1.0
         invalidate()
@@ -216,12 +240,21 @@ class CadView(context: Context) : View(context) {
     private fun drawDraft(canvas: Canvas) {
         paint.style=Paint.Style.STROKE
         paint.strokeWidth=2f
-        paint.color=Color.rgb(0,220,190)
+        paint.color=Color.RED
         if(draftPolyline.isNotEmpty()) {
             val path=Path()
             draftPolyline.forEachIndexed { i,p -> if(i==0) path.moveTo(worldToScreenX(p.first),worldToScreenY(p.second)) else path.lineTo(worldToScreenX(p.first),worldToScreenY(p.second)) }
             canvas.drawPath(path,paint)
             draftPolyline.forEach { canvas.drawCircle(worldToScreenX(it.first),worldToScreenY(it.second),4f,paint) }
+        }
+        if (draftArea.isNotEmpty()) {
+            val areaPath = Path()
+            draftArea.forEachIndexed { i, p ->
+                if (i == 0) areaPath.moveTo(worldToScreenX(p.first), worldToScreenY(p.second))
+                else areaPath.lineTo(worldToScreenX(p.first), worldToScreenY(p.second))
+            }
+            canvas.drawPath(areaPath, paint)
+            draftArea.forEach { canvas.drawCircle(worldToScreenX(it.first), worldToScreenY(it.second), 4f, paint) }
         }
         picks.forEach { canvas.drawCircle(worldToScreenX(it.first),worldToScreenY(it.second),5f,paint) }
     }
@@ -230,12 +263,27 @@ class CadView(context: Context) : View(context) {
         val point=screenToWorldX(x) to screenToWorldY(y)
         when(tool) {
             Tool.PAN -> Unit
-            Tool.POLYLINE -> { draftPolyline.add(point); onToolMessage?.invoke("رأس ${draftPolyline.size} ثبت شد."); invalidate() }
+            Tool.POLYLINE -> { draftPolyline.add(point); onToolMessage?.invoke("رأس " + draftPolyline.size + " پلی‌لاین قرمز ثبت شد."); invalidate() }
+            Tool.LINE -> {
+                picks.add(point)
+                if (picks.size == 2) {
+                    val a = picks[0]; val b = picks[1]
+                    val length = CadGeometryEngine.distance(a, b)
+                    addEntity(CadEntity(CadGeometryEngine.polyline(listOf(a, b)), false, "0", Color.RED))
+                    onToolMessage?.invoke("خط قرمز ثبت شد | طول: " + String.format(Locale.US, "%.3f", length))
+                    picks.clear(); tool = Tool.PAN
+                }
+            }
+            Tool.AREA -> {
+                draftArea.add(point)
+                onToolMessage?.invoke("رأس " + draftArea.size + " محدوده مساحت ثبت شد؛ پس از آخرین رأس «ثبت مساحت» را بزن.")
+                invalidate()
+            }
             Tool.CIRCLE -> {
                 picks.add(point)
                 if(picks.size==2) {
                     val radius=CadGeometryEngine.distance(picks[0],picks[1])
-                    if(radius>1e-9) addEntity(CadEntity(CadGeometryEngine.circle(picks[0].first,picks[0].second,radius),true,"0",Color.CYAN))
+                    if(radius>1e-9) addEntity(CadEntity(CadGeometryEngine.circle(picks[0].first,picks[0].second,radius),true,"0",Color.RED))
                     onToolMessage?.invoke("دایره ثبت شد؛ شعاع ${String.format(Locale.US,"%.3f",radius)}")
                     picks.clear(); tool=Tool.PAN
                 }
@@ -247,7 +295,7 @@ class CadView(context: Context) : View(context) {
                     val radius=CadGeometryEngine.distance(center,start)
                     val a1=Math.toDegrees(atan2(start.second-center.second,start.first-center.first))
                     val a2=Math.toDegrees(atan2(end.second-center.second,end.first-center.first))
-                    if(radius>1e-9) addEntity(CadEntity(CadGeometryEngine.arc(center.first,center.second,radius,a1,a2,true),false,"0",Color.rgb(255,190,75)))
+                    if(radius>1e-9) addEntity(CadEntity(CadGeometryEngine.arc(center.first,center.second,radius,a1,a2,true),false,"0",Color.RED))
                     onToolMessage?.invoke("کمان ثبت شد.")
                     picks.clear(); tool=Tool.PAN
                 }
@@ -258,9 +306,9 @@ class CadView(context: Context) : View(context) {
                     val value=CadGeometryEngine.angleDegrees(picks[0],picks[1],picks[2])
                     if(value.isFinite()) {
                         val arc=CadGeometryEngine.angleArc(picks[1],picks[0],picks[2],max(CadGeometryEngine.distance(picks[1],picks[0]),CadGeometryEngine.distance(picks[1],picks[2]))*0.22)
-                        addEntity(CadEntity(arc,false,"0",Color.YELLOW))
+                        addEntity(CadEntity(arc,false,"0",Color.RED))
                         val mid=arc.size/4
-                        addEntity(CadEntity(doubleArrayOf(arc[mid],arc[mid+1]),false,"0",Color.YELLOW,textContent=String.format(Locale.US,"%.3f°",value),textHeight=0.8))
+                        addEntity(CadEntity(doubleArrayOf(arc[mid],arc[mid+1]),false,"0",Color.RED,textContent=String.format(Locale.US,"%.3f°",value),textHeight=0.8))
                         onToolMessage?.invoke("زاویه اندازه‌گیری‌شده: ${String.format(Locale.US,"%.3f",value)} درجه")
                     }
                     picks.clear(); tool=Tool.PAN
@@ -270,8 +318,8 @@ class CadView(context: Context) : View(context) {
                 picks.add(point)
                 if(picks.size==2) {
                     val a=picks[0]; val b=picks[1]; val d=CadGeometryEngine.distance(a,b)
-                    addEntity(CadEntity(CadGeometryEngine.polyline(listOf(a,b)),false,"0",Color.rgb(255,205,80)))
-                    addEntity(CadEntity(doubleArrayOf((a.first+b.first)/2,(a.second+b.second)/2),false,"0",Color.WHITE,
+                    addEntity(CadEntity(CadGeometryEngine.polyline(listOf(a,b)),false,"0",Color.RED))
+                    addEntity(CadEntity(doubleArrayOf((a.first+b.first)/2,(a.second+b.second)/2),false,"0",Color.RED,
                         textContent=String.format(Locale.US,"%.3f m",d),textHeight=0.8))
                     onToolMessage?.invoke("فاصله: ${String.format(Locale.US,"%.3f",d)}")
                     picks.clear(); tool=Tool.PAN
