@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 import kotlin.math.*
 import org.json.JSONArray
 import org.json.JSONObject
+import com.surveyingpro.cad.CadView
 import com.surveyingpro.cad.DxfStreamReader
 import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.GeometryStore
@@ -3066,6 +3067,8 @@ class PlotView(context: Context) : View(context) {
     var alignCursorInitialized = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    // New CAD engine renderer used by the production map.
+    private val cadRenderer = CadView(context)
     private var surveyPoints: List<SurveyPoint> = emptyList()
     private var finishedLines: List<List<Vertex>> = emptyList()
     private var currentLine: List<Vertex> = emptyList()
@@ -3832,86 +3835,22 @@ class PlotView(context: Context) : View(context) {
         canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
         canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
 
-        // Query the spatial index for visible CAD entities only.
+        // Main map CAD entities are now drawn by the v020/v021 CadView engine.
+        // PlotView remains the host viewport for existing survey tools, selection,
+        // ALIGN/MOVE/COPY and touch gestures during the staged migration.
         val visibleA = world(0f, height.toFloat())
         val visibleB = world(width.toFloat(), 0f)
-        val visibleCad = cadGeometry.query(WorldRect(
-            min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
-            max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
-        ))
-        visibleCad.forEach { entity ->
-            if (!isLayerVisible(entity.layer)) return@forEach
-            paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
-            paint.strokeWidth = 1.5f
-            paint.style = Paint.Style.STROKE
-            val coords = entity.xy
-            if (coords.size >= 2) {
-                val path = Path()
-                val first = screen(Vertex(coords[0], coords[1]))
-                path.moveTo(first.x, first.y)
-                var i = 2
-                while (i + 1 < coords.size) {
-                    val p = screen(Vertex(coords[i], coords[i + 1]))
-                    path.lineTo(p.x, p.y)
-                    i += 2
-                }
-                if (entity.textContent != null) {
-                    val anchor = screen(Vertex(coords[0], coords[1]))
-                    paint.style = Paint.Style.FILL
-                    paint.textSize = (entity.textHeight * baseScale * zoom).toFloat().coerceIn(8f, 128f)
-                    paint.textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.1f, 10f)
-                    canvas.save()
-                    canvas.rotate(-entity.textRotationDegrees.toFloat(), anchor.x, anchor.y)
-                    canvas.drawText(entity.textContent, anchor.x, anchor.y, paint)
-                    canvas.restore()
-                } else if (entity.closed) path.close()
-                if (entity.textContent != null) {
-                    // Text is rendered at its insertion point above; do not draw a point marker.
-                } else if (entity.hatchLoops.isNotEmpty()) {
-                    // During a two-finger gesture, draw the entity outline only.
-                    // The exact hatch fill/pattern is restored on the first full frame
-                    // after the gesture; hatch geometry and import data are untouched.
-                    if (!multiTouchGesture) {
-                        val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
-                        val boundaries = ArrayList<Path>(entity.hatchLoops.size)
-                        entity.hatchLoops.forEach { loop ->
-                            if (loop.size >= 6) {
-                                val loopPath = Path()
-                                val p0 = screen(Vertex(loop[0], loop[1]))
-                                loopPath.moveTo(p0.x, p0.y)
-                                var j = 2
-                                while (j + 1 < loop.size) {
-                                    val q = screen(Vertex(loop[j], loop[j + 1]))
-                                    loopPath.lineTo(q.x, q.y)
-                                    j += 2
-                                }
-                                loopPath.close()
-                                fill.addPath(loopPath)
-                                boundaries.add(loopPath)
-                            }
-                        }
-                        if (entity.hatchSolid) {
-                            paint.style = Paint.Style.FILL
-                            paint.alpha = 70
-                            canvas.drawPath(fill, paint)
-                            paint.alpha = 255
-                        } else {
-                            drawFastHatchPattern(canvas, entity, fill)
-                        }
-                        paint.style = Paint.Style.STROKE
-                        boundaries.forEach { canvas.drawPath(it, paint) }
-                    } else {
-                        canvas.drawPath(path, paint)
-                    }
-                } else if (coords.size == 2) {
-                    val point = screen(Vertex(coords[0], coords[1]))
-                    paint.style = Paint.Style.FILL
-                    canvas.drawCircle(point.x, point.y, 3.5f, paint)
-                } else {
-                    canvas.drawPath(path, paint)
-                }
-            }
-        }
+        cadRenderer.renderExternalCad(
+            canvas = canvas,
+            source = cadGeometry,
+            visibleRect = WorldRect(
+                min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
+                max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
+            ),
+            project = { east, north -> screen(Vertex(east, north)) },
+            multiTouch = multiTouchGesture,
+            layerVisible = { layer -> isLayerVisible(layer) }
+        )
 
         // Imported hatch pattern generation is deferred only while fingers move.
         // The original hatch model and rendering algorithm remain unchanged.
