@@ -30,9 +30,10 @@ jobs:
           npm pack @mlightcad/libredwg-web@0.7.9
           echo '840bb79cf8ba5599fd2f6e1077eb82e2fb942162  mlightcad-libredwg-web-0.7.9.tgz' | sha1sum -c -
           tar -xzf mlightcad-libredwg-web-0.7.9.tgz
+          test -s package/dist/libredwg-web.js
           test -s package/wasm/libredwg-web.js
           test -s package/wasm/libredwg-web.wasm
-          cp package/wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/"
+          npm exec --yes --package=esbuild -- esbuild package/dist/libredwg-web.js --bundle --format=esm --platform=browser --outfile="$GITHUB_WORKSPACE/app/src/main/assets/dwg/libredwg-wrapper.js"
           cp package/wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/"
           cp "$GITHUB_WORKSPACE/COPYING" "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
       - name: Verify Android SDK
