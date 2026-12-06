@@ -35,6 +35,157 @@ class CadView(context: Context) : View(context) {
 
     var onToolMessage: ((String) -> Unit)? = null
 
+    /**
+     * Production bridge: render the same indexed CAD geometry through the new
+     * CadView renderer while the host surveying viewport owns pan/zoom and input.
+     * This keeps the main map's existing survey tools intact during migration.
+     */
+    fun renderExternalCad(
+        canvas: Canvas,
+        source: GeometryStore,
+        visibleRect: WorldRect,
+        project: (Double, Double) -> PointF,
+        multiTouch: Boolean = false,
+        layerVisible: (String) -> Boolean = { true }
+    ) {
+        val visible = source.query(visibleRect)
+        for (entity in visible) {
+            if (!layerVisible(entity.layer)) continue
+            paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+            paint.strokeWidth = 1.4f
+            paint.style = Paint.Style.STROKE
+            val coords = entity.xy
+            if (coords.size < 2) continue
+            val path = Path()
+            val first = project(coords[0], coords[1])
+            path.moveTo(first.x, first.y)
+            var i = 2
+            while (i + 1 < coords.size) {
+                val p = project(coords[i], coords[i + 1])
+                path.lineTo(p.x, p.y)
+                i += 2
+            }
+            if (entity.textContent != null) {
+                val anchor = project(coords[0], coords[1])
+                paint.style = Paint.Style.FILL
+                paint.textSize = (entity.textHeight * kotlin.math.sqrt(
+                    (project(1.0, 0.0).x - project(0.0, 0.0).x).let { it * it } +
+                    (project(1.0, 0.0).y - project(0.0, 0.0).y).let { it * it }
+                )).toFloat().coerceIn(8f, 128f)
+                paint.textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.1f, 10f)
+                canvas.save()
+                canvas.rotate(-entity.textRotationDegrees.toFloat(), anchor.x, anchor.y)
+                canvas.drawText(entity.textContent, anchor.x, anchor.y, paint)
+                canvas.restore()
+                continue
+            }
+            if (entity.closed) path.close()
+            if (entity.hatchLoops.isNotEmpty()) {
+                if (!multiTouch) drawExternalHatch(canvas, entity, path, project)
+                else {
+                    paint.style = Paint.Style.STROKE
+                    canvas.drawPath(path, paint)
+                }
+            } else if (coords.size == 2) {
+                val p = project(coords[0], coords[1])
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(p.x, p.y, 3.5f, paint)
+            } else {
+                paint.style = Paint.Style.STROKE
+                canvas.drawPath(path, paint)
+            }
+        }
+    }
+
+    private fun drawExternalHatch(
+        canvas: Canvas,
+        entity: CadEntity,
+        boundary: Path,
+        project: (Double, Double) -> PointF
+    ) {
+        val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
+        val boundaries = ArrayList<Path>(entity.hatchLoops.size)
+        entity.hatchLoops.forEach { loop ->
+            if (loop.size >= 6) {
+                val p = Path()
+                val first = project(loop[0], loop[1])
+                p.moveTo(first.x, first.y)
+                var i = 2
+                while (i + 1 < loop.size) {
+                    val q = project(loop[i], loop[i + 1])
+                    p.lineTo(q.x, q.y)
+                    i += 2
+                }
+                p.close()
+                fill.addPath(p)
+                boundaries.add(p)
+            }
+        }
+        if (entity.hatchSolid) {
+            paint.style = Paint.Style.FILL
+            paint.alpha = 70
+            canvas.drawPath(fill, paint)
+            paint.alpha = 255
+        } else {
+            drawExternalPattern(canvas, entity, project)
+        }
+        paint.style = Paint.Style.STROKE
+        boundaries.forEach { canvas.drawPath(it, paint) }
+    }
+
+    /** Even/odd hatch clipping with all outer and inner loops, using the host viewport transform. */
+    private fun drawExternalPattern(
+        canvas: Canvas,
+        entity: CadEntity,
+        project: (Double, Double) -> PointF
+    ) {
+        val loops = entity.hatchLoops.filter { it.size >= 6 }
+        if (loops.isEmpty()) return
+        val angle = Math.toRadians(entity.hatchAngleDegrees)
+        val dx = kotlin.math.cos(angle); val dy = kotlin.math.sin(angle)
+        val nx = -dy; val ny = dx
+        var minP = Double.POSITIVE_INFINITY
+        var maxP = Double.NEGATIVE_INFINITY
+        loops.forEach { loop ->
+            var i = 0
+            while (i + 1 < loop.size) {
+                val p = loop[i] * nx + loop[i + 1] * ny
+                minP = minOf(minP, p); maxP = maxOf(maxP, p); i += 2
+            }
+        }
+        val spacing = entity.hatchSpacing.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val first = kotlin.math.floor(minP / spacing) * spacing
+        val count = kotlin.math.ceil((maxP - first) / spacing).toInt().coerceIn(0, 20000)
+        val hits = ArrayList<Double>()
+        paint.style = Paint.Style.STROKE
+        for (line in 0..count) {
+            val projection = first + line * spacing
+            hits.clear()
+            for (loop in loops) {
+                var i = 0; var j = loop.size - 2
+                while (i < loop.size) {
+                    val x1 = loop[j]; val y1 = loop[j + 1]
+                    val x2 = loop[i]; val y2 = loop[i + 1]
+                    val p1 = x1 * nx + y1 * ny; val p2 = x2 * nx + y2 * ny
+                    if ((p1 <= projection && p2 > projection) || (p2 <= projection && p1 > projection)) {
+                        val t = (projection - p1) / (p2 - p1)
+                        hits.add((x1 + t * (x2 - x1)) * dx + (y1 + t * (y2 - y1)) * dy)
+                    }
+                    j = i; i += 2
+                }
+            }
+            hits.sort()
+            var k = 0
+            while (k + 1 < hits.size) {
+                val a = hits[k]; val b = hits[k + 1]
+                val p1 = project(dx * a + nx * projection, dy * a + ny * projection)
+                val p2 = project(dx * b + nx * projection, dy * b + ny * projection)
+                canvas.drawLine(p1.x, p1.y, p2.x, p2.y, paint)
+                k += 2
+            }
+        }
+    }
+
     fun availableLayers(): List<String> = store.all().asSequence().map { it.layer }
         .filter { it.isNotBlank() }.distinct().sorted().toList()
     fun isLayerVisible(layer: String): Boolean = layerVisibility[layer] != false
