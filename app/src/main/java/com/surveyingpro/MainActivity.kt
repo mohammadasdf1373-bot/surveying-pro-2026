@@ -83,6 +83,8 @@ class MainActivity : ComponentActivity() {
                 if (lines % 20_000L == 0L) {
                     runOnUiThread { status.text = "در حال پردازش DXF... $count عارضه" }
                 }
+            }, onHatch = { definition ->
+                runOnUiThread { cad.addHatch(definition) }
             })
             flushBatch()
             runOnUiThread {
@@ -98,6 +100,23 @@ class MainActivity : ComponentActivity() {
             try { input.close() } catch (_: Exception) {}
             temporaryFile?.delete()
         }
+    }
+
+    private fun showLayers() {
+        val layers = cad.layerNames()
+        if (layers.isEmpty()) {
+            Toast.makeText(this, "فایلی بارگذاری نشده است", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val checked = BooleanArray(layers.size) { true }
+        AlertDialog.Builder(this)
+            .setTitle("مدیریت لایه‌ها")
+            .setMultiChoiceItems(layers.toTypedArray(), checked) { _, which, isChecked ->
+                cad.setLayerVisible(layers[which], isChecked)
+            }
+            .setPositiveButton("بستن", null)
+            .setNeutralButton("نمایش همه") { _, _ -> layers.forEach { cad.setLayerVisible(it, true) } }
+            .show()
     }
 
     private fun showOpenSourceLicense() {
@@ -152,6 +171,7 @@ class MainActivity : ComponentActivity() {
         bar.addView(button("باز کردن DWG / DXF") { openFile.launch(arrayOf("*/*")) })
         bar.addView(button("نمایش کامل") { cad.fitDrawing() })
         bar.addView(button("نقشه جدید") { cad.clearDrawing(); status.text = "نقشه خالی است" })
+        bar.addView(button("لایه‌ها") { showLayers() })
         bar.addView(button("مجوزها") { showOpenSourceLicense() })
         root.addView(bar, LinearLayout.LayoutParams(-1, -2))
         cad = CadView(this)
