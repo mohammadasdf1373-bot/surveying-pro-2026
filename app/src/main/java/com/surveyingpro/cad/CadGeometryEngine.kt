@@ -29,9 +29,11 @@ object CadGeometryEngine {
             counterClockwise: Boolean = true, maxStepDegrees: Double = 4.0): DoubleArray {
         require(cx.isFinite() && cy.isFinite() && radius.isFinite() && radius > 0.0)
         require(startDegrees.isFinite() && endDegrees.isFinite())
-        var sweep = if (counterClockwise) endDegrees - startDegrees else startDegrees - endDegrees
+        val rawSweep = if (counterClockwise) endDegrees - startDegrees else startDegrees - endDegrees
+        var sweep = if (abs(rawSweep) >= 360.0 - 1e-9) 360.0 else rawSweep
+        if (abs(sweep) < 1e-9) sweep = 360.0
         while (sweep < 0.0) sweep += 360.0
-        while (sweep >= 360.0) sweep -= 360.0
+        while (sweep >= 360.0 && rawSweep.absoluteValue < 360.0 - 1e-9) sweep -= 360.0
         if (!counterClockwise) sweep = -sweep
         val count = ceil(abs(sweep) / maxStepDegrees.coerceIn(0.25, 30.0)).toInt().coerceIn(2, 4096)
         return DoubleArray((count + 1) * 2).also { out ->
