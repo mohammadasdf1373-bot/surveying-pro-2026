@@ -76,9 +76,19 @@ class DwgWebViewConverter(
         view.post { view.evaluateJavascript("window.startDwgConversion()", null) }
     }
 
-    fun destroy() {
+    private fun cleanupFiles(keepOutput: Boolean = false) {
         try { inputHandle?.close() } catch (_: Exception) {}
+        inputHandle = null
+        inputFile?.delete()
+        inputFile = null
         try { outputStream?.close() } catch (_: Exception) {}
+        outputStream = null
+        if (!keepOutput) outputFile?.delete()
+        if (!keepOutput) outputFile = null
+    }
+
+    fun destroy() {
+        cleanupFiles()
         view.removeJavascriptInterface("AndroidDwgBridge")
         view.stopLoading()
         view.destroy()
@@ -123,6 +133,11 @@ class DwgWebViewConverter(
                 outputStream?.close()
                 outputStream = null
                 result = outputFile ?: throw IllegalStateException("فایل DXF خروجی ساخته نشد")
+                outputFile = null
+                try { inputHandle?.close() } catch (_: Exception) {}
+                inputHandle = null
+                inputFile?.delete()
+                inputFile = null
             }
             view.post { onConverted(result) }
         }
@@ -137,6 +152,7 @@ class DwgWebViewConverter(
         }
 
         @JavascriptInterface fun fail(message: String) {
+            synchronized(this@DwgWebViewConverter) { cleanupFiles() }
             view.post { onError(message.take(500)) }
         }
     }
