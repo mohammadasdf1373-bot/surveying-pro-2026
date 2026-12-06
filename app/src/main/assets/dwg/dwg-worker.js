@@ -1,4 +1,4 @@
-import { createModule } from "./libredwg-web.js";
+import { LibreDwg } from "./libredwg-wrapper.js";
 
 let runtime = null;
 let inputStream = null;
@@ -18,11 +18,7 @@ self.onmessage = async event => {
   try {
     if (message.type === "start") {
       self.postMessage({ type: "progress", message: "راه‌اندازی موتور LibreDWG..." });
-      runtime = await createModule({
-        locateFile: path => new URL(path, import.meta.url).href,
-        print: () => {},
-        printErr: text => self.postMessage({ type: "progress", message: String(text).slice(0, 180) })
-      });
+      runtime = await LibreDwg.create(new URL("./", import.meta.url).href);
       inputStream = runtime.FS.open(INPUT_PATH, "w");
       inputPosition = 0;
       self.postMessage({ type: "ready" });
@@ -44,7 +40,11 @@ self.onmessage = async event => {
       // The public API accepts the complete byte buffer and returns DXF bytes;
       // it does not accept filesystem paths.
       const dwgBytes = runtime.FS.readFile(INPUT_PATH);
-      const dxfBytes = runtime.dwg_write_dxf(dwgBytes);
+      const exactBuffer = dwgBytes.buffer.slice(
+        dwgBytes.byteOffset,
+        dwgBytes.byteOffset + dwgBytes.byteLength
+      );
+      const dxfBytes = runtime.dwg_write_dxf(exactBuffer);
       if (!dxfBytes || dxfBytes.length === 0) {
         throw new Error("LibreDWG نتوانست فایل DWG را به DXF تبدیل کند");
       }
