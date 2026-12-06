@@ -25,6 +25,7 @@ object DxfStreamReader {
     ) {
         val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII), 64 * 1024)
         val blocks = HashMap<String, MutableList<CadEntity>>()
+        val blockBases = HashMap<String, Pair<Double, Double>>()
         val layerColors = HashMap<String, Int>()
         var section = ""
         var activeBlock: String? = null
@@ -80,6 +81,9 @@ object DxfStreamReader {
                 "BLOCK" -> {
                     activeBlock = record.firstOrNull { it.first == 2 }?.second
                         ?: record.firstOrNull { it.first == 3 }?.second
+                    activeBlock?.let { name ->
+                        blockBases[name] = (value(record, 10) ?: 0.0) to (value(record, 20) ?: 0.0)
+                    }
                 }
                 "ENDBLK" -> activeBlock = null
                 "LAYER" -> {
@@ -100,14 +104,23 @@ object DxfStreamReader {
                     val sx = value(record, 41) ?: 1.0
                     val sy = value(record, 42) ?: 1.0
                     val angle = Math.toRadians(value(record, 50) ?: 0.0)
-                    val baseX = value(record, 210) ?: 0.0
-                    val baseY = value(record, 220) ?: 0.0
+                    val (baseX, baseY) = blockBases[name] ?: (0.0 to 0.0)
+                    val columns = (record.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 1).coerceIn(1, 100)
+                    val rows = (record.firstOrNull { it.first == 71 }?.second?.toIntOrNull() ?: 1).coerceIn(1, 100)
+                    val columnSpacing = value(record, 44) ?: 0.0
+                    val rowSpacing = value(record, 45) ?: 0.0
                     val layer = layerOf(record)
                     val color = colorOf(record)
-                    blocks[name]?.forEach { template ->
-                        transform(template, baseX, baseY, x, y, sx, sy, angle, layer, color)?.let {
-                            if (section == "BLOCKS" && activeBlock != null) blocks.getOrPut(activeBlock!!) { ArrayList() }.add(it)
-                            else { onEntity(it); entityCount++ }
+                    for (row in 0 until rows) for (column in 0 until columns) {
+                        val localX = column * columnSpacing * sx
+                        val localY = row * rowSpacing * sy
+                        val insertX = x + localX * cos(angle) - localY * sin(angle)
+                        val insertY = y + localX * sin(angle) + localY * cos(angle)
+                        blocks[name]?.forEach { template ->
+                            transform(template, baseX, baseY, insertX, insertY, sx, sy, angle, layer, color)?.let {
+                                if (section == "BLOCKS" && activeBlock != null) blocks.getOrPut(activeBlock!!) { ArrayList() }.add(it)
+                                else { onEntity(it); entityCount++ }
+                            }
                         }
                     }
                 }
