@@ -1,5 +1,9 @@
 package com.surveyingpro.cad
 
+import com.surveyingpro.cad.engine.BoundaryLoop
+import com.surveyingpro.cad.engine.HatchDefinition
+import com.surveyingpro.cad.engine.HatchPatternLine
+import com.surveyingpro.cad.engine.Vec2
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -8,16 +12,21 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Sequential DXF group-code reader. It keeps only the current entity in memory
- * (plus the vertices of the current legacy POLYLINE), then emits render geometry.
+ * Streaming DXF reader. Entity records are decoded as they arrive. BLOCKS are
+ * retained as reusable templates so INSERT references can be expanded into
+ * drawing-space geometry when the ENTITIES section is reached.
  */
 object DxfStreamReader {
     fun read(
         input: InputStream,
         onEntity: (CadEntity) -> Unit,
-        onProgress: (Long) -> Unit = {}
+        onProgress: (Long) -> Unit = {},
+        onHatch: (HatchDefinition) -> Unit = {}
     ) {
         val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII), 64 * 1024)
+        val blocks = HashMap<String, MutableList<CadEntity>>()
+        var section = ""
+        var activeBlock: String? = null
         var type = ""
         var fields = ArrayList<Pair<Int, String>>(32)
         var legacyHeader: List<Pair<Int, String>>? = null
@@ -25,135 +34,281 @@ object DxfStreamReader {
         var lineCount = 0L
         var entityCount = 0
 
+        fun layerOf(f: List<Pair<Int, String>>) = f.firstOrNull { it.first == 8 }?.second ?: "0"
+        fun colorOf(f: List<Pair<Int, String>>) = f.firstOrNull { it.first == 62 }?.second?.toIntOrNull()?.let { aciColor(it) }
+
         fun emit(entity: CadEntity?) {
-            if (entity != null) {
+            if (entity == null) return
+            val block = activeBlock
+            if (section == "BLOCKS" && block != null) {
+                blocks.getOrPut(block) { ArrayList() }.add(entity)
+            } else {
                 onEntity(entity)
                 entityCount++
             }
         }
+
         fun vertexFrom(f: List<Pair<Int, String>>): Pair<Double, Double>? {
             val x = f.firstOrNull { it.first == 10 }?.second?.toDoubleOrNull() ?: return null
             val y = f.firstOrNull { it.first == 20 }?.second?.toDoubleOrNull() ?: return null
             return x to y
         }
+
         fun emitLegacyPolyline() {
             val header = legacyHeader ?: return
             if (legacyVertices.size >= 2) {
                 val closed = (header.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) and 1 == 1
-                val coordinates = ArrayList<Double>(legacyVertices.size * 2)
-                legacyVertices.forEach { coordinates += it.first; coordinates += it.second }
-                emit(CadEntity(coordinates.toDoubleArray(), closed && legacyVertices.size >= 3))
+                val xy = DoubleArray(legacyVertices.size * 2)
+                legacyVertices.forEachIndexed { i, p -> xy[i * 2] = p.first; xy[i * 2 + 1] = p.second }
+                emit(CadEntity(xy, closed && legacyVertices.size >= 3, layerOf(header), colorOf(header), "POLYLINE"))
             }
             legacyHeader = null
             legacyVertices.clear()
         }
 
+        fun handleRecord(recordType: String, record: List<Pair<Int, String>>) {
+            when (recordType) {
+                "SECTION" -> section = record.firstOrNull { it.first == 2 }?.second?.uppercase() ?: section
+                "ENDSEC" -> { section = ""; activeBlock = null }
+                "BLOCK" -> {
+                    activeBlock = record.firstOrNull { it.first == 2 }?.second
+                        ?: record.firstOrNull { it.first == 3 }?.second
+                }
+                "ENDBLK" -> activeBlock = null
+                "HATCH" -> decodeHatch(record)?.let(onHatch)
+                "INSERT" -> {
+                    val name = record.firstOrNull { it.first == 2 }?.second ?: return
+                    val x = value(record, 10) ?: return
+                    val y = value(record, 20) ?: return
+                    val sx = value(record, 41) ?: 1.0
+                    val sy = value(record, 42) ?: 1.0
+                    val angle = Math.toRadians(value(record, 50) ?: 0.0)
+                    val baseX = value(record, 210) ?: 0.0
+                    val baseY = value(record, 220) ?: 0.0
+                    val layer = layerOf(record)
+                    val color = colorOf(record)
+                    blocks[name]?.forEach { template ->
+                        transform(template, baseX, baseY, x, y, sx, sy, angle, layer, color)?.let {
+                            if (section == "BLOCKS" && activeBlock != null) blocks.getOrPut(activeBlock!!) { ArrayList() }.add(it)
+                            else { onEntity(it); entityCount++ }
+                        }
+                    }
+                }
+                else -> {
+                    val decoded = decode(recordType, record) ?: return
+                    if (section == "BLOCKS" && activeBlock != null) {
+                        blocks.getOrPut(activeBlock!!) { ArrayList() }.add(decoded)
+                    } else {
+                        onEntity(decoded)
+                        entityCount++
+                    }
+                }
+            }
+        }
+
         while (true) {
             val codeLine = reader.readLine() ?: break
-            val value = reader.readLine() ?: break
+            val valueLine = reader.readLine() ?: break
             lineCount += 2
             val code = codeLine.trim().toIntOrNull() ?: continue
             if (code == 0) {
-                val nextType = value.trim().uppercase()
+                val nextType = valueLine.trim().uppercase()
                 when (type) {
                     "VERTEX" -> {
                         vertexFrom(fields)?.let { legacyVertices += it }
                         fields.clear()
-                        if (nextType == "VERTEX") {
-                            type = "VERTEX"
-                        } else {
+                        if (nextType != "VERTEX") {
                             emitLegacyPolyline()
                             type = nextType
-                        }
+                        } else type = "VERTEX"
                     }
                     "POLYLINE" -> {
                         legacyHeader = fields.toList()
                         fields.clear()
                         if (nextType == "VERTEX") type = "VERTEX"
-                        else {
-                            emitLegacyPolyline()
-                            type = nextType
-                        }
-                    }
-                    "SEQEND" -> {
-                        fields.clear()
-                        type = nextType
+                        else { emitLegacyPolyline(); type = nextType }
                     }
                     else -> {
-                        if (type.isNotEmpty()) emit(decode(type, fields))
+                        if (type.isNotEmpty()) handleRecord(type, fields)
                         fields.clear()
                         type = nextType
                     }
                 }
             } else if (type.isNotEmpty()) {
-                fields.add(code to value.trim())
+                fields.add(code to valueLine.trim())
             }
-            if (lineCount % 20000L == 0L) onProgress(lineCount)
+            if (lineCount % 20_000L == 0L) onProgress(lineCount)
         }
 
         when (type) {
-            "VERTEX" -> {
-                vertexFrom(fields)?.let { legacyVertices += it }
-                emitLegacyPolyline()
-            }
-            "POLYLINE" -> {
-                legacyHeader = fields.toList()
-                emitLegacyPolyline()
-            }
-            else -> if (type.isNotEmpty() && type != "SEQEND") emit(decode(type, fields))
+            "VERTEX" -> { vertexFrom(fields)?.let { legacyVertices += it }; emitLegacyPolyline() }
+            "POLYLINE" -> { legacyHeader = fields.toList(); emitLegacyPolyline() }
+            else -> if (type.isNotEmpty()) handleRecord(type, fields)
         }
         onProgress(lineCount)
     }
 
+    private fun value(fields: List<Pair<Int, String>>, code: Int): Double? =
+        fields.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
+
     private fun decode(type: String, fields: List<Pair<Int, String>>): CadEntity? {
-        fun first(code: Int) = fields.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
+        val layer = fields.firstOrNull { it.first == 8 }?.second ?: "0"
+        val color = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()?.let { aciColor(it) }
+        fun v(code: Int) = value(fields, code)
         fun flag() = fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0
         if (type == "LINE") {
-            val x1 = first(10) ?: return null
-            val y1 = first(20) ?: return null
-            val x2 = first(11) ?: return null
-            val y2 = first(21) ?: return null
-            return CadEntity(doubleArrayOf(x1, y1, x2, y2))
+            val x1 = v(10) ?: return null; val y1 = v(20) ?: return null
+            val x2 = v(11) ?: return null; val y2 = v(21) ?: return null
+            if (x1 == x2 && y1 == y2) return null
+            return CadEntity(doubleArrayOf(x1, y1, x2, y2), false, layer, color, type)
         }
         if (type == "POINT") {
-            val x = first(10) ?: return null
-            val y = first(20) ?: return null
-            return CadEntity(doubleArrayOf(x, y))
+            val x = v(10) ?: return null; val y = v(20) ?: return null
+            return CadEntity(doubleArrayOf(x, y), false, layer, color, type)
         }
         if (type == "LWPOLYLINE") {
             val vertices = ArrayList<Pair<Double, Double>>()
             var pendingX: Double? = null
-            for ((code, value) in fields) {
-                if (code == 10) pendingX = value.toDoubleOrNull()
+            for ((code, raw) in fields) {
+                if (code == 10) pendingX = raw.toDoubleOrNull()
                 if (code == 20 && pendingX != null) {
-                    val y = value.toDoubleOrNull()
-                    if (y != null) vertices += pendingX!! to y
+                    raw.toDoubleOrNull()?.let { vertices += pendingX!! to it }
                     pendingX = null
                 }
             }
             if (vertices.size < 2) return null
             val xy = DoubleArray(vertices.size * 2)
             vertices.forEachIndexed { i, p -> xy[i * 2] = p.first; xy[i * 2 + 1] = p.second }
-            return CadEntity(xy, (flag() and 1) == 1 && vertices.size >= 3)
+            return CadEntity(xy, (flag() and 1) == 1 && vertices.size >= 3, layer, color, type)
         }
         if (type == "CIRCLE" || type == "ARC") {
-            val cx = first(10) ?: return null
-            val cy = first(20) ?: return null
-            val radius = first(40)?.takeIf { it > 0.0 } ?: return null
-            val start = if (type == "CIRCLE") 0.0 else Math.toRadians(first(50) ?: return null)
-            var end = if (type == "CIRCLE") 360.0 else first(51) ?: return null
-            if (type == "CIRCLE") end = 360.0
+            val cx = v(10) ?: return null; val cy = v(20) ?: return null
+            val radius = v(40)?.takeIf { it > 0.0 } ?: return null
+            val start = if (type == "CIRCLE") 0.0 else Math.toRadians(v(50) ?: return null)
+            val end = if (type == "CIRCLE") 360.0 else v(51) ?: return null
             var sweep = Math.toRadians(end) - start
             if (type == "ARC" && sweep <= 0.0) sweep += 2.0 * PI
             val steps = ((kotlin.math.abs(sweep) * radius / 4.0).toInt()).coerceIn(16, 512)
             val xy = DoubleArray((steps + 1) * 2)
             for (i in 0..steps) {
                 val a = start + sweep * i / steps
-                xy[i * 2] = cx + radius * cos(a)
-                xy[i * 2 + 1] = cy + radius * sin(a)
+                xy[i * 2] = cx + radius * cos(a); xy[i * 2 + 1] = cy + radius * sin(a)
             }
-            return CadEntity(xy, type == "CIRCLE")
+            return CadEntity(xy, type == "CIRCLE", layer, color, type)
+        }
+        if (type == "TEXT" || type == "MTEXT" || type == "ATTRIB" || type == "ATTDEF") {
+            val x = v(10) ?: return null; val y = v(20) ?: return null
+            val rawText = fields.filter { it.first == 1 || (type == "MTEXT" && it.first == 3) }
+                .joinToString("") { it.second }
+            val height = (v(40) ?: 2.5).coerceAtLeast(0.1)
+            val rotation = v(50) ?: 0.0
+            return CadEntity(doubleArrayOf(x, y), false, layer, color, type,
+                cleanMText(rawText), height, rotation)
+        }
+        if (type == "DIMENSION") {
+            val x1 = v(13); val y1 = v(23); val x2 = v(14); val y2 = v(24)
+            val tx = v(11) ?: v(10); val ty = v(21) ?: v(20)
+            val text = fields.firstOrNull { it.first == 1 }?.second?.takeIf { it.isNotBlank() && it != "<>" }
+                ?: v(42)?.let { "%.3f".format(java.util.Locale.US, it) } ?: ""
+            val coords = if (x1 != null && y1 != null && x2 != null && y2 != null)
+                doubleArrayOf(x1, y1, x2, y2) else if (tx != null && ty != null) doubleArrayOf(tx, ty) else return null
+            val labelX = tx ?: coords[0]; val labelY = ty ?: coords[1]
+            return CadEntity(doubleArrayOf(coords[0], coords[1], coords[2.coerceAtMost(coords.lastIndex)], coords[3.coerceAtMost(coords.lastIndex)]),
+                false, layer, color, type, text, (v(40) ?: 2.5).coerceAtLeast(0.1), 0.0).let {
+                it.copy(xy = doubleArrayOf(coords[0], coords[1], coords[2], coords[3], labelX, labelY))
+            }
         }
         return null
+    }
+
+    private fun transform(
+        source: CadEntity, baseX: Double, baseY: Double, insertX: Double, insertY: Double,
+        sx: Double, sy: Double, angle: Double, insertLayer: String, insertColor: Int?
+    ): CadEntity? {
+        if (sx == 0.0 || sy == 0.0) return null
+        val c = cos(angle); val s = sin(angle)
+        val xy = DoubleArray(source.xy.size)
+        var i = 0
+        while (i + 1 < source.xy.size) {
+            val x = (source.xy[i] - baseX) * sx
+            val y = (source.xy[i + 1] - baseY) * sy
+            xy[i] = insertX + x * c - y * s
+            xy[i + 1] = insertY + x * s + y * c
+            i += 2
+        }
+        return source.copy(
+            xy = xy,
+            layer = if (source.layer == "0") insertLayer else source.layer,
+            colorArgb = source.colorArgb ?: insertColor,
+            rotationDegrees = source.rotationDegrees + Math.toDegrees(angle)
+        )
+    }
+
+    private fun decodeHatch(fields: List<Pair<Int, String>>): HatchDefinition? {
+        val loops = ArrayList<BoundaryLoop>()
+        var current = ArrayList<Vec2>()
+        var pendingX: Double? = null
+        var inPolylinePath = false
+        for ((code, raw) in fields) {
+            if (code == 92) {
+                if (current.size >= 3) loops += BoundaryLoop(current.toList())
+                current = ArrayList()
+                inPolylinePath = (raw.toIntOrNull() ?: 0) and 2 != 0
+            } else if (inPolylinePath && code == 10) {
+                pendingX = raw.toDoubleOrNull()
+            } else if (inPolylinePath && code == 20 && pendingX != null) {
+                raw.toDoubleOrNull()?.let { current += Vec2(pendingX!!, it) }
+                pendingX = null
+            }
+        }
+        if (current.size >= 3) loops += BoundaryLoop(current.toList())
+        if (loops.isEmpty()) return null
+        val solid = (fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0) == 1
+        val patternLines = ArrayList<HatchPatternLine>()
+        var angle: Double? = null; var ox = 0.0; var oy = 0.0; var dx = 0.0; var dy = 0.0
+        var dashes = ArrayList<Double>()
+        fun flushPattern() {
+            val a = angle ?: return
+            patternLines += HatchPatternLine(Math.toRadians(a), Vec2(ox, oy), Vec2(dx, dy), dashes.toList())
+            angle = null; dashes = ArrayList()
+        }
+        for ((code, raw) in fields) {
+            val n = raw.toDoubleOrNull() ?: continue
+            when (code) {
+                53 -> { flushPattern(); angle = n }
+                43 -> ox = n
+                44 -> oy = n
+                45 -> dx = n
+                46 -> dy = n
+                49 -> if (angle != null && n != 0.0) dashes += n
+            }
+        }
+        flushPattern()
+        return HatchDefinition(
+            boundaryLoops = loops,
+            patternName = fields.firstOrNull { it.first == 2 }?.second ?: if (solid) "SOLID" else "CUSTOM",
+            solid = solid,
+            patternLines = patternLines,
+            colorArgb = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()?.let { aciColor(it) }
+                ?: 0xFF808080.toInt()
+        )
+    }
+
+    private fun cleanMText(text: String): String = text
+        .replace("\\P", "\n").replace("\\~", " ")
+        .replace(Regex("\\{[^}]*}"), "")
+
+    private fun aciColor(index: Int): Int {
+        val colors = intArrayOf(
+            0xFF000000.toInt(), 0xFFFF0000.toInt(), 0xFFFFFF00.toInt(), 0xFF00FF00.toInt(),
+            0xFF00FFFF.toInt(), 0xFF0000FF.toInt(), 0xFFFF00FF.toInt(), 0xFFFFFFFF.toInt(),
+            0xFF808080.toInt(), 0xFFC0C0C0.toInt()
+        )
+        if (index in 1..9) return colors[index]
+        if (index == 0 || index == 256) return 0xFFE0E5EA.toInt()
+        val hue = ((index - 10).coerceAtLeast(0) % 24) * 15f
+        val sat = if (index % 10 == 0) 0.5f else 1f
+        val value = if (index % 10 == 0) 0.75f else 1f
+        return android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
     }
 }
