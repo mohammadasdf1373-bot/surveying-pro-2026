@@ -90,8 +90,12 @@ class CadView(context: Context) : View(context) {
             if (e.layer in hiddenLayers) continue
             paint.color = e.colorArgb ?: Color.rgb(220,225,230)
             if (e.kind == "DIMENSION") {
-                if (e.xy.size >= 4) c.drawLine(e.xy[0].toFloat(), e.xy[1].toFloat(), e.xy[2].toFloat(), e.xy[3].toFloat(), paint)
-                if (e.text.isNotBlank() && e.xy.size >= 6) drawCadText(c, e.text, e.xy[4], e.xy[5], e.textHeight, e.rotationDegrees)
+                if (e.xy.size >= 8) {
+                    c.drawLine(e.xy[0].toFloat(), e.xy[1].toFloat(), e.xy[4].toFloat(), e.xy[5].toFloat(), paint)
+                    c.drawLine(e.xy[2].toFloat(), e.xy[3].toFloat(), e.xy[6].toFloat(), e.xy[7].toFloat(), paint)
+                    c.drawLine(e.xy[4].toFloat(), e.xy[5].toFloat(), e.xy[6].toFloat(), e.xy[7].toFloat(), paint)
+                }
+                if (e.text.isNotBlank() && e.xy.size >= 10) drawCadText(c, e.text, e.xy[8], e.xy[9], e.textHeight, e.rotationDegrees)
                 continue
             }
             if (e.text.isNotBlank()) {
