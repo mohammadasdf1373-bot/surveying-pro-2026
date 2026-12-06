@@ -273,13 +273,25 @@ object DxfStreamReader {
             val tx = v(11) ?: v(10); val ty = v(21) ?: v(20)
             val text = fields.firstOrNull { it.first == 1 }?.second?.takeIf { it.isNotBlank() && it != "<>" }
                 ?: v(42)?.let { "%.3f".format(java.util.Locale.US, it) } ?: ""
-            val coords = if (x1 != null && y1 != null && x2 != null && y2 != null)
-                doubleArrayOf(x1, y1, x2, y2) else if (tx != null && ty != null) doubleArrayOf(tx, ty) else return null
-            val labelX = tx ?: coords[0]; val labelY = ty ?: coords[1]
-            return CadEntity(doubleArrayOf(coords[0], coords[1], coords[2.coerceAtMost(coords.lastIndex)], coords[3.coerceAtMost(coords.lastIndex)]),
-                false, layer, color, type, text, (v(40) ?: 2.5).coerceAtLeast(0.1), 0.0).let {
-                it.copy(xy = doubleArrayOf(coords[0], coords[1], coords[2], coords[3], labelX, labelY))
-            }
+            if (x1 == null || y1 == null || x2 == null || y2 == null) return null
+            val lineX = v(10) ?: tx ?: x1
+            val lineY = v(20) ?: ty ?: y1
+            val dx = x2 - x1
+            val dy = y2 - y1
+            val length = kotlin.math.hypot(dx, dy).coerceAtLeast(1e-12)
+            val nx = -dy / length
+            val ny = dx / length
+            val offset = (lineX - x1) * nx + (lineY - y1) * ny
+            val p1x = x1 + nx * offset
+            val p1y = y1 + ny * offset
+            val p2x = x2 + nx * offset
+            val p2y = y2 + ny * offset
+            val labelX = tx ?: (p1x + p2x) * 0.5
+            val labelY = ty ?: (p1y + p2y) * 0.5
+            return CadEntity(
+                doubleArrayOf(x1, y1, x2, y2, p1x, p1y, p2x, p2y, labelX, labelY),
+                false, layer, color, type, text, (v(40) ?: 2.5).coerceAtLeast(0.1), 0.0
+            )
         }
         return null
     }
