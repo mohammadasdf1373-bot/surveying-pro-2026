@@ -19,6 +19,9 @@ class CadView(context: Context) : View(context) {
     private val store = GeometryStore()
     private data class HatchDrawItem(val definition: HatchDefinition, val segments: List<HatchSegment>)
     private val hatches = ArrayList<HatchDrawItem>()
+    private val hiddenLayers = HashSet<String>()
+    fun layerNames(): List<String> = store.all().map { it.layer }.distinct().sorted()
+    fun setLayerVisible(layer: String, visible: Boolean) { if (visible) hiddenLayers.remove(layer) else hiddenLayers.add(layer); invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(220,225,230); style=Paint.Style.STROKE; strokeWidth=1.4f }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(42,49,58); strokeWidth=1f }
     private var centerX=0.0; private var centerY=0.0; private var scale=1.0
@@ -41,7 +44,7 @@ class CadView(context: Context) : View(context) {
         synchronized(hatches){ hatches.add(HatchDrawItem(definition, segments)) }
         postInvalidateOnAnimation()
     }
-    fun clearDrawing(){ store.clear(); synchronized(hatches){hatches.clear()}; centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
+    fun clearDrawing(){ store.clear(); synchronized(hatches){hatches.clear()}; hiddenLayers.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
     fun entityCount()=store.size()
     fun fitDrawing() {
         val all=store.all(); if(all.isEmpty()) return
@@ -84,6 +87,17 @@ class CadView(context: Context) : View(context) {
             }
         }
         for(e in visible){
+            if (e.layer in hiddenLayers) continue
+            paint.color = e.colorArgb ?: Color.rgb(220,225,230)
+            if (e.kind == "DIMENSION") {
+                if (e.xy.size >= 4) c.drawLine(e.xy[0].toFloat(), e.xy[1].toFloat(), e.xy[2].toFloat(), e.xy[3].toFloat(), paint)
+                if (e.text.isNotBlank() && e.xy.size >= 6) drawCadText(c, e.text, e.xy[4], e.xy[5], e.textHeight, e.rotationDegrees)
+                continue
+            }
+            if (e.text.isNotBlank()) {
+                drawCadText(c, e.text, e.xy[0], e.xy[1], e.textHeight, e.rotationDegrees)
+                continue
+            }
             if(e.vertexCount==1){ c.drawCircle(e.xy[0].toFloat(),e.xy[1].toFloat(),(3.0/scale).toFloat(),paint); continue }
             val path=Path(); path.moveTo(e.xy[0].toFloat(),e.xy[1].toFloat())
             var i=2; while(i+1<e.xy.size){ path.lineTo(e.xy[i].toFloat(),e.xy[i+1].toFloat()); i+=2 }
@@ -91,6 +105,21 @@ class CadView(context: Context) : View(context) {
             c.drawPath(path,paint)
         }
         c.restore()
+    }
+    private fun drawCadText(canvas: Canvas, value: String, x: Double, y: Double, height: Double, rotation: Double) {
+        val lines = value.split('\n')
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paint.color
+            style = Paint.Style.FILL
+            textSize = height.toFloat().coerceIn(0.1f, 100000f)
+        }
+        canvas.save()
+        canvas.rotate(-rotation.toFloat(), x.toFloat(), y.toFloat())
+        canvas.scale(1f, -1f, x.toFloat(), y.toFloat())
+        lines.forEachIndexed { index, line ->
+            canvas.drawText(line, x.toFloat(), (y - index * height * 1.25).toFloat(), textPaint)
+        }
+        canvas.restore()
     }
     override fun onTouchEvent(event:MotionEvent):Boolean{
         scaleDetector.onTouchEvent(event)
