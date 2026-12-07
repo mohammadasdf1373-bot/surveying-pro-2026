@@ -17,7 +17,7 @@ import kotlin.math.min
 
 class CadView(context: Context) : View(context) {
     private val store = GeometryStore()
-    private data class HatchDrawItem(val definition: HatchDefinition, val segments: List<HatchSegment>)
+    private data class HatchDrawItem(val definition: HatchDefinition, val segments: List<HatchSegment>, val solidPath: Path)
     private val hatches = ArrayList<HatchDrawItem>()
     private val hiddenLayers = HashSet<String>()
     // Reuse render scratch buffers between frames; pan/zoom must not allocate a
@@ -50,7 +50,18 @@ class CadView(context: Context) : View(context) {
     }
     /** Accept precomputed pattern geometry so large hatches never block the UI thread. */
     fun addHatch(definition: HatchDefinition, segments: List<HatchSegment>){
-        synchronized(hatches){ hatches.add(HatchDrawItem(definition, segments)) }
+        val solidPath = Path().apply {
+            fillType = Path.FillType.EVEN_ODD
+            definition.boundaryLoops.forEach { loop ->
+                val vertices = loop.vertices
+                if (vertices.isNotEmpty()) {
+                    moveTo(vertices[0].x.toFloat(), vertices[0].y.toFloat())
+                    for (i in 1 until vertices.size) lineTo(vertices[i].x.toFloat(), vertices[i].y.toFloat())
+                    close()
+                }
+            }
+        }
+        synchronized(hatches){ hatches.add(HatchDrawItem(definition, segments, solidPath)) }
         postInvalidateOnAnimation()
     }
     fun clearDrawing(){ store.clear(); synchronized(hatches){hatches.clear()}; hiddenLayers.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
@@ -117,11 +128,9 @@ class CadView(context: Context) : View(context) {
         val halfW=width/2.0/scale
         val halfH=height/2.0/scale
         store.queryInto(WorldRect(centerX-halfW,centerY-halfH,centerX+halfW,centerY+halfH), visibleBuffer)
-        visibleBuffer.let { visible ->
-            lineBatches.values.forEach { it.reset() }
-            pathBatches.values.forEach { it.reset() }
-            textItems.clear()
-        }
+        lineBatches.values.forEach { it.reset() }
+        pathBatches.values.forEach { it.reset() }
+        textItems.clear()
 
         c.save()
         c.translate(width/2f,height/2f)
@@ -142,20 +151,9 @@ class CadView(context: Context) : View(context) {
         for(item in hatches){
             val hatchColor = item.definition.colorArgb
             if(item.definition.solid){
-                val hatchPath=Path().apply { fillType=Path.FillType.EVEN_ODD }
-                item.definition.boundaryLoops.forEach { loop ->
-                    val vertices = loop.vertices
-                    if(vertices.isNotEmpty()){
-                        hatchPath.moveTo(vertices[0].x.toFloat(),vertices[0].y.toFloat())
-                        for (i in 1 until vertices.size) {
-                            hatchPath.lineTo(vertices[i].x.toFloat(),vertices[i].y.toFloat())
-                        }
-                        hatchPath.close()
-                    }
-                }
                 paint.color = hatchColor
                 paint.style = Paint.Style.FILL
-                c.drawPath(hatchPath,paint)
+                c.drawPath(item.solidPath,paint)
                 paint.style = Paint.Style.STROKE
             } else {
                 for (seg in item.segments) {
