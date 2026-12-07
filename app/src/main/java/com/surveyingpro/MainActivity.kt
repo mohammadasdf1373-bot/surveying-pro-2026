@@ -69,17 +69,17 @@ class MainActivity : ComponentActivity() {
     private fun importDxf(input: java.io.InputStream, temporaryFile: File? = null) {
         try {
             var count = 0
-            val batch = ArrayList<CadEntity>(2_000)
+            val batch = ArrayList<CadEntity>(4_000)
             fun flushBatch() {
                 if (batch.isEmpty()) return
                 val chunk = batch.toList()
                 batch.clear()
-                runOnUiThread { cad.addEntities(chunk) }
+                cad.addEntities(chunk)
             }
             DxfStreamReader.read(input, { entity ->
                 batch += entity
                 count++
-                if (batch.size >= 2_000) flushBatch()
+                if (batch.size >= 4_000) flushBatch()
             }, { lines ->
                 if (lines % 20_000L == 0L) {
                     runOnUiThread { status.text = "در حال پردازش نقشه... $count عارضه" }
@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
             }, onHatch = { definition ->
                 count++
                 val segments = try { HatchRenderer.generateSegments(definition) } catch (_: Exception) { emptyList() }
-                runOnUiThread { cad.addHatch(definition, segments) }
+                cad.addHatch(definition, segments)
             })
             flushBatch()
             runOnUiThread {
