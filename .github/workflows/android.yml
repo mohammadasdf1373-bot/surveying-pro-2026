@@ -55,6 +55,20 @@ jobs:
           corepack enable
           corepack prepare pnpm@9.15.9 --activate
           pnpm install --frozen-lockfile
+          # Optimize the actual DWG conversion module, not only the C library.
+          # The upstream script links the Emscripten module separately from
+          # build:obj; raise that hot-path link from -O2 to -O3 + LTO + SIMD.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("script/build-wasm.mjs")
+          s = p.read_text()
+          old = "emcc -O2 "
+          assert s.count(old) == 1, "Unexpected upstream WASM link command; refusing a blind optimization patch"
+          s = s.replace(old, "emcc -O3 -flto -msimd128 ", 1)
+          p.write_text(s)
+          assert "emcc -O3 -flto -msimd128 " in s
+          PY
+          grep -n 'emcc -O3 -flto -msimd128' script/build-wasm.mjs
           pnpm build:prepare
           pnpm build:obj
           pnpm build:wasm
