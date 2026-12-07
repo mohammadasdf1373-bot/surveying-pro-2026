@@ -20,6 +20,12 @@ class CadView(context: Context) : View(context) {
     private data class HatchDrawItem(val definition: HatchDefinition, val segments: List<HatchSegment>)
     private val hatches = ArrayList<HatchDrawItem>()
     private val hiddenLayers = HashSet<String>()
+    // Reuse render scratch buffers between frames; pan/zoom must not allocate a
+    // fresh HashMap, Path collection and line arrays on every invalidate().
+    private val lineBatches = HashMap<Int, FloatBatch>()
+    private val pathBatches = HashMap<Int, Path>()
+    private val textItems = ArrayList<CadEntity>()
+    private val visibleBuffer = ArrayList<CadEntity>()
     fun layerNames(): List<String> = store.all().map { it.layer }.distinct().sorted()
     fun setLayerVisible(layer: String, visible: Boolean) { if (visible) hiddenLayers.remove(layer) else hiddenLayers.add(layer); invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(220,225,230); style=Paint.Style.STROKE; strokeWidth=1.4f }
@@ -92,7 +98,8 @@ class CadView(context: Context) : View(context) {
             values[size++] = y2
         }
 
-        fun toArray(): FloatArray = values.copyOf(size)
+        fun reset() { size = 0 }
+        fun values(): FloatArray = values
 
         private fun ensure(extra: Int) {
             val required = size + extra
@@ -109,7 +116,12 @@ class CadView(context: Context) : View(context) {
         c.drawColor(Color.rgb(17,21,27))
         val halfW=width/2.0/scale
         val halfH=height/2.0/scale
-        val visible=store.query(WorldRect(centerX-halfW,centerY-halfH,centerX+halfW,centerY+halfH))
+        store.queryInto(WorldRect(centerX-halfW,centerY-halfH,centerX+halfW,centerY+halfH), visibleBuffer)
+        visibleBuffer.let { visible ->
+            lineBatches.values.forEach { it.reset() }
+            pathBatches.values.forEach { it.reset() }
+            textItems.clear()
+        }
 
         c.save()
         c.translate(width/2f,height/2f)
@@ -120,18 +132,14 @@ class CadView(context: Context) : View(context) {
         // Batch independent line segments by color. This replaces one Canvas
         // draw call per LINE (and per patterned hatch stroke) with a handful
         // of drawLines calls, similar to a CAD graphics system's geometry batches.
-        val lineBatches = HashMap<Int, FloatBatch>()
-        val pathBatches = HashMap<Int, Path>()
-        val textItems = ArrayList<CadEntity>()
-
         fun addLine(color: Int, x1: Double, y1: Double, x2: Double, y2: Double) {
             lineBatches.getOrPut(color) { FloatBatch() }.add(
                 x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat()
             )
         }
 
-        val hatchSnapshot = synchronized(hatches){ hatches.toList() }
-        for(item in hatchSnapshot){
+        synchronized(hatches) {
+        for(item in hatches){
             val hatchColor = item.definition.colorArgb
             if(item.definition.solid){
                 val hatchPath=Path().apply { fillType=Path.FillType.EVEN_ODD }
@@ -155,8 +163,9 @@ class CadView(context: Context) : View(context) {
                 }
             }
         }
+        }
 
-        for(e in visible){
+        for(e in visibleBuffer){
             if (e.layer in hiddenLayers) continue
             val color = e.colorArgb ?: Color.rgb(220,225,230)
             if (e.kind == "DIMENSION") {
@@ -196,7 +205,7 @@ class CadView(context: Context) : View(context) {
         for ((color, batch) in lineBatches) {
             if (batch.size == 0) continue
             paint.color = color
-            c.drawLines(batch.toArray(),paint)
+            c.drawLines(batch.values(),0,batch.size,paint)
         }
         for ((color, path) in pathBatches) {
             paint.color = color
