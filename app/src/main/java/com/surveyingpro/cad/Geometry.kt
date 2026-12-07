@@ -49,6 +49,10 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     private val entities = ArrayList<CadEntity>()
     private val cells = HashMap<Long, MutableList<Int>>()
     private val overflow = ArrayList<Int>()
+    // Reusable query marks avoid allocating a boxed LinkedHashSet on every frame.
+    private var queryMarks = IntArray(0)
+    private var queryStamp = 0
+    private var queryIds = IntArray(0)
     private var minX = Double.POSITIVE_INFINITY
     private var minY = Double.POSITIVE_INFINITY
     private var maxX = Double.NEGATIVE_INFINITY
@@ -95,7 +99,28 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     }
 
     @Synchronized fun query(r: WorldRect): List<CadEntity> {
-        val found = LinkedHashSet<Int>()
+        val size = entities.size
+        if (size == 0) return emptyList()
+        if (queryMarks.size < size) {
+            queryMarks = IntArray(size)
+            queryIds = IntArray(size)
+            queryStamp = 0
+        }
+        queryStamp++
+        if (queryStamp == Int.MAX_VALUE) {
+            queryMarks.fill(0)
+            queryStamp = 1
+        }
+        val stamp = queryStamp
+        var foundCount = 0
+
+        fun addCandidate(id: Int) {
+            if (queryMarks[id] != stamp) {
+                queryMarks[id] = stamp
+                queryIds[foundCount++] = id
+            }
+        }
+
         val x0 = floor(r.minX / cellSize).toLong()
         val x1 = floor(r.maxX / cellSize).toLong()
         val y0 = floor(r.minY / cellSize).toLong()
@@ -103,19 +128,28 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         val nx = x1 - x0 + 1
         val ny = y1 - y0 + 1
         if (nx <= 0L || ny <= 0L || nx > 10000L || ny > 10000L || nx * ny > 10000L) {
-            return entities.filter { intersects(it, r) }
+            val result = ArrayList<CadEntity>()
+            for (entity in entities) if (intersects(entity, r)) result.add(entity)
+            return result
         }
+
         var x = x0
         while (x <= x1) {
             var y = y0
             while (y <= y1) {
-                cells[key(x, y)]?.let { found.addAll(it) }
+                cells[key(x, y)]?.forEach(::addCandidate)
                 y++
             }
             x++
         }
-        found.addAll(overflow)
-        return found.asSequence().map { entities[it] }.filter { intersects(it, r) }.toList()
+        overflow.forEach(::addCandidate)
+
+        val result = ArrayList<CadEntity>(foundCount)
+        for (i in 0 until foundCount) {
+            val entity = entities[queryIds[i]]
+            if (intersects(entity, r)) result.add(entity)
+        }
+        return result
     }
 
     @Synchronized fun all(): List<CadEntity> = entities.toList()
@@ -127,6 +161,9 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
         entities.clear()
         cells.clear()
         overflow.clear()
+        queryMarks = IntArray(0)
+        queryIds = IntArray(0)
+        queryStamp = 0
         minX = Double.POSITIVE_INFINITY
         minY = Double.POSITIVE_INFINITY
         maxX = Double.NEGATIVE_INFINITY
