@@ -1,7 +1,7 @@
 name: Android Build
 on:
   push:
-    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix, version-31-dwg-core-fix ]
+    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix, version-31-dwg-core-fix, version-40-dwg-core-fix ]
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,17 +58,16 @@ jobs:
           pnpm build:prepare
           pnpm build:obj
           pnpm build:wasm
-          pnpm copy
-          echo "Checking generated WebAssembly files"
-          test -s wasm/libredwg-web.js || { echo "Missing generated JS module"; exit 1; }
-          test -s wasm/libredwg-web.wasm || { echo "Missing generated WASM binary"; exit 1; }
-          grep -q 'export default' wasm/libredwg-web.js || { echo "Generated JS module has no ES-module default export"; tail -n 8 wasm/libredwg-web.js; exit 1; }
+          echo "Checking generated WebAssembly files before copying"
+          test -s ../../build-wasm/libredwg-web.js || { echo "Missing generated JS module in build-wasm"; exit 1; }
+          test -s ../../build-wasm/libredwg-web.wasm || { echo "Missing generated WASM binary in build-wasm"; exit 1; }
+          grep -q 'export default' ../../build-wasm/libredwg-web.js || { echo "Generated JS module has no ES-module default export"; tail -n 8 ../../build-wasm/libredwg-web.js; exit 1; }
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm"
-          cp wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
-          cp wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
-          test -s "$GITHUB_WORKSPACE/COPYING" || { echo "LibreDWG COPYING license file missing"; exit 1; }
-          cp "$GITHUB_WORKSPACE/COPYING" "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
-          echo "LibreDWG runtime copied into Android assets"
+          cp ../../build-wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/libredwg-web.js"
+          cp ../../build-wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/libredwg-web.wasm"
+          test -s /tmp/libredwg-web/COPYING || { echo "LibreDWG COPYING license file missing in upstream source"; exit 1; }
+          cp /tmp/libredwg-web/COPYING "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
+          echo "LibreDWG runtime and license copied directly from build outputs"
       - name: Verify DWG worker module and patched runtime
         run: |
           grep -q 'export default' app/src/main/assets/dwg/wasm/libredwg-web.js
@@ -86,6 +85,6 @@ jobs:
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: SurveyingPro-v31-dwg-core-fix
+          name: SurveyingPro-v40-dwg-core-fix
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
