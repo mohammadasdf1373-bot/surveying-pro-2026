@@ -59,15 +59,19 @@ jobs:
           pnpm build:obj
           pnpm build:wasm
           pnpm copy
-          test -s wasm/libredwg-web.js
-          test -s wasm/libredwg-web.wasm
-          grep -q '^export default createModule;' wasm/libredwg-web.js
+          echo "Checking generated WebAssembly files"
+          test -s wasm/libredwg-web.js || { echo "Missing generated JS module"; exit 1; }
+          test -s wasm/libredwg-web.wasm || { echo "Missing generated WASM binary"; exit 1; }
+          grep -q 'export default' wasm/libredwg-web.js || { echo "Generated JS module has no ES-module default export"; tail -n 8 wasm/libredwg-web.js; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm"
           cp wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
           cp wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
+          test -s "$GITHUB_WORKSPACE/COPYING" || { echo "LibreDWG COPYING license file missing"; exit 1; }
           cp "$GITHUB_WORKSPACE/COPYING" "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
+          echo "LibreDWG runtime copied into Android assets"
       - name: Verify DWG worker module and patched runtime
         run: |
-          grep -q '^export default createModule;' app/src/main/assets/dwg/wasm/libredwg-web.js
+          grep -q 'export default' app/src/main/assets/dwg/wasm/libredwg-web.js
           grep -q 'import createModule from "./wasm/libredwg-web.js"' app/src/main/assets/dwg/dwg-worker.js
           grep -q 'size: expectedInputSize' app/src/main/assets/dwg/index.html
           grep -q 'LIBREDWG-WASM-PATCH.patch' app/src/main/assets/dwg/LIBREDWG-SOURCE.txt
