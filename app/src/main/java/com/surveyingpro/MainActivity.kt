@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
                 ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
                 ?: (uri.lastPathSegment ?: "")
             if (displayName.endsWith(".dwg", ignoreCase = true)) {
-                status.text = "آماده‌سازی فایل DWG..."
+                status.text = "در حال آماده‌سازی نقشه..."
                 worker.execute {
                     try {
                         val input = File.createTempFile("surveyingpro-input-", ".dwg", cacheDir)
@@ -39,26 +39,26 @@ class MainActivity : ComponentActivity() {
                             input.outputStream().use { target -> source.copyTo(target, 1024 * 1024) }
                         } ?: throw IllegalStateException("فایل قابل خواندن نیست")
                         runOnUiThread {
-                            status.text = "در حال تبدیل DWG به DXF..."
+                            status.text = "در حال آماده‌سازی نقشه..."
                             dwgConverter.convert(input)
                         }
                     } catch (error: Exception) {
                         runOnUiThread {
-                            status.text = "خطا در آماده‌سازی DWG"
-                            Toast.makeText(this, error.message ?: "DWG error", Toast.LENGTH_LONG).show()
+                            status.text = "آماده‌سازی نقشه انجام نشد"
+                            Toast.makeText(this, "فایل قابل خواندن نیست", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
             } else {
-                status.text = "در حال خواندن DXF..."
+                status.text = "در حال بارگذاری نقشه..."
                 worker.execute {
                     try {
                         contentResolver.openInputStream(uri)?.use { importDxf(it) }
                             ?: throw IllegalStateException("فایل قابل خواندن نیست")
                     } catch (error: Exception) {
                         runOnUiThread {
-                            status.text = "خطا در خواندن DXF"
-                            Toast.makeText(this, error.message ?: "DXF error", Toast.LENGTH_LONG).show()
+                            status.text = "خطا در بارگذاری نقشه"
+                            Toast.makeText(this, error.message ?: "خطای نقشه", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
                 if (batch.size >= 2_000) flushBatch()
             }, { lines ->
                 if (lines % 20_000L == 0L) {
-                    runOnUiThread { status.text = "در حال پردازش DXF... $count عارضه" }
+                    runOnUiThread { status.text = "در حال پردازش نقشه... $count عارضه" }
                 }
             }, onHatch = { definition ->
                 count++
@@ -140,15 +140,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onDwgConverted(file: File) {
-        status.text = "DWG با موفقیت تبدیل شد؛ در حال بارگذاری DXF..."
+        status.text = "نقشه آماده شد؛ در حال بارگذاری..."
         worker.execute {
             try {
                 importDxf(FileInputStream(file), file)
             } catch (error: Exception) {
                 file.delete()
                 runOnUiThread {
-                    status.text = "خطا در خواندن DXF تبدیل‌شده"
-                    Toast.makeText(this, error.message ?: "DXF import error", Toast.LENGTH_LONG).show()
+                    status.text = "خطا در بارگذاری نقشه آماده‌شده"
+                    Toast.makeText(this, "بارگذاری نقشه انجام نشد", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
             onConverted = { file -> onDwgConverted(file) },
             onStatus = { message -> status.text = message },
             onError = { message ->
-                status.text = "خطا در تبدیل DWG"
+                status.text = "آماده‌سازی نقشه انجام نشد"
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         )
