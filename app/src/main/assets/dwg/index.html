@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Surveying Pro DWG Engine</title></head>
+<html lang="fa">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Surveying Pro</title></head>
 <body>
 <script type="module">
 let worker = null;
 const CHUNK_SIZE = 512 * 1024;
 function fail(message) {
-  try { AndroidDwgBridge.fail(String(message || "DWG conversion failed")); } catch (_) {}
+  try { AndroidDwgBridge.fail(String(message || "آماده‌سازی نقشه انجام نشد.")); } catch (_) {}
 }
 function bytesToBase64(bytes) {
   let binary = "";
@@ -19,8 +19,8 @@ function bytesToBase64(bytes) {
 window.startDwgConversion = async function () {
   try {
     if (worker) worker.terminate();
-    worker = new Worker("./dwg-worker.js", { type: "module", name: "SurveyingPro-LibreDWG" });
-    worker.onerror = event => fail(event.message || "DWG worker failed");
+    worker = new Worker("./dwg-worker.js", { type: "module", name: "SurveyingPro-MapWorker" });
+    worker.onerror = () => fail("آماده‌سازی نقشه انجام نشد.");
     worker.onmessage = async event => {
       const message = event.data || {};
       if (message.type === "ready") {
@@ -38,7 +38,7 @@ window.startDwgConversion = async function () {
             await new Promise(resolve => setTimeout(resolve, 0));
           }
           worker.postMessage({ type: "finish" });
-        } catch (error) { fail(error); }
+        } catch (_) { fail("آماده‌سازی نقشه انجام نشد."); }
       } else if (message.type === "output-start") {
         AndroidDwgBridge.beginOutput();
       } else if (message.type === "output-chunk") {
@@ -48,20 +48,20 @@ window.startDwgConversion = async function () {
         worker.terminate();
         worker = null;
       } else if (message.type === "progress") {
-        AndroidDwgBridge.status(String(message.message || "در حال تبدیل DWG..."));
+        AndroidDwgBridge.status(String(message.message || "در حال آماده‌سازی نقشه..."));
       } else if (message.type === "error") {
-        fail(message.message || "LibreDWG conversion error");
+        fail(message.message || "آماده‌سازی نقشه انجام نشد.");
         worker.terminate();
         worker = null;
       }
     };
     worker.postMessage({ type: "start" });
-  } catch (error) { fail(error); }
+  } catch (_) { fail("آماده‌سازی نقشه انجام نشد."); }
 };
 window.cancelDwgConversion = function () {
   if (worker) worker.terminate();
   worker = null;
-  AndroidDwgBridge.fail("تبدیل فایل لغو شد");
+  AndroidDwgBridge.fail("عملیات لغو شد.");
 };
 </script>
 </body></html>
