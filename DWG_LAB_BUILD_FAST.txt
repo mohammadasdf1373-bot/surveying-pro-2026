@@ -1,0 +1,1 @@
+Build DWG Lab against verified LibreDWG runtime already bundled in v40.
