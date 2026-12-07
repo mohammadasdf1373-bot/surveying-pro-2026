@@ -123,7 +123,8 @@ class DwgWebViewConverter(
             }
             val mb = size.coerceAtLeast(0) / (1024.0 * 1024.0)
             view.post {
-                onStatus("DXF تبدیل‌شده: ${\"%.1f\".format(java.util.Locale.US, mb)} MB؛ پردازش مستقیم و مرحله‌ای...")
+                val sizeText = String.format(java.util.Locale.US, "%.1f", mb)
+                onStatus("DXF تبدیل‌شده: $sizeText MB؛ پردازش مستقیم و مرحله‌ای...")
                 onConverted(pipeIn)
             }
         }
