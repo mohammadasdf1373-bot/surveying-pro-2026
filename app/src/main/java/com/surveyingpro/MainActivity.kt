@@ -44,14 +44,17 @@ class MainActivity : ComponentActivity() {
         importing = true
         worker.execute {
             try {
+                val copyStarted = android.os.SystemClock.elapsedRealtime()
                 val input = File.createTempFile("surveyingpro-a-input-", ".dwg", cacheDir)
                 contentResolver.openInputStream(uri)?.use { source ->
                     input.outputStream().buffered(1024 * 1024).use { target ->
                         source.copyTo(target, 1024 * 1024)
                     }
                 } ?: throw IllegalStateException("فایل قابل خواندن نیست")
+                val copiedMb = input.length() / (1024.0 * 1024.0)
+                val copySeconds = (android.os.SystemClock.elapsedRealtime() - copyStarted) / 1000.0
                 runOnUiThread {
-                    setStatus("در حال تبدیل DWG به هندسه قابل نمایش...")
+                    setStatus("کپی فایل: ${"%.1f".format(java.util.Locale.US, copiedMb)} MB در ${"%.1f".format(java.util.Locale.US, copySeconds)} ثانیه؛ راه‌اندازی موتور...")
                     converter.convert(input)
                 }
             } catch (e: Exception) {
@@ -74,6 +77,7 @@ class MainActivity : ComponentActivity() {
             val batch = ArrayList<CadEntity>(8_192)
             cad.beginBulkLoad()
             val parseStarted = android.os.SystemClock.elapsedRealtime()
+            var lastProgressAt = parseStarted
             try {
                 FileInputStream(file).use { input -> DxfStreamReader.read(
                     input,
@@ -86,9 +90,12 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onProgress = { lines ->
-                        if (lines % 100_000L == 0L) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastProgressAt >= 1000L) {
+                            lastProgressAt = now
                             val parsed = count
-                            runOnUiThread { setStatus("در حال خواندن عوارض: $parsed") }
+                            val seconds = (now - parseStarted) / 1000.0
+                            runOnUiThread { setStatus("خواندن عوارض: $parsed — ${"%.1f".format(java.util.Locale.US, seconds)} ثانیه") }
                         }
                     },
                     onHatch = { hatch ->
