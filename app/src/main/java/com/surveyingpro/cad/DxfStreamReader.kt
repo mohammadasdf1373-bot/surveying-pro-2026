@@ -185,6 +185,73 @@ object DxfStreamReader {
         fields.firstOrNull { it.first == code }?.second?.toDoubleOrNull()
 
     private fun decode(type: String, fields: List<Pair<Int, String>>, layerColors: Map<String, Int>): CadEntity? {
+        // Fast paths for the most numerous DXF primitives. Decode their fields
+        // in one pass instead of repeatedly scanning the record for each value.
+        if (type == "LINE" || type == "POINT") {
+            var layer = "0"
+            var trueColor: Long? = null
+            var colorIndex: Int? = null
+            var x1: Double? = null; var y1: Double? = null
+            var x2: Double? = null; var y2: Double? = null
+            for ((code, raw) in fields) {
+                when (code) {
+                    8 -> layer = raw
+                    420 -> trueColor = raw.toLongOrNull()
+                    62 -> colorIndex = raw.toIntOrNull()
+                    10 -> x1 = raw.toDoubleOrNull()
+                    20 -> y1 = raw.toDoubleOrNull()
+                    11 -> x2 = raw.toDoubleOrNull()
+                    21 -> y2 = raw.toDoubleOrNull()
+                }
+            }
+            val color = when {
+                trueColor != null -> (0xFF000000L or (trueColor!! and 0x00FFFFFFL)).toInt()
+                colorIndex == null || colorIndex == 256 -> layerColors[layer]
+                colorIndex == 0 -> null
+                else -> aciColor(colorIndex!!)
+            }
+            val ax = x1 ?: return null
+            val ay = y1 ?: return null
+            if (type == "POINT") return CadEntity(doubleArrayOf(ax, ay), false, layer, color, type)
+            val bx = x2 ?: return null
+            val by = y2 ?: return null
+            if (ax == bx && ay == by) return null
+            return CadEntity(doubleArrayOf(ax, ay, bx, by), false, layer, color, type)
+        }
+        if (type == "LWPOLYLINE") {
+            var layer = "0"
+            var trueColor: Long? = null
+            var colorIndex: Int? = null
+            var flags = 0
+            val coordinates = ArrayList<Double>()
+            var pendingX: Double? = null
+            for ((code, raw) in fields) {
+                when (code) {
+                    8 -> layer = raw
+                    420 -> trueColor = raw.toLongOrNull()
+                    62 -> colorIndex = raw.toIntOrNull()
+                    70 -> flags = raw.toIntOrNull() ?: 0
+                    10 -> pendingX = raw.toDoubleOrNull()
+                    20 -> {
+                        val x = pendingX
+                        if (x != null) {
+                            val y = raw.toDoubleOrNull()
+                            if (y != null) { coordinates.add(x); coordinates.add(y) }
+                            pendingX = null
+                        }
+                    }
+                }
+            }
+            if (coordinates.size < 4) return null
+            val color = when {
+                trueColor != null -> (0xFF000000L or (trueColor!! and 0x00FFFFFFL)).toInt()
+                colorIndex == null || colorIndex == 256 -> layerColors[layer]
+                colorIndex == 0 -> null
+                else -> aciColor(colorIndex!!)
+            }
+            return CadEntity(coordinates.toDoubleArray(), (flags and 1) == 1 && coordinates.size >= 6, layer, color, type)
+        }
+
         val layer = fields.firstOrNull { it.first == 8 }?.second ?: "0"
         val trueColor = fields.firstOrNull { it.first == 420 }?.second?.toLongOrNull()
         val colorIndex = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
@@ -196,31 +263,6 @@ object DxfStreamReader {
         }
         fun v(code: Int) = value(fields, code)
         fun flag() = fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() ?: 0
-        if (type == "LINE") {
-            val x1 = v(10) ?: return null; val y1 = v(20) ?: return null
-            val x2 = v(11) ?: return null; val y2 = v(21) ?: return null
-            if (x1 == x2 && y1 == y2) return null
-            return CadEntity(doubleArrayOf(x1, y1, x2, y2), false, layer, color, type)
-        }
-        if (type == "POINT") {
-            val x = v(10) ?: return null; val y = v(20) ?: return null
-            return CadEntity(doubleArrayOf(x, y), false, layer, color, type)
-        }
-        if (type == "LWPOLYLINE") {
-            val vertices = ArrayList<Pair<Double, Double>>()
-            var pendingX: Double? = null
-            for ((code, raw) in fields) {
-                if (code == 10) pendingX = raw.toDoubleOrNull()
-                if (code == 20 && pendingX != null) {
-                    raw.toDoubleOrNull()?.let { vertices += pendingX!! to it }
-                    pendingX = null
-                }
-            }
-            if (vertices.size < 2) return null
-            val xy = DoubleArray(vertices.size * 2)
-            vertices.forEachIndexed { i, p -> xy[i * 2] = p.first; xy[i * 2 + 1] = p.second }
-            return CadEntity(xy, (flag() and 1) == 1 && vertices.size >= 3, layer, color, type)
-        }
         if (type == "ELLIPSE") {
             val cx = v(10) ?: return null; val cy = v(20) ?: return null
             val ax = v(11) ?: return null; val ay = v(21) ?: return null
