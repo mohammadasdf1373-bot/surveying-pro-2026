@@ -71,7 +71,7 @@ window.startDwgConversion = async function () {
           worker = null;
         }
       } else if (message.type === "output-start") {
-        AndroidDwgBridge.beginOutput();
+        AndroidDwgBridge.beginOutput(Number(message.size) || 0);
       } else if (message.type === "output-chunk") {
         AndroidDwgBridge.writeOutputChunk(bytesToBase64(new Uint8Array(message.buffer)));
       } else if (message.type === "output-finish") {
