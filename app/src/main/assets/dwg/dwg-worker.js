@@ -67,7 +67,11 @@ self.onmessage = async event => {
       inputStream = null;
 
       // Reject non-DWG input before entering native parser code.
-      const header = runtime.FS.readFile(INPUT_PATH, { encoding: "binary" }).subarray(0, 6);
+      const headerFd = runtime.FS.open(INPUT_PATH, "r");
+      const header = new Uint8Array(6);
+      const headerRead = runtime.FS.read(headerFd, header, 0, 6, 0);
+      runtime.FS.close(headerFd);
+      if (headerRead !== 6) throw new Error("Incomplete DWG header");
       const signature = String.fromCharCode(...header);
       if (!/^AC10[0-9]{2}$/.test(signature)) {
         throw new Error("Unsupported DWG signature");
