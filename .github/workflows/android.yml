@@ -1,7 +1,7 @@
 name: Android Build
 on:
   push:
-    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild ]
+    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix ]
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,6 +39,11 @@ jobs:
           cp package/wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
           cp package/wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
           cp "$GITHUB_WORKSPACE/COPYING" "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
+      - name: Verify DWG worker module exports
+        run: |
+          grep -q '^export default createModule;' app/src/main/assets/dwg/wasm/libredwg-web.js || true
+          grep -q 'import createModule from "./wasm/libredwg-web.js"' app/src/main/assets/dwg/dwg-worker.js
+          grep -q 'size: expectedInputSize' app/src/main/assets/dwg/index.html
       - name: Verify Android SDK
         run: |
           test -d "$ANDROID_HOME/platforms"
@@ -50,6 +55,6 @@ jobs:
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: SurveyingPro-v30-debug
+          name: SurveyingPro-v30-memory-fix
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
