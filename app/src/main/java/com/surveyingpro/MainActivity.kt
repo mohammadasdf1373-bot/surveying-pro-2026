@@ -168,19 +168,20 @@ class MainActivity : ComponentActivity() {
         worker.execute {
             var local: File? = null
             try {
-                local = File.createTempFile("dwglab-input-", if (isDwg) ".dwg" else ".dxf", cacheDir)
+                val sourceFile = File.createTempFile("dwglab-input-", if (isDwg) ".dwg" else ".dxf", cacheDir)
+                local = sourceFile
                 contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(local).use { output -> input.copyTo(output, 1024 * 1024) }
+                    FileOutputStream(sourceFile).use { output -> input.copyTo(output, 1024 * 1024) }
                 } ?: throw IllegalStateException("سیستم نتوانست فایل را باز کند.")
                 if (isDwg) {
                     runOnUiThread {
                         status.text = "فایل دریافت شد؛ موتور LibreDWG در حال تبدیل است..."
-                        converter.convert(local!!)
+                        converter.convert(sourceFile)
                     }
                 } else {
                     val copy = File.createTempFile("dwglab-output-", ".dxf", cacheDir)
-                    local.copyTo(copy, overwrite = true)
-                    local.delete()
+                    sourceFile.copyTo(copy, overwrite = true)
+                    sourceFile.delete()
                     importDxf(copy, name)
                 }
             } catch (e: Exception) {
