@@ -101,7 +101,7 @@ class DwgWebViewConverter(
 
         @JavascriptInterface fun readInputChunk(offset: Int, requestedLength: Int): String {
             val handle = inputHandle ?: throw IllegalStateException("فایل ورودی باز نیست")
-            require(offset >= 0 && requestedLength in 1..(4 * 1024 * 1024))
+            require(offset >= 0 && requestedLength in 1..(1024 * 1024))
             synchronized(this@DwgWebViewConverter) {
                 val remaining = (handle.length() - offset).coerceAtLeast(0L)
                 val count = minOf(requestedLength.toLong(), remaining).toInt()
@@ -117,7 +117,7 @@ class DwgWebViewConverter(
             synchronized(this@DwgWebViewConverter) {
                 try { outputStream?.close() } catch (_: Exception) {}
                 try { outputInput?.close() } catch (_: Exception) {}
-                pipeIn = PipedInputStream(1024 * 1024)
+                pipeIn = PipedInputStream(2 * 1024 * 1024)
                 outputInput = pipeIn
                 outputStream = PipedOutputStream(pipeIn)
             }
