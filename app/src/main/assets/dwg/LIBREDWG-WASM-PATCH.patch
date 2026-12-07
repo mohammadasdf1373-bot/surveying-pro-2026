@@ -1,14 +1,14 @@
 diff --git a/src/bits.c b/src/bits.c
 --- a/src/bits.c
 +++ b/src/bits.c
-@@
+@@ -1060,2 +1060,2 @@
 -#define MAX_BYTE_UMC 8
 -  unsigned char byte[MAX_BYTE_UMC] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 +#define MAX_BYTE_UMC 10
 +  unsigned char byte[MAX_BYTE_UMC] = { 0 };
-@@
+@@ -1366,1 +1366,1 @@
 -      if (handle->size > sizeof (BITCODE_RC *))
 +      if (handle->size > 8)
-@@
+@@ -1382,1 +1382,1 @@
 -  if (handle->size > sizeof (BITCODE_RC *) || handle->code > 14)
 +  if (handle->size > 8 || handle->code > 14)
