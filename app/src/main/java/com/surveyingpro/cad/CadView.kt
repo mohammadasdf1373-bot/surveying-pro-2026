@@ -8,11 +8,26 @@ import android.graphics.Path
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import com.surveyingpro.cad.engine.HatchDefinition
+import com.surveyingpro.cad.engine.HatchRenderer
+import com.surveyingpro.cad.engine.HatchSegment
+import com.surveyingpro.cad.engine.Vec2
 import kotlin.math.max
 import kotlin.math.min
 
 class CadView(context: Context) : View(context) {
     private val store = GeometryStore()
+    private data class HatchDrawItem(val definition: HatchDefinition, val segments: List<HatchSegment>, val solidPath: Path)
+    private val hatches = ArrayList<HatchDrawItem>()
+    private val hiddenLayers = HashSet<String>()
+    // Reuse render scratch buffers between frames; pan/zoom must not allocate a
+    // fresh HashMap, Path collection and line arrays on every invalidate().
+    private val lineBatches = HashMap<Int, FloatBatch>()
+    private val pathBatches = HashMap<Int, Path>()
+    private val textItems = ArrayList<CadEntity>()
+    private val visibleBuffer = ArrayList<CadEntity>()
+    fun layerNames(): List<String> = store.all().map { it.layer }.distinct().sorted()
+    fun setLayerVisible(layer: String, visible: Boolean) { if (visible) hiddenLayers.remove(layer) else hiddenLayers.add(layer); invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(220,225,230); style=Paint.Style.STROKE; strokeWidth=1.4f }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(42,49,58); strokeWidth=1f }
     private var centerX=0.0; private var centerY=0.0; private var scale=1.0
@@ -28,37 +43,196 @@ class CadView(context: Context) : View(context) {
         }
     })
     fun addEntity(e:CadEntity){ store.add(e); postInvalidateOnAnimation() }
-    fun clearDrawing(){ store.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
+    fun addEntities(batch: Collection<CadEntity>){ if(batch.isNotEmpty()){ store.addAll(batch); postInvalidateOnAnimation() } }
+    /** Call from a background worker for complex patterned hatches. */
+    fun addHatch(definition: HatchDefinition){
+        addHatch(definition, HatchRenderer.generateSegments(definition))
+    }
+    /** Accept precomputed pattern geometry so large hatches never block the UI thread. */
+    fun addHatch(definition: HatchDefinition, segments: List<HatchSegment>){
+        val solidPath = Path().apply {
+            fillType = Path.FillType.EVEN_ODD
+            definition.boundaryLoops.forEach { loop ->
+                val vertices = loop.vertices
+                if (vertices.isNotEmpty()) {
+                    moveTo(vertices[0].x.toFloat(), vertices[0].y.toFloat())
+                    for (i in 1 until vertices.size) lineTo(vertices[i].x.toFloat(), vertices[i].y.toFloat())
+                    close()
+                }
+            }
+        }
+        synchronized(hatches){ hatches.add(HatchDrawItem(definition, segments, solidPath)) }
+        postInvalidateOnAnimation()
+    }
+    fun clearDrawing(){ store.clear(); synchronized(hatches){hatches.clear()}; hiddenLayers.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
     fun entityCount()=store.size()
     fun fitDrawing() {
-        val all=store.all(); if(all.isEmpty()) return
-        // Robust initial framing: use the central 90% of entity centers so isolated remote objects
-        // cannot collapse the useful drawing into a tiny speck.
-        val cx=all.map { (it.minX+it.maxX)/2 }.sorted()
-        val cy=all.map { (it.minY+it.maxY)/2 }.sorted()
-        fun percentile(a:List<Double>,p:Double)=a[((a.size-1)*p).toInt()]
-        centerX=percentile(cx,.5); centerY=percentile(cy,.5)
-        val radii=all.map { max(kotlin.math.abs(it.minX-centerX),kotlin.math.abs(it.maxX-centerX)).coerceAtLeast(max(kotlin.math.abs(it.minY-centerY),kotlin.math.abs(it.maxY-centerY))) }.sorted()
-        val radius=percentile(radii,.90).coerceAtLeast(1.0)
-        scale=(min(width.toDouble(),height.toDouble())/(radius*2.4)).coerceIn(1e-8,1e8)
+        // Use the store's running bounds. Never copy/sort every entity on the UI thread.
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        store.bounds()?.let { b ->
+            minX = b[0]; minY = b[1]; maxX = b[2]; maxY = b[3]
+        }
+        synchronized(hatches) {
+            for (item in hatches) {
+                for (loop in item.definition.boundaryLoops) {
+                    for (point in loop.vertices) {
+                        if (point.x < minX) minX = point.x
+                        if (point.y < minY) minY = point.y
+                        if (point.x > maxX) maxX = point.x
+                        if (point.y > maxY) maxY = point.y
+                    }
+                }
+            }
+        }
+        if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite()) return
+        centerX = minX + (maxX - minX) / 2.0
+        centerY = minY + (maxY - minY) / 2.0
+        val radius = max(maxX - minX, maxY - minY).coerceAtLeast(2.0) / 2.0
+        scale = (min(width.toDouble(), height.toDouble()) / (radius * 2.2)).coerceIn(1e-8, 1e8)
         invalidate()
     }
     private fun screenToWorldX(x:Float)=centerX+(x-width/2f)/scale
     private fun screenToWorldY(y:Float)=centerY-(y-height/2f)/scale
+    private class FloatBatch(initialCapacity: Int = 1024) {
+        private var values = FloatArray(initialCapacity)
+        var size: Int = 0
+            private set
+
+        fun add(x1: Float, y1: Float, x2: Float, y2: Float) {
+            ensure(4)
+            values[size++] = x1
+            values[size++] = y1
+            values[size++] = x2
+            values[size++] = y2
+        }
+
+        fun reset() { size = 0 }
+        fun values(): FloatArray = values
+
+        private fun ensure(extra: Int) {
+            val required = size + extra
+            if (required > values.size) {
+                var capacity = values.size.coerceAtLeast(16)
+                while (capacity < required) capacity = (capacity * 2).coerceAtMost(Int.MAX_VALUE / 2)
+                values = values.copyOf(capacity)
+            }
+        }
+    }
+
     override fun onDraw(c:Canvas){
-        super.onDraw(c); c.drawColor(Color.rgb(17,21,27))
-        val halfW=width/2.0/scale; val halfH=height/2.0/scale
-        val visible=store.query(WorldRect(centerX-halfW,centerY-halfH,centerX+halfW,centerY+halfH))
-        c.save(); c.translate(width/2f,height/2f); c.scale(scale.toFloat(),-scale.toFloat()); c.translate(-centerX.toFloat(),-centerY.toFloat())
+        super.onDraw(c)
+        c.drawColor(Color.rgb(17,21,27))
+        val halfW=width/2.0/scale
+        val halfH=height/2.0/scale
+        store.queryInto(WorldRect(centerX-halfW,centerY-halfH,centerX+halfW,centerY+halfH), visibleBuffer)
+        lineBatches.values.forEach { it.reset() }
+        pathBatches.values.forEach { it.reset() }
+        textItems.clear()
+
+        c.save()
+        c.translate(width/2f,height/2f)
+        c.scale(scale.toFloat(),-scale.toFloat())
+        c.translate(-centerX.toFloat(),-centerY.toFloat())
         paint.strokeWidth=(1.4/scale).toFloat().coerceIn(.00001f,10000f)
-        for(e in visible){
-            if(e.vertexCount==1){ c.drawCircle(e.xy[0].toFloat(),e.xy[1].toFloat(),(3.0/scale).toFloat(),paint); continue }
-            val path=Path(); path.moveTo(e.xy[0].toFloat(),e.xy[1].toFloat())
-            var i=2; while(i+1<e.xy.size){ path.lineTo(e.xy[i].toFloat(),e.xy[i+1].toFloat()); i+=2 }
+
+        // Batch independent line segments by color. This replaces one Canvas
+        // draw call per LINE (and per patterned hatch stroke) with a handful
+        // of drawLines calls, similar to a CAD graphics system's geometry batches.
+        fun addLine(color: Int, x1: Double, y1: Double, x2: Double, y2: Double) {
+            lineBatches.getOrPut(color) { FloatBatch() }.add(
+                x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat()
+            )
+        }
+
+        synchronized(hatches) {
+        for(item in hatches){
+            val hatchColor = item.definition.colorArgb
+            if(item.definition.solid){
+                paint.color = hatchColor
+                paint.style = Paint.Style.FILL
+                c.drawPath(item.solidPath,paint)
+                paint.style = Paint.Style.STROKE
+            } else {
+                for (seg in item.segments) {
+                    addLine(hatchColor,seg.start.x,seg.start.y,seg.end.x,seg.end.y)
+                }
+            }
+        }
+        }
+
+        for(e in visibleBuffer){
+            if (e.layer in hiddenLayers) continue
+            val color = e.colorArgb ?: Color.rgb(220,225,230)
+            if (e.kind == "DIMENSION") {
+                if (e.xy.size >= 8) {
+                    addLine(color,e.xy[0],e.xy[1],e.xy[4],e.xy[5])
+                    addLine(color,e.xy[2],e.xy[3],e.xy[6],e.xy[7])
+                    addLine(color,e.xy[4],e.xy[5],e.xy[6],e.xy[7])
+                }
+                if (e.text.isNotBlank() && e.xy.size >= 10) textItems.add(e)
+                continue
+            }
+            if (e.text.isNotBlank()) {
+                textItems.add(e)
+                continue
+            }
+            if(e.vertexCount==1){
+                paint.color = color
+                c.drawCircle(e.xy[0].toFloat(),e.xy[1].toFloat(),(3.0/scale).toFloat(),paint)
+                continue
+            }
+            if (e.vertexCount == 2) {
+                addLine(color,e.xy[0],e.xy[1],e.xy[2],e.xy[3])
+                continue
+            }
+
+            val path = pathBatches.getOrPut(color) { Path() }
+            path.moveTo(e.xy[0].toFloat(),e.xy[1].toFloat())
+            var i=2
+            while(i+1<e.xy.size){
+                path.lineTo(e.xy[i].toFloat(),e.xy[i+1].toFloat())
+                i+=2
+            }
             if(e.closed) path.close()
+        }
+
+        paint.style = Paint.Style.STROKE
+        for ((color, batch) in lineBatches) {
+            if (batch.size == 0) continue
+            paint.color = color
+            c.drawLines(batch.values(),0,batch.size,paint)
+        }
+        for ((color, path) in pathBatches) {
+            paint.color = color
             c.drawPath(path,paint)
         }
+        for (entity in textItems) {
+            paint.color = entity.colorArgb ?: Color.rgb(220,225,230)
+            if (entity.kind == "DIMENSION" && entity.xy.size >= 10) {
+                drawCadText(c,entity.text,entity.xy[8],entity.xy[9],entity.textHeight,entity.rotationDegrees)
+            } else if (entity.xy.size >= 2) {
+                drawCadText(c,entity.text,entity.xy[0],entity.xy[1],entity.textHeight,entity.rotationDegrees)
+            }
+        }
         c.restore()
+    }
+    private fun drawCadText(canvas: Canvas, value: String, x: Double, y: Double, height: Double, rotation: Double) {
+        val lines = value.split('\n')
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paint.color
+            style = Paint.Style.FILL
+            textSize = height.toFloat().coerceIn(0.1f, 100000f)
+        }
+        canvas.save()
+        canvas.rotate(-rotation.toFloat(), x.toFloat(), y.toFloat())
+        canvas.scale(1f, -1f, x.toFloat(), y.toFloat())
+        lines.forEachIndexed { index, line ->
+            canvas.drawText(line, x.toFloat(), (y - index * height * 1.25).toFloat(), textPaint)
+        }
+        canvas.restore()
     }
     override fun onTouchEvent(event:MotionEvent):Boolean{
         scaleDetector.onTouchEvent(event)
