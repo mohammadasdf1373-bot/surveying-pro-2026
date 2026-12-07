@@ -10,7 +10,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import java.io.File
-import java.io.FileOutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.io.RandomAccessFile
 
 /**
@@ -19,7 +20,7 @@ import java.io.RandomAccessFile
  */
 class DwgWebViewConverter(
     context: Context,
-    private val onConverted: (File) -> Unit,
+    private val onConverted: (InputStream) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onError: (String) -> Unit
 ) {
@@ -27,8 +28,8 @@ class DwgWebViewConverter(
     private val appContext = context.applicationContext
     private var inputFile: File? = null
     private var inputHandle: RandomAccessFile? = null
-    private var outputFile: File? = null
-    private var outputStream: FileOutputStream? = null
+    private var outputInput: PipedInputStream? = null
+    private var outputStream: PipedOutputStream? = null
     private var pageReady = false
     private var pendingStart = false
 
@@ -76,15 +77,15 @@ class DwgWebViewConverter(
         view.post { view.evaluateJavascript("window.startDwgConversion()", null) }
     }
 
-    private fun cleanupFiles(keepOutput: Boolean = false) {
+    private fun cleanupFiles() {
         try { inputHandle?.close() } catch (_: Exception) {}
         inputHandle = null
         inputFile?.delete()
         inputFile = null
         try { outputStream?.close() } catch (_: Exception) {}
         outputStream = null
-        if (!keepOutput) outputFile?.delete()
-        if (!keepOutput) outputFile = null
+        try { outputInput?.close() } catch (_: Exception) {}
+        outputInput = null
     }
 
     fun destroy() {
@@ -110,36 +111,40 @@ class DwgWebViewConverter(
             }
         }
 
-        @JavascriptInterface fun beginOutput() {
+        @JavascriptInterface fun beginOutput(size: Int) {
+            val pipeIn: PipedInputStream
             synchronized(this@DwgWebViewConverter) {
-                outputStream?.close()
-                outputFile = File.createTempFile("surveyingpro-", ".dxf", appContext.cacheDir)
-                outputStream = FileOutputStream(outputFile!!)
+                try { outputStream?.close() } catch (_: Exception) {}
+                try { outputInput?.close() } catch (_: Exception) {}
+                pipeIn = PipedInputStream(1024 * 1024)
+                outputInput = pipeIn
+                outputStream = PipedOutputStream(pipeIn)
+            }
+            val mb = size.coerceAtLeast(0) / (1024.0 * 1024.0)
+            view.post {
+                onStatus("DXF تبدیل‌شده: ${\"%.1f\".format(java.util.Locale.US, mb)} MB؛ پردازش مستقیم و مرحله‌ای...")
+                onConverted(pipeIn)
             }
         }
 
         @JavascriptInterface fun writeOutputChunk(encoded: String) {
             val bytes = Base64.decode(encoded, Base64.NO_WRAP)
             synchronized(this@DwgWebViewConverter) {
-                (outputStream ?: throw IllegalStateException("فایل خروجی شروع نشده")).write(bytes)
+                (outputStream ?: throw IllegalStateException("جریان خروجی شروع نشده")).write(bytes)
             }
         }
 
         @JavascriptInterface fun finishOutput() {
-            val result: File
             synchronized(this@DwgWebViewConverter) {
                 outputStream?.flush()
-                outputStream?.fd?.sync()
                 outputStream?.close()
                 outputStream = null
-                result = outputFile ?: throw IllegalStateException("فایل خروجی ساخته نشد")
-                outputFile = null
                 try { inputHandle?.close() } catch (_: Exception) {}
                 inputHandle = null
                 inputFile?.delete()
                 inputFile = null
             }
-            view.post { onConverted(result) }
+            view.post { onStatus("انتقال DXF تمام شد؛ تکمیل پردازش...") }
         }
 
         @JavascriptInterface fun progress(done: Int, total: Int) {
