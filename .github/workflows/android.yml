@@ -65,6 +65,9 @@ jobs:
           old = "  '-O2',"
           assert s.count(old) == 1, "Unexpected upstream Emscripten argument list; refusing a blind optimization patch"
           s = s.replace(old, "  '-O3',\n  '-msimd128',", 1)
+          old_memory = "  'INITIAL_MEMORY=1GB',"
+          assert s.count(old_memory) == 1, "Unexpected WASM initial-memory setting"
+          s = s.replace(old_memory, "  'INITIAL_MEMORY=512MB',", 1)
           p.write_text(s)
           assert "  '-O3'," in s and "  '-msimd128'," in s
           PY
