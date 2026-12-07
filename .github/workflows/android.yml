@@ -62,13 +62,13 @@ jobs:
           from pathlib import Path
           p = Path("script/build-wasm.mjs")
           s = p.read_text()
-          old = "emcc -O2 "
-          assert s.count(old) == 1, "Unexpected upstream WASM link command; refusing a blind optimization patch"
-          s = s.replace(old, "emcc -O3 -flto -msimd128 ", 1)
+          old = "  '-O2',"
+          assert s.count(old) == 1, "Unexpected upstream Emscripten argument list; refusing a blind optimization patch"
+          s = s.replace(old, "  '-O3',\\n  '-msimd128',", 1)
           p.write_text(s)
-          assert "emcc -O3 -flto -msimd128 " in s
+          assert "  '-O3'," in s and "  '-msimd128'," in s
           PY
-          grep -n 'emcc -O3 -flto -msimd128' script/build-wasm.mjs
+          grep -n -A1 "'-O3'" script/build-wasm.mjs
           pnpm build:prepare
           pnpm build:obj
           pnpm build:wasm
