@@ -1,7 +1,7 @@
 name: Android Build
 on:
   push:
-    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild ]
+    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-31-memory-hardening ]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Fetch pinned GPL LibreDWG WebAssembly runtime
+      - name: Fetch pinned LibreDWG WebAssembly runtime
         run: |
           mkdir -p /tmp/libredwg-package app/src/main/assets/dwg/wasm
           cd /tmp/libredwg-package
@@ -50,6 +50,6 @@ jobs:
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: SurveyingPro-v30-debug
+          name: SurveyingPro-v31-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
