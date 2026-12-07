@@ -49,6 +49,9 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     private val entities = ArrayList<CadEntity>()
     private val cells = HashMap<Long, MutableList<Int>>()
     private val overflow = ArrayList<Int>()
+    // Generation markers replace LinkedHashSet<Int> allocation on every frame.
+    private var queryMarks = IntArray(0)
+    private var queryGeneration = 0
     private var minX = Double.POSITIVE_INFINITY
     private var minY = Double.POSITIVE_INFINITY
     private var maxX = Double.NEGATIVE_INFINITY
@@ -95,27 +98,72 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     }
 
     @Synchronized fun query(r: WorldRect): List<CadEntity> {
-        val found = LinkedHashSet<Int>()
+        val result = ArrayList<CadEntity>()
+        queryIntoUnlocked(r, result)
+        return result
+    }
+
+    /**
+     * Reuses the caller's viewport list and a primitive marker array. This avoids
+     * allocating LinkedHashSet/Sequence/List objects for every pan, zoom or frame.
+     * The destination must be owned by the calling render thread.
+     */
+    @Synchronized fun queryInto(r: WorldRect, destination: MutableList<CadEntity>) {
+        queryIntoUnlocked(r, destination)
+    }
+
+    private fun queryIntoUnlocked(r: WorldRect, destination: MutableList<CadEntity>) {
+        destination.clear()
+        if (entities.isEmpty()) return
+        if (queryMarks.size < entities.size) {
+            queryMarks = queryMarks.copyOf(entities.size)
+        }
+        queryGeneration++
+        if (queryGeneration == Int.MAX_VALUE) {
+            queryMarks.fill(0)
+            queryGeneration = 1
+        }
+        val stamp = queryGeneration
+
         val x0 = floor(r.minX / cellSize).toLong()
         val x1 = floor(r.maxX / cellSize).toLong()
         val y0 = floor(r.minY / cellSize).toLong()
         val y1 = floor(r.maxY / cellSize).toLong()
         val nx = x1 - x0 + 1
         val ny = y1 - y0 + 1
+
         if (nx <= 0L || ny <= 0L || nx > 10000L || ny > 10000L || nx * ny > 10000L) {
-            return entities.filter { intersects(it, r) }
+            for (entity in entities) {
+                if (intersects(entity, r)) destination.add(entity)
+            }
+            return
         }
+
         var x = x0
         while (x <= x1) {
             var y = y0
             while (y <= y1) {
-                cells[key(x, y)]?.let { found.addAll(it) }
+                val ids = cells[key(x, y)]
+                if (ids != null) {
+                    for (id in ids) {
+                        if (queryMarks[id] != stamp) {
+                            queryMarks[id] = stamp
+                            val entity = entities[id]
+                            if (intersects(entity, r)) destination.add(entity)
+                        }
+                    }
+                }
                 y++
             }
             x++
         }
-        found.addAll(overflow)
-        return found.asSequence().map { entities[it] }.filter { intersects(it, r) }.toList()
+        for (id in overflow) {
+            if (queryMarks[id] != stamp) {
+                queryMarks[id] = stamp
+                val entity = entities[id]
+                if (intersects(entity, r)) destination.add(entity)
+            }
+        }
     }
 
     @Synchronized fun all(): List<CadEntity> = entities.toList()
