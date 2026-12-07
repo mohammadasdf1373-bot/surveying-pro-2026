@@ -8,7 +8,7 @@ let expectedInputSize = 0;
 
 const INPUT_PATH = "/tmp/surveyingpro-input.dwg";
 const OUTPUT_PATH = "/tmp/surveyingpro-output.dxf";
-const CHUNK_SIZE = 512 * 1024;
+const CHUNK_SIZE = 4 * 1024 * 1024;
 
 function closeQuietly(stream) {
   if (!runtime || !stream) return;
@@ -108,7 +108,8 @@ self.onmessage = async event => {
         throw new Error("ساختار یا نسخهٔ فایل DWG شناخته نشد.");
       }
 
-      self.postMessage({ type: "progress", message: "در حال پردازش نقشه..." });
+      self.postMessage({ type: "progress", message: "تبدیل DWG شروع شد؛ این مرحله ممکن است زمان‌بر باشد..." });
+      const conversionStarted = performance.now();
 
       // Convert directly from the WASM virtual file system. Do NOT call
       // FS.readFile(): that creates a second full-size JS copy of the DWG
@@ -119,12 +120,14 @@ self.onmessage = async event => {
         throw new Error("LibreDWG returned error code " + resultCode);
       }
 
+      const conversionSeconds = ((performance.now() - conversionStarted) / 1000).toFixed(1);
       const outputSize = runtime.FS.stat(OUTPUT_PATH).size;
       if (!Number.isSafeInteger(outputSize) || outputSize < 16) {
         throw new Error("فایل DXF خروجی خالی یا نامعتبر است.");
       }
 
       outputStream = runtime.FS.open(OUTPUT_PATH, "r");
+      self.postMessage({ type: "progress", message: "تبدیل تمام شد (" + conversionSeconds + " ثانیه)؛ انتقال DXF..." });
       self.postMessage({ type: "output-start", size: outputSize });
 
       for (let position = 0; position < outputSize; position += CHUNK_SIZE) {
@@ -133,7 +136,7 @@ self.onmessage = async event => {
         self.postMessage({ type: "output-chunk", buffer: exact.buffer }, [exact.buffer]);
         self.postMessage({
           type: "progress",
-          message: "در حال آماده‌سازی نقشه: " + Math.round((position + wanted) * 100 / outputSize) + "%"
+          message: "انتقال DXF: " + Math.round((position + wanted) * 100 / outputSize) + "% (" + Math.round((position + wanted) / 1048576) + " از " + Math.ceil(outputSize / 1048576) + " مگابایت)"
         });
         await new Promise(resolve => setTimeout(resolve, 0));
       }
