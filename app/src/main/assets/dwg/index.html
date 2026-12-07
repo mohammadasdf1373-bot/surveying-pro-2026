@@ -1,13 +1,22 @@
 <!doctype html>
 <html lang="fa">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Surveying Pro</title></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Surveying Pro</title>
+</head>
 <body>
 <script type="module">
 let worker = null;
+let expectedInputSize = 0;
 const CHUNK_SIZE = 512 * 1024;
+
 function fail(message) {
-  try { AndroidDwgBridge.fail(String(message || "آماده‌سازی نقشه انجام نشد.")); } catch (_) {}
+  try {
+    AndroidDwgBridge.fail(String(message || "آماده‌سازی نقشه انجام نشد."));
+  } catch (_) {}
 }
+
 function bytesToBase64(bytes) {
   let binary = "";
   const step = 0x8000;
@@ -16,52 +25,80 @@ function bytesToBase64(bytes) {
   }
   return btoa(binary);
 }
+
 window.startDwgConversion = async function () {
   try {
     if (worker) worker.terminate();
-    worker = new Worker("./dwg-worker.js", { type: "module", name: "SurveyingPro-MapWorker" });
-    worker.onerror = () => fail("آماده‌سازی نقشه انجام نشد.");
+    expectedInputSize = Number(AndroidDwgBridge.inputLength());
+    if (!Number.isSafeInteger(expectedInputSize) || expectedInputSize < 6) {
+      throw new Error("فایل ورودی خالی یا نامعتبر است.");
+    }
+
+    worker = new Worker("./dwg-worker.js", {
+      type: "module",
+      name: "SurveyingPro-MapWorker"
+    });
+
+    worker.onerror = event => {
+      const detail = event && (event.message || event.filename || "");
+      fail("خطای اجرای موتور DWG: " + String(detail || "بارگذاری موتور ناموفق بود.").slice(0, 180));
+      if (worker) worker.terminate();
+      worker = null;
+    };
+
     worker.onmessage = async event => {
       const message = event.data || {};
+
       if (message.type === "ready") {
         try {
-          const total = AndroidDwgBridge.inputLength();
           let offset = 0;
-          while (offset < total) {
+          while (offset < expectedInputSize) {
             const encoded = AndroidDwgBridge.readInputChunk(offset, CHUNK_SIZE);
             const binary = atob(encoded);
+            if (!binary.length) throw new Error("بخش خالی از فایل دریافت شد.");
             const bytes = new Uint8Array(binary.length);
             for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
             worker.postMessage({ type: "chunk", buffer: bytes.buffer }, [bytes.buffer]);
             offset += binary.length;
-            AndroidDwgBridge.progress(offset, total);
+            AndroidDwgBridge.progress(offset, expectedInputSize);
             await new Promise(resolve => setTimeout(resolve, 0));
           }
           worker.postMessage({ type: "finish" });
-        } catch (_) { fail("آماده‌سازی نقشه انجام نشد."); }
+        } catch (error) {
+          fail("خواندن فایل DWG ناموفق بود: " + String(error && error.message || error).slice(0, 180));
+          if (worker) worker.terminate();
+          worker = null;
+        }
       } else if (message.type === "output-start") {
         AndroidDwgBridge.beginOutput();
       } else if (message.type === "output-chunk") {
         AndroidDwgBridge.writeOutputChunk(bytesToBase64(new Uint8Array(message.buffer)));
       } else if (message.type === "output-finish") {
         AndroidDwgBridge.finishOutput();
-        worker.terminate();
+        if (worker) worker.terminate();
         worker = null;
       } else if (message.type === "progress") {
         AndroidDwgBridge.status(String(message.message || "در حال آماده‌سازی نقشه..."));
       } else if (message.type === "error") {
         fail(message.message || "آماده‌سازی نقشه انجام نشد.");
-        worker.terminate();
+        if (worker) worker.terminate();
         worker = null;
       }
     };
-    worker.postMessage({ type: "start" });
-  } catch (_) { fail("آماده‌سازی نقشه انجام نشد."); }
+
+    // Pass the exact size to the worker before it initializes the WASM FS.
+    worker.postMessage({ type: "start", size: expectedInputSize });
+  } catch (error) {
+    fail("آماده‌سازی نقشه انجام نشد: " + String(error && error.message || error).slice(0, 180));
+  }
 };
+
 window.cancelDwgConversion = function () {
   if (worker) worker.terminate();
   worker = null;
   AndroidDwgBridge.fail("عملیات لغو شد.");
 };
 </script>
-</body></html>
+</body>
+</html>
