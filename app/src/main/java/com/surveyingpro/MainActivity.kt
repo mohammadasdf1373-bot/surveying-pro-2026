@@ -1,14 +1,17 @@
 package com.surveyingpro
 
+import android.app.AlertDialog
+import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
-import android.app.AlertDialog
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.surveyingpro.cad.CadEntity
@@ -17,190 +20,296 @@ import com.surveyingpro.cad.DxfStreamReader
 import com.surveyingpro.cad.engine.HatchRenderer
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
+/**
+ * DWG Lab: a deliberately small, independent DWG/DXF import test application.
+ * The UI is new; the converter and streaming geometry reader are reused as
+ * explicit engine components so failures can be isolated and measured.
+ */
 class MainActivity : ComponentActivity() {
     private lateinit var cad: CadView
+    private lateinit var converter: DwgWebViewConverter
     private lateinit var status: TextView
-    private lateinit var dwgConverter: DwgWebViewConverter
+    private lateinit var fileInfo: TextView
+    private lateinit var countInfo: TextView
     private val worker = Executors.newSingleThreadExecutor()
+    private var currentDxf: File? = null
+    private var currentName: String = ""
 
-    private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val displayName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                ?: (uri.lastPathSegment ?: "")
-            if (displayName.endsWith(".dwg", ignoreCase = true)) {
-                status.text = "در حال آماده‌سازی نقشه..."
-                worker.execute {
-                    try {
-                        val input = File.createTempFile("surveyingpro-input-", ".dwg", cacheDir)
-                        contentResolver.openInputStream(uri)?.use { source ->
-                            input.outputStream().use { target -> source.copyTo(target, 1024 * 1024) }
-                        } ?: throw IllegalStateException("فایل قابل خواندن نیست")
-                        runOnUiThread {
-                            status.text = "در حال آماده‌سازی نقشه..."
-                            dwgConverter.convert(input)
-                        }
-                    } catch (error: Exception) {
-                        runOnUiThread {
-                            status.text = "آماده‌سازی نقشه انجام نشد"
-                            Toast.makeText(this, "فایل قابل خواندن نیست", Toast.LENGTH_LONG).show()
-                        }
+    private val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) openSelectedFile(uri)
+    }
+
+    private val createDxf = registerForActivityResult(ActivityResultContracts.CreateDocument("application/dxf")) { uri ->
+        if (uri != null) exportDxf(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.rgb(13, 18, 25)
+        window.navigationBarColor = Color.rgb(13, 18, 25)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(13, 18, 25))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 12, 16, 10)
+        }
+        header.addView(TextView(this).apply {
+            text = "DWG LAB"
+            textSize = 21f
+            setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        header.addView(TextView(this).apply {
+            text = "آزمایشگاه مستقل ورود و بررسی نقشه‌های DWG / DXF"
+            textSize = 12f
+            setTextColor(Color.rgb(155, 170, 188))
+        })
+        root.addView(header)
+
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val toolbarScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(toolbar)
+        }
+        root.addView(toolbarScroll, LinearLayout.LayoutParams(-1, -2))
+
+        fun action(label: String, onClick: () -> Unit) {
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(38, 53, 70)))
+                setOnClickListener { onClick() }
+            }
+            toolbar.addView(b, LinearLayout.LayoutParams(-2, 48).apply {
+                setMargins(4, 3, 4, 3)
+            })
+        }
+        action("بازکردن DWG / DXF") { openDocument.launch(arrayOf("*/*")) }
+        action("نمایش کامل") { cad.fitDrawing() }
+        action("لایه‌ها") { showLayers() }
+        action("ذخیره DXF") { saveDxf() }
+        action("پاک‌کردن نقشه") { clearDrawing() }
+
+        val infoPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 8, 14, 8)
+            setBackgroundColor(Color.rgb(22, 30, 40))
+        }
+        fileInfo = TextView(this).apply {
+            text = "فایلی انتخاب نشده است"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+        }
+        countInfo = TextView(this).apply {
+            text = "عارضه: ۰   |   لایه: ۰"
+            textSize = 12f
+            setTextColor(Color.rgb(130, 205, 170))
+        }
+        infoPanel.addView(fileInfo)
+        infoPanel.addView(countInfo)
+        root.addView(infoPanel)
+
+        cad = CadView(this)
+        root.addView(cad, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        status = TextView(this).apply {
+            text = "آماده؛ یک فایل DWG یا DXF انتخاب کنید."
+            textSize = 12f
+            setTextColor(Color.rgb(210, 218, 228))
+            setPadding(14, 10, 14, 10)
+            setBackgroundColor(Color.rgb(22, 30, 40))
+        }
+        root.addView(status)
+
+        converter = DwgWebViewConverter(
+            this,
+            onConverted = { dxf -> onDwgConverted(dxf) },
+            onStatus = { message -> status.text = message },
+            onError = { message ->
+                status.text = "خطای موتور DWG: $message"
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        )
+        converter.view.visibility = View.GONE
+        root.addView(converter.view, LinearLayout.LayoutParams(1, 1))
+        setContentView(root)
+    }
+
+    private fun displayName(uri: Uri): String {
+        return contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: (uri.lastPathSegment ?: "drawing")
+    }
+
+    private fun openSelectedFile(uri: Uri) {
+        val name = displayName(uri)
+        val isDwg = name.endsWith(".dwg", true)
+        val isDxf = name.endsWith(".dxf", true)
+        if (!isDwg && !isDxf) {
+            Toast.makeText(this, "فقط فایل DWG یا DXF انتخاب کنید.", Toast.LENGTH_LONG).show()
+            return
+        }
+        status.text = "در حال خواندن فایل: $name"
+        fileInfo.text = name
+        countInfo.text = "در حال آماده‌سازی..."
+        worker.execute {
+            var local: File? = null
+            try {
+                local = File.createTempFile("dwglab-input-", if (isDwg) ".dwg" else ".dxf", cacheDir)
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(local).use { output -> input.copyTo(output, 1024 * 1024) }
+                } ?: throw IllegalStateException("سیستم نتوانست فایل را باز کند.")
+                if (isDwg) {
+                    runOnUiThread {
+                        status.text = "فایل دریافت شد؛ موتور LibreDWG در حال تبدیل است..."
+                        converter.convert(local!!)
                     }
+                } else {
+                    val copy = File.createTempFile("dwglab-output-", ".dxf", cacheDir)
+                    local.copyTo(copy, overwrite = true)
+                    local.delete()
+                    importDxf(copy, name)
                 }
-            } else {
-                status.text = "در حال بارگذاری نقشه..."
-                worker.execute {
-                    try {
-                        contentResolver.openInputStream(uri)?.use { importDxf(it) }
-                            ?: throw IllegalStateException("فایل قابل خواندن نیست")
-                    } catch (error: Exception) {
-                        runOnUiThread {
-                            status.text = "خطا در بارگذاری نقشه"
-                            Toast.makeText(this, error.message ?: "خطای نقشه", Toast.LENGTH_LONG).show()
-                        }
-                    }
+            } catch (e: Exception) {
+                local?.delete()
+                runOnUiThread {
+                    status.text = "خطا هنگام خواندن فایل: ${e.message ?: e.javaClass.simpleName}"
+                    countInfo.text = "عارضه: —   |   لایه: —"
                 }
             }
         }
     }
 
-    private fun importDxf(input: java.io.InputStream, temporaryFile: File? = null) {
-        try {
-            var count = 0
-            val batch = ArrayList<CadEntity>(4_000)
-            fun flushBatch() {
-                if (batch.isEmpty()) return
-                val chunk = batch.toList()
-                batch.clear()
-                cad.addEntities(chunk)
-            }
-            DxfStreamReader.read(input, { entity ->
-                batch += entity
-                count++
-                if (batch.size >= 4_000) flushBatch()
-            }, { lines ->
-                if (lines % 20_000L == 0L) {
-                    runOnUiThread { status.text = "در حال پردازش نقشه... $count عارضه" }
+    private fun onDwgConverted(dxf: File) {
+        status.text = "تبدیل DWG کامل شد؛ در حال خواندن عوارض DXF..."
+        importDxf(dxf, currentName.ifBlank { "DWG converted to DXF" })
+    }
+
+    private fun importDxf(file: File, sourceName: String) {
+        worker.execute {
+            try {
+                runOnUiThread {
+                    cad.clearDrawing()
+                    currentDxf?.delete()
+                    currentDxf = file
+                    currentName = sourceName
+                    fileInfo.text = "$sourceName  •  ${file.length() / 1024} KB DXF"
+                    status.text = "در حال تحلیل ساختار DXF و استخراج عوارض..."
                 }
-            }, onHatch = { definition ->
-                count++
-                val segments = try { HatchRenderer.generateSegments(definition) } catch (_: Exception) { emptyList() }
-                cad.addHatch(definition, segments)
-            })
-            flushBatch()
-            runOnUiThread {
-                status.text = "تعداد عوارض: $count"
-                cad.fitDrawing()
-                if (count == 0) Toast.makeText(
-                    this,
-                    "عارضه قابل پشتیبانی در فایل پیدا نشد.",
-                    Toast.LENGTH_LONG
-                ).show()
+                var entityCount = 0
+                val layers = HashSet<String>()
+                FileInputStream(file).use { input ->
+                    val batch = ArrayList<CadEntity>(2500)
+                    fun flush() {
+                        if (batch.isNotEmpty()) {
+                            val snapshot = batch.toList()
+                            batch.clear()
+                            cad.addEntities(snapshot)
+                        }
+                    }
+                    DxfStreamReader.read(
+                        input,
+                        onEntity = { entity ->
+                            batch.add(entity)
+                            entityCount++
+                            layers.add(entity.layer)
+                            if (batch.size >= 2500) flush()
+                        },
+                        onProgress = { lines ->
+                            if (lines % 40000L == 0L) {
+                                runOnUiThread { status.text = "تحلیل DXF: $lines خط خوانده شد؛ $entityCount عارضه..." }
+                            }
+                        },
+                        onHatch = { hatch ->
+                            val segments = try { HatchRenderer.generateSegments(hatch) } catch (_: Exception) { emptyList() }
+                            cad.addHatch(hatch, segments)
+                        }
+                    )
+                    flush()
+                }
+                runOnUiThread {
+                    cad.fitDrawing()
+                    countInfo.text = "عارضه: $entityCount   |   لایه: ${layers.size}"
+                    status.text = if (entityCount == 0) {
+                        "پردازش تمام شد؛ عارضه قابل‌نمایش پیدا نشد. ممکن است فایل از موجودیت‌های پشتیبانی‌نشده استفاده کند."
+                    } else {
+                        "موفق: $entityCount عارضه از ${layers.size} لایه خوانده شد."
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "خطای تحلیل DXF: ${e.message ?: e.javaClass.simpleName}"
+                    Toast.makeText(this, "خواندن نقشه کامل نشد.", Toast.LENGTH_LONG).show()
+                }
             }
-        } finally {
-            try { input.close() } catch (_: Exception) {}
-            temporaryFile?.delete()
         }
     }
 
     private fun showLayers() {
         val layers = cad.layerNames()
         if (layers.isEmpty()) {
-            Toast.makeText(this, "فایلی بارگذاری نشده است", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "ابتدا یک نقشه بارگذاری کنید.", Toast.LENGTH_SHORT).show()
             return
         }
         val checked = BooleanArray(layers.size) { true }
         AlertDialog.Builder(this)
-            .setTitle("مدیریت لایه‌ها")
-            .setMultiChoiceItems(layers.toTypedArray(), checked) { _, which, isChecked ->
-                cad.setLayerVisible(layers[which], isChecked)
+            .setTitle("لایه‌های نقشه")
+            .setMultiChoiceItems(layers.toTypedArray(), checked) { _, index, visible ->
+                cad.setLayerVisible(layers[index], visible)
             }
             .setPositiveButton("بستن", null)
             .setNeutralButton("نمایش همه") { _, _ -> layers.forEach { cad.setLayerVisible(it, true) } }
             .show()
     }
 
-    private fun showOpenSourceLicense() {
-        try {
-            val licenseText = assets.open("dwg/LIBREDWG-LICENSE").bufferedReader().use { it.readText() }
-            val body = TextView(this).apply {
-                setTextColor(android.graphics.Color.DKGRAY)
-                setPadding(24, 16, 24, 16)
-                text = licenseText
-                textSize = 12f
-            }
-            val scroll = android.widget.ScrollView(this).apply { addView(body) }
-            AlertDialog.Builder(this).setTitle("مجوز LibreDWG — GNU GPL v3")
-                .setView(scroll).setPositiveButton("بستن", null).show()
-        } catch (error: Exception) {
-            Toast.makeText(this, "متن مجوز در دسترس نیست: " + error.message, Toast.LENGTH_LONG).show()
+    private fun saveDxf() {
+        val file = currentDxf
+        if (file == null || !file.exists()) {
+            Toast.makeText(this, "خروجی DXF برای ذخیره موجود نیست.", Toast.LENGTH_SHORT).show()
+            return
         }
+        val base = currentName.substringBeforeLast('.', currentName).ifBlank { "DWG-Lab-export" }
+        createDxf.launch("$base.dxf")
     }
 
-    private fun onDwgConverted(file: File) {
-        status.text = "نقشه آماده شد؛ در حال بارگذاری..."
+    private fun exportDxf(destination: Uri) {
+        val source = currentDxf ?: return
         worker.execute {
             try {
-                importDxf(FileInputStream(file), file)
-            } catch (error: Exception) {
-                file.delete()
-                runOnUiThread {
-                    status.text = "خطا در بارگذاری نقشه آماده‌شده"
-                    Toast.makeText(this, "بارگذاری نقشه انجام نشد", Toast.LENGTH_LONG).show()
-                }
+                contentResolver.openOutputStream(destination, "w")?.use { output ->
+                    FileInputStream(source).use { input -> input.copyTo(output, 1024 * 1024) }
+                } ?: throw IllegalStateException("مسیر ذخیره‌سازی در دسترس نیست.")
+                runOnUiThread { status.text = "فایل DXF با موفقیت ذخیره شد." }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "خطا در ذخیره DXF: ${e.message}" }
             }
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(17, 21, 27)
-        window.navigationBarColor = android.graphics.Color.rgb(17, 21, 27)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(android.graphics.Color.rgb(17, 21, 27))
-        }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        fun button(label: String, action: () -> Unit) = Button(this).apply {
-            text = label
-            isAllCaps = false
-            setOnClickListener { action() }
-        }
-        bar.addView(button("باز کردن DWG / DXF") { openFile.launch(arrayOf("*/*")) })
-        bar.addView(button("نمایش کامل") { cad.fitDrawing() })
-        bar.addView(button("نقشه جدید") { cad.clearDrawing(); status.text = "نقشه خالی است" })
-        bar.addView(button("لایه‌ها") { showLayers() })
-        bar.addView(button("مجوزها") { showOpenSourceLicense() })
-        root.addView(bar, LinearLayout.LayoutParams(-1, -2))
-        cad = CadView(this)
-        root.addView(cad, LinearLayout.LayoutParams(-1, 0, 1f))
-        status = TextView(this).apply {
-            setTextColor(android.graphics.Color.LTGRAY)
-            text = "آماده"
-            setPadding(12, 8, 12, 8)
-        }
-        root.addView(status, LinearLayout.LayoutParams(-1, -2))
-        dwgConverter = DwgWebViewConverter(
-            this,
-            onConverted = { file -> onDwgConverted(file) },
-            onStatus = { message -> status.text = message },
-            onError = { message ->
-                status.text = "آماده‌سازی نقشه انجام نشد"
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            }
-        )
-        dwgConverter.view.alpha = 0.01f
-        root.addView(dwgConverter.view, LinearLayout.LayoutParams(1, 1))
-        setContentView(root)
+    private fun clearDrawing() {
+        cad.clearDrawing()
+        currentDxf?.delete()
+        currentDxf = null
+        currentName = ""
+        fileInfo.text = "فایلی انتخاب نشده است"
+        countInfo.text = "عارضه: ۰   |   لایه: ۰"
+        status.text = "نقشه پاک شد؛ آماده انتخاب فایل جدید."
     }
 
     override fun onDestroy() {
-        dwgConverter.destroy()
+        if (::converter.isInitialized) converter.destroy()
         worker.shutdown()
         super.onDestroy()
     }
