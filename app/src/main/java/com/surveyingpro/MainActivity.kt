@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         status.text = "در حال خواندن فایل: $name"
+        currentName = name
         fileInfo.text = name
         countInfo.text = "در حال آماده‌سازی..."
         worker.execute {
