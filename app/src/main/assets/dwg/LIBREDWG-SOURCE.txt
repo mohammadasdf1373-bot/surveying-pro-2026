@@ -1,0 +1,29 @@
+LibreDWG WebAssembly source and patch record
+===========================================
+
+Upstream source:
+  https://github.com/mlightcad/libredwg-web/tree/v0.9.10
+  Tag: v0.9.10
+  License: GNU GPL v3 (see LIBREDWG-LICENSE)
+
+Local patch:
+  LIBREDWG-WASM-PATCH.patch
+
+Reason:
+  The upstream wasm32 build used sizeof(BITCODE_RC *) as the maximum DWG
+  handle size. On wasm32 this evaluates to 4, although DWG handles may be
+  up to 8 bytes. The UMC object-map reader also used an 8-byte buffer,
+  which is too small for a 64-bit modular value encoded in 7-bit groups.
+
+Changes:
+  1. MAX_BYTE_UMC increased from 8 to 10 and the buffer initializer made
+     size-independent.
+  2. Both handle-size checks now use the DWG-defined maximum of 8 bytes.
+
+The Android build workflow clones the exact upstream tag, applies this patch
+with assertions that the expected vulnerable source is present, and rebuilds
+the WebAssembly runtime. The upstream Emscripten linker settings are retained:
+ALLOW_MEMORY_GROWTH=1, INITIAL_MEMORY=1GB, MAXIMUM_MEMORY=4GB and
+STACK_SIZE=5MB.
+
+This patch is provided so the modified GPL-covered source can be reproduced.
