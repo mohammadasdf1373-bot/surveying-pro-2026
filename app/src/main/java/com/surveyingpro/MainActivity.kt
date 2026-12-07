@@ -16,7 +16,7 @@ import com.surveyingpro.cad.CadView
 import com.surveyingpro.cad.DxfStreamReader
 import com.surveyingpro.cad.engine.HatchRenderer
 import java.io.File
-import java.io.FileInputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
         if (::status.isInitialized) status.text = message
     }
 
-    private fun importConvertedDxf(file: File) {
+    private fun importConvertedDxf(input: InputStream) {
         worker.execute {
             var count = 0
             val batch = ArrayList<CadEntity>(8_192)
@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
             val parseStarted = android.os.SystemClock.elapsedRealtime()
             var lastProgressAt = parseStarted
             try {
-                FileInputStream(file).use { input -> DxfStreamReader.read(
+                input.use { stream -> DxfStreamReader.read(
                     input,
                     onEntity = { entity ->
                         batch.add(entity)
@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this, e.message ?: "خطای پردازش نقشه", Toast.LENGTH_LONG).show()
                 }
             } finally {
-                file.delete()
+                try { input.close() } catch (_: Exception) {}
             }
         }
     }
@@ -182,7 +182,7 @@ class MainActivity : ComponentActivity() {
 
         converter = DwgWebViewConverter(
             this,
-            onConverted = { file -> importConvertedDxf(file) },
+            onConverted = { stream -> importConvertedDxf(stream) },
             onStatus = { message -> setStatus(message) },
             onError = { message ->
                 importing = false
