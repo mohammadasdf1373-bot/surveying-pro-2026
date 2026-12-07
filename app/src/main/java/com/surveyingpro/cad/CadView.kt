@@ -20,6 +20,7 @@ class CadView(context: Context) : View(context) {
     private data class HatchDrawItem(val definition: HatchDefinition, val segments: List<HatchSegment>)
     private val hatches = ArrayList<HatchDrawItem>()
     private val hiddenLayers = HashSet<String>()
+    @Volatile private var bulkLoading = false
     fun layerNames(): List<String> = store.all().map { it.layer }.distinct().sorted()
     fun setLayerVisible(layer: String, visible: Boolean) { if (visible) hiddenLayers.remove(layer) else hiddenLayers.add(layer); invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(220,225,230); style=Paint.Style.STROKE; strokeWidth=1.4f }
@@ -36,8 +37,22 @@ class CadView(context: Context) : View(context) {
             invalidate(); return true
         }
     })
-    fun addEntity(e:CadEntity){ store.add(e); postInvalidateOnAnimation() }
-    fun addEntities(batch: Collection<CadEntity>){ if(batch.isNotEmpty()){ store.addAll(batch); postInvalidateOnAnimation() } }
+    /** Suppress expensive frame rendering while a large import is still filling the model. */
+    fun beginBulkLoad() { bulkLoading = true }
+    fun endBulkLoad() {
+        bulkLoading = false
+        postInvalidateOnAnimation()
+    }
+    fun addEntity(e:CadEntity) {
+        store.add(e)
+        if (!bulkLoading) postInvalidateOnAnimation()
+    }
+    fun addEntities(batch: Collection<CadEntity>) {
+        if (batch.isNotEmpty()) {
+            store.addAll(batch)
+            if (!bulkLoading) postInvalidateOnAnimation()
+        }
+    }
     /** Call from a background worker for complex patterned hatches. */
     fun addHatch(definition: HatchDefinition){
         addHatch(definition, HatchRenderer.generateSegments(definition))
@@ -45,7 +60,7 @@ class CadView(context: Context) : View(context) {
     /** Accept precomputed pattern geometry so large hatches never block the UI thread. */
     fun addHatch(definition: HatchDefinition, segments: List<HatchSegment>){
         synchronized(hatches){ hatches.add(HatchDrawItem(definition, segments)) }
-        postInvalidateOnAnimation()
+        if (!bulkLoading) postInvalidateOnAnimation()
     }
     fun clearDrawing(){ store.clear(); synchronized(hatches){hatches.clear()}; hiddenLayers.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
     fun entityCount()=store.size()
