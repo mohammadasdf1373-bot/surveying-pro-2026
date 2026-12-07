@@ -1,0 +1,3 @@
+SurveyingPro version 40
+DWG WASM build workflow: direct copy from build-wasm outputs; skip pnpm copy stage.
+Base: version-31-dwg-core-fix
