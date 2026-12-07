@@ -6,11 +6,11 @@ android {
     namespace = "com.surveyingpro"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.surveyingpro"
+        applicationId = "com.surveyingpro.reader.a"
         minSdk = 23
         targetSdk = 28
-        versionCode = 1
-        versionName = "2.0.0"
+        versionCode = 41
+        versionName = "A-1.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
