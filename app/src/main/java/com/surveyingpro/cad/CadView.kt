@@ -50,33 +50,31 @@ class CadView(context: Context) : View(context) {
     fun clearDrawing(){ store.clear(); synchronized(hatches){hatches.clear()}; hiddenLayers.clear(); centerX=0.0; centerY=0.0; scale=1.0; invalidate() }
     fun entityCount()=store.size()
     fun fitDrawing() {
-        val all = store.all()
-        val extents = ArrayList<DoubleArray>()
-        all.forEach { extents += it.bounds() }
+        // Use the store's running bounds. Never copy/sort every entity on the UI thread.
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        store.bounds()?.let { b ->
+            minX = b[0]; minY = b[1]; maxX = b[2]; maxY = b[3]
+        }
         synchronized(hatches) {
-            hatches.forEach { item ->
-                item.definition.boundaryLoops.forEach { loop ->
-                    val xs = loop.vertices.map { it.x }
-                    val ys = loop.vertices.map { it.y }
-                    if (xs.isNotEmpty() && ys.isNotEmpty()) {
-                        extents += doubleArrayOf(xs.minOrNull()!!, ys.minOrNull()!!, xs.maxOrNull()!!, ys.maxOrNull()!!)
+            for (item in hatches) {
+                for (loop in item.definition.boundaryLoops) {
+                    for (point in loop.vertices) {
+                        if (point.x < minX) minX = point.x
+                        if (point.y < minY) minY = point.y
+                        if (point.x > maxX) maxX = point.x
+                        if (point.y > maxY) maxY = point.y
                     }
                 }
             }
         }
-        if (extents.isEmpty()) return
-        // Robust initial framing: use the median entity center and 90th-percentile radius.
-        val cx = extents.map { (it[0] + it[2]) / 2 }.sorted()
-        val cy = extents.map { (it[1] + it[3]) / 2 }.sorted()
-        fun percentile(a: List<Double>, p: Double) = a[((a.size - 1) * p).toInt()]
-        centerX = percentile(cx, .5)
-        centerY = percentile(cy, .5)
-        val radii = extents.map {
-            max(kotlin.math.abs(it[0] - centerX), kotlin.math.abs(it[2] - centerX))
-                .coerceAtLeast(max(kotlin.math.abs(it[1] - centerY), kotlin.math.abs(it[3] - centerY)))
-        }.sorted()
-        val radius = percentile(radii, .90).coerceAtLeast(1.0)
-        scale = (min(width.toDouble(), height.toDouble()) / (radius * 2.4)).coerceIn(1e-8, 1e8)
+        if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite()) return
+        centerX = minX + (maxX - minX) / 2.0
+        centerY = minY + (maxY - minY) / 2.0
+        val radius = max(maxX - minX, maxY - minY).coerceAtLeast(2.0) / 2.0
+        scale = (min(width.toDouble(), height.toDouble()) / (radius * 2.2)).coerceIn(1e-8, 1e8)
         invalidate()
     }
     private fun screenToWorldX(x:Float)=centerX+(x-width/2f)/scale
