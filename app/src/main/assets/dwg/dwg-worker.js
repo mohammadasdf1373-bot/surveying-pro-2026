@@ -8,7 +8,7 @@ let expectedInputSize = 0;
 
 const INPUT_PATH = "/tmp/surveyingpro-input.dwg";
 const OUTPUT_PATH = "/tmp/surveyingpro-output.dxf";
-const CHUNK_SIZE = 4 * 1024 * 1024;
+const CHUNK_SIZE = 1024 * 1024;
 
 function closeQuietly(stream) {
   if (!runtime || !stream) return;
