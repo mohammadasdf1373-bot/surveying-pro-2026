@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         )
-        converter.view.visibility = View.GONE
+        converter.view.alpha = 0.01f
         root.addView(converter.view, LinearLayout.LayoutParams(1, 1))
         setContentView(root)
     }
