@@ -9,8 +9,8 @@ android {
         applicationId = "com.surveyingpro"
         minSdk = 23
         targetSdk = 28
-        versionCode = 1
-        versionName = "2.0.0"
+        versionCode = 31
+        versionName = "31"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
