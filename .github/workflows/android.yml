@@ -27,9 +27,13 @@ jobs:
         run: |
           mkdir -p /tmp/libredwg-package app/src/main/assets/dwg/lib app/src/main/assets/dwg/wasm
           cd /tmp/libredwg-package
-          npm pack @mlightcad/libredwg-web@0.7.9
-          echo '840bb79cf8ba5599fd2f6e1077eb82e2fb942162  mlightcad-libredwg-web-0.7.9.tgz' | sha1sum -c -
-          tar -xzf mlightcad-libredwg-web-0.7.9.tgz
+          npm pack @mlightcad/libredwg-web@0.9.10 --json > pack.json
+          EXPECTED="$(npm view @mlightcad/libredwg-web@0.9.10 dist.shasum)"
+          ACTUAL="$(node -p "JSON.parse(require('fs').readFileSync('pack.json','utf8'))[0].shasum")"
+          test -n "$EXPECTED"
+          test "$EXPECTED" = "$ACTUAL"
+          PACKAGE="$(node -p "JSON.parse(require('fs').readFileSync('pack.json','utf8'))[0].filename")"
+          tar -xzf "$PACKAGE"
           test -s package/dist/libredwg-web.js
           test -s package/wasm/libredwg-web.js
           test -s package/wasm/libredwg-web.wasm
@@ -48,6 +52,6 @@ jobs:
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: SurveyingPro-debug
+          name: SurveyingPro-v30-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
