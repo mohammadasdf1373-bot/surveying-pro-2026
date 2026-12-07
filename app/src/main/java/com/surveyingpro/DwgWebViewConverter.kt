@@ -14,8 +14,8 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 
 /**
- * Offline LibreDWG bridge. The GPL WebAssembly runtime is isolated in a module
- * Worker; Android streams input/output in bounded chunks through this bridge.
+ * Offline drawing preparation bridge. The WebAssembly runtime is isolated in
+ * a module Worker; Android streams input/output in bounded chunks.
  */
 class DwgWebViewConverter(
     context: Context,
@@ -67,7 +67,7 @@ class DwgWebViewConverter(
             pendingStart = true
             if (pageReady) launchWorker()
         } catch (error: Exception) {
-            onError(error.message ?: "فایل DWG قابل خواندن نیست")
+            onError("آماده‌سازی نقشه انجام نشد.")
         }
     }
 
@@ -132,7 +132,7 @@ class DwgWebViewConverter(
                 outputStream?.fd?.sync()
                 outputStream?.close()
                 outputStream = null
-                result = outputFile ?: throw IllegalStateException("فایل DXF خروجی ساخته نشد")
+                result = outputFile ?: throw IllegalStateException("فایل خروجی ساخته نشد")
                 outputFile = null
                 try { inputHandle?.close() } catch (_: Exception) {}
                 inputHandle = null
@@ -144,7 +144,7 @@ class DwgWebViewConverter(
 
         @JavascriptInterface fun progress(done: Int, total: Int) {
             val percent = if (total > 0) (done.toDouble() * 100.0 / total).toInt() else 0
-            view.post { onStatus("خواندن فایل DWG: $percent%") }
+            view.post { onStatus("آماده‌سازی نقشه: $percent%") }
         }
 
         @JavascriptInterface fun status(message: String) {
