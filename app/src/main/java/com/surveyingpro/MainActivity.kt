@@ -18,7 +18,6 @@ import com.surveyingpro.cad.engine.HatchRenderer
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : ComponentActivity() {
     private lateinit var cad: CadView
@@ -72,12 +71,12 @@ class MainActivity : ComponentActivity() {
     private fun importConvertedDxf(file: File) {
         worker.execute {
             var count = 0
-            val counter = AtomicInteger()
             val batch = ArrayList<CadEntity>(8_192)
             cad.beginBulkLoad()
+            val parseStarted = android.os.SystemClock.elapsedRealtime()
             try {
-                DxfStreamReader.read(
-                    FileInputStream(file),
+                FileInputStream(file).use { input -> DxfStreamReader.read(
+                    input,
                     onEntity = { entity ->
                         batch.add(entity)
                         count++
@@ -97,14 +96,15 @@ class MainActivity : ComponentActivity() {
                         val segments = try { HatchRenderer.generateSegments(hatch) } catch (_: Exception) { emptyList() }
                         cad.addHatch(hatch, segments)
                     }
-                )
+                ) }
                 if (batch.isNotEmpty()) cad.addEntities(batch)
                 val total = count
+                val elapsedSeconds = ((android.os.SystemClock.elapsedRealtime() - parseStarted) / 1000.0)
                 runOnUiThread {
                     cad.endBulkLoad()
                     cad.fitDrawing()
                     importing = false
-                    setStatus("نسخه A آماده است — $total عارضه")
+                    setStatus("نسخه A آماده است — $total عارضه در ${"%.1f".format(java.util.Locale.US, elapsedSeconds)} ثانیه")
                     if (total == 0) Toast.makeText(this, "عارضه قابل نمایش در فایل پیدا نشد.", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
