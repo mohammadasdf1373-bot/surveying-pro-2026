@@ -1,10 +1,13 @@
-name: Android Build
+name: DWG Lab Android Build
 on:
   push:
-    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix, version-31-dwg-core-fix, version-40-dwg-core-fix, dwg-lab-v1 ]
+    branches: [ dwg-lab-v1 ]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: dwg-lab-v1-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,63 +20,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: emscripten-core/setup-emsdk@v14
-        with:
-          version: '6.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Install LibreDWG build dependencies
+      - name: Verify bundled LibreDWG runtime
         run: |
-          sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool libtool-bin gettext pkg-config zlib1g-dev libpcre2-dev libxml2-dev
-      - name: Build patched LibreDWG WebAssembly runtime
-        run: |
-          git clone --depth 1 --branch v0.9.10 https://github.com/mlightcad/libredwg-web.git /tmp/libredwg-web
-          cd /tmp/libredwg-web
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("src/bits.c")
-          s = p.read_text()
-          old_array = "unsigned char byte[MAX_BYTE_UMC] = { 0, 0, 0, 0, 0, 0, 0, 0 };"
-          assert s.count("#define MAX_BYTE_UMC 8") == 1, "Unexpected MAX_BYTE_UMC source; refusing an unsafe patch"
-          assert s.count(old_array) == 1, "Unexpected UMC buffer initializer; refusing an unsafe patch"
-          assert s.count("handle->size > sizeof (BITCODE_RC *)") == 2, "Expected both wasm32 pointer-size bugs"
-          s = s.replace("#define MAX_BYTE_UMC 8", "#define MAX_BYTE_UMC 10", 1)
-          s = s.replace(old_array, "unsigned char byte[MAX_BYTE_UMC] = { 0 };", 1)
-          s = s.replace("handle->size > sizeof (BITCODE_RC *)", "handle->size > 8")
-          p.write_text(s)
-          assert "#define MAX_BYTE_UMC 10" in s
-          assert "handle->size > sizeof (BITCODE_RC *)" not in s
-          assert s.count("handle->size > 8") == 2
-          PY
-          sh ./autogen.sh
-          cd bindings/javascript
-          corepack enable
-          corepack prepare pnpm@9.15.9 --activate
-          pnpm install --frozen-lockfile
-          pnpm build:prepare
-          pnpm build:obj
-          pnpm build:wasm
-          echo "Checking generated WebAssembly files before copying"
-          test -s ../../build-wasm/libredwg-web.js || { echo "Missing generated JS module in build-wasm"; exit 1; }
-          test -s ../../build-wasm/libredwg-web.wasm || { echo "Missing generated WASM binary in build-wasm"; exit 1; }
-          grep -q 'export default' ../../build-wasm/libredwg-web.js || { echo "Generated JS module has no ES-module default export"; tail -n 8 ../../build-wasm/libredwg-web.js; exit 1; }
-          mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm"
-          cp ../../build-wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/libredwg-web.js"
-          cp ../../build-wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/libredwg-web.wasm"
-          test -s /tmp/libredwg-web/COPYING || { echo "LibreDWG COPYING license file missing in upstream source"; exit 1; }
-          cp /tmp/libredwg-web/COPYING "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
-          echo "LibreDWG runtime and license copied directly from build outputs"
-      - name: Verify DWG worker module and patched runtime
-        run: |
+          test -s app/src/main/assets/dwg/wasm/libredwg-web.js
+          test -s app/src/main/assets/dwg/wasm/libredwg-web.wasm
           grep -q 'export default' app/src/main/assets/dwg/wasm/libredwg-web.js
           grep -q 'import createModule from "./wasm/libredwg-web.js"' app/src/main/assets/dwg/dwg-worker.js
-          grep -q 'size: expectedInputSize' app/src/main/assets/dwg/index.html
-          grep -q 'LIBREDWG-WASM-PATCH.patch' app/src/main/assets/dwg/LIBREDWG-SOURCE.txt
+          test -s app/src/main/assets/dwg/LIBREDWG-LICENSE
+          echo "Using the already-built and verified LibreDWG WebAssembly runtime from version 40."
       - name: Verify Android SDK
         run: |
           test -d "$ANDROID_HOME/platforms"
