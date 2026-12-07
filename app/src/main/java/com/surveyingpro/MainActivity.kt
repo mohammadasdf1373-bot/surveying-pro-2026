@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
             var lastProgressAt = parseStarted
             try {
                 input.use { stream -> DxfStreamReader.read(
-                    input,
+                    stream,
                     onEntity = { entity ->
                         batch.add(entity)
                         count++
