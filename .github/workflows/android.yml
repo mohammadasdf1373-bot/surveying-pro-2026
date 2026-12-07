@@ -25,7 +25,7 @@ jobs:
           gradle-version: '8.9'
       - name: Fetch pinned GPL LibreDWG WebAssembly runtime
         run: |
-          mkdir -p /tmp/libredwg-package app/src/main/assets/dwg/lib app/src/main/assets/dwg/wasm
+          mkdir -p /tmp/libredwg-package app/src/main/assets/dwg/wasm
           cd /tmp/libredwg-package
           npm pack @mlightcad/libredwg-web@0.9.10 --json > pack.json
           EXPECTED="$(npm view @mlightcad/libredwg-web@0.9.10 dist.shasum)"
@@ -34,10 +34,8 @@ jobs:
           test "$EXPECTED" = "$ACTUAL"
           PACKAGE="$(node -p "JSON.parse(require('fs').readFileSync('pack.json','utf8'))[0].filename")"
           tar -xzf "$PACKAGE"
-          test -s package/dist/libredwg-web.js
           test -s package/wasm/libredwg-web.js
           test -s package/wasm/libredwg-web.wasm
-          npm exec --yes --package=esbuild -- esbuild package/dist/libredwg-web.js --bundle --format=esm --platform=browser --external:../wasm/libredwg-web.js --outfile="$GITHUB_WORKSPACE/app/src/main/assets/dwg/lib/libredwg-wrapper.js"
           cp package/wasm/libredwg-web.js "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
           cp package/wasm/libredwg-web.wasm "$GITHUB_WORKSPACE/app/src/main/assets/dwg/wasm/"
           cp "$GITHUB_WORKSPACE/COPYING" "$GITHUB_WORKSPACE/app/src/main/assets/dwg/LIBREDWG-LICENSE"
