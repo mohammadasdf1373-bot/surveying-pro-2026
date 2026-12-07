@@ -55,7 +55,14 @@ window.startDwgConversion = async function () {
         worker = null;
       }
     };
-    worker.postMessage({ type: "start" });
+    const inputSize = AndroidDwgBridge.inputLength();
+    if (!Number.isSafeInteger(inputSize) || inputSize < 6) {
+      fail("فایل نقشه معتبر نیست.");
+      worker.terminate();
+      worker = null;
+      return;
+    }
+    worker.postMessage({ type: "start", size: inputSize });
   } catch (_) { fail("آماده‌سازی نقشه انجام نشد."); }
 };
 window.cancelDwgConversion = function () {
