@@ -16,3 +16,5 @@ The GPL runtime is loaded in a dedicated Web Worker and prepares DWG drawings lo
 The APK distributor must provide the complete corresponding source for the GPL-covered component and the modifications/integration covered by GPL, preserve copyright and license notices, and provide the GPL-3.0 license text and any required installation information under the applicable GPL terms. Source delivery must accompany the APK distribution or be provided through a compliant written offer where permitted. Do not describe the application as proprietary-only while distributing the GPL component.
 
 This notice is technical project documentation, not legal advice. Review the upstream package's full license and all transitive notices before publishing a release.
+
+The v30 worker uses the raw WebAssembly filesystem API: it writes the incoming DWG in bounded chunks, invokes the native writer with filesystem paths, and streams the resulting drawing back in bounded chunks. It does not materialize a second full-size JavaScript copy of the input or output drawing.
