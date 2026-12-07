@@ -1,7 +1,7 @@
 name: Android Build
 on:
   push:
-    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix, version-31-dwg-core-fix, version-40-dwg-core-fix ]
+    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix, version-31-dwg-core-fix, version-40-dwg-core-fix, dwg-lab-v1 ]
   workflow_dispatch:
 permissions:
   contents: read
@@ -85,6 +85,6 @@ jobs:
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: SurveyingPro-v40-dwg-core-fix
+          name: DWG-Lab-v1
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
