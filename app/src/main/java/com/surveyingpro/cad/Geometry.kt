@@ -19,6 +19,9 @@ data class CadEntity(
     val hatchSolid: Boolean = false,
     val hatchAngleDegrees: Double = 45.0,
     val hatchSpacing: Double = 1.0,
+    val hatchPatternLines: List<HatchPatternLine> = emptyList(),
+    val hatchPatternName: String = "",
+    val hatchPatternScale: Double = 1.0,
     val textContent: String? = null,
     val textHeight: Double = 1.0,
     val textRotationDegrees: Double = 0.0,
@@ -44,6 +47,16 @@ data class CadEntity(
     val maxY: Double get() = cachedBounds[3]
     fun bounds(): DoubleArray = cachedBounds
 }
+
+/** One AutoCAD HATCH pattern-definition line, transformed into WCS. */
+data class HatchPatternLine(
+    val angleRadians: Double,
+    val baseX: Double,
+    val baseY: Double,
+    val offsetX: Double,
+    val offsetY: Double,
+    val dashLengths: List<Double> = emptyList()
+)
 
 data class WorldRect(val minX: Double, val minY: Double, val maxX: Double, val maxY: Double)
 
