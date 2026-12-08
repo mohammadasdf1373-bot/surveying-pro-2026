@@ -1,7 +1,7 @@
 name: Android Build
 on:
   push:
-    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, dwg-lab-v1 ]
+    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, dwg-lab-v1, version-019-hatch-engine ]
   workflow_dispatch:
 permissions:
   contents: read
