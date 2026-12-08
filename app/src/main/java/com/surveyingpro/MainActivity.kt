@@ -4927,12 +4927,14 @@ class PlotView(context: Context) : View(context) {
         val candidates = mutableListOf<Candidate>()
         val targetWorld = world(x, y)
 
-        // Survey observations: NODE snap.
+        // Survey observations: NODE snap. Ignore invalid and placeholder coordinates.
         surveyPoints.forEach { point ->
             val e = point.e.toDoubleOrNull() ?: return@forEach
             val n = point.n.toDoubleOrNull() ?: return@forEach
-            if (e == 0.0 && n == 0.0) return@forEach
-            candidates.add(Candidate(Vertex(e, n, point.elev()), "NODE"))
+            if (!e.isFinite() || !n.isFinite() || (e == 0.0 && n == 0.0)) return@forEach
+            val p = Vertex(e, n, point.elev())
+            val sp = screen(p)
+            if (abs(sp.x-x) <= dpLocal(48f) && abs(sp.y-y) <= dpLocal(48f)) candidates.add(Candidate(p, "NODE"))
         }
 
         // Survey polylines and imported CAD entities share the same snap resolver.
@@ -4950,9 +4952,10 @@ class PlotView(context: Context) : View(context) {
         })
         visibleCad.forEach { entity ->
             val xy = entity.xy
-            if (xy.size == 2) {
+            if (xy.size == 2 && entity.textContent == null) {
                 val point = Vertex(xy[0], xy[1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer)
-                candidates.add(Candidate(point, "NODE"))
+                val sp = screen(point)
+                if (abs(sp.x-x) <= dpLocal(48f) && abs(sp.y-y) <= dpLocal(48f)) candidates.add(Candidate(point, "NODE"))
             } else if (xy.size >= 4) {
                 val vertices = ArrayList<Vertex>(xy.size / 2)
                 var i = 0
@@ -5011,7 +5014,8 @@ class PlotView(context: Context) : View(context) {
                 candidates.add(Candidate(Vertex(maxE,center.n),"QUAD"))
                 candidates.add(Candidate(Vertex(center.e,minN),"QUAD"))
                 candidates.add(Candidate(Vertex(minE,center.n),"QUAD"))
-                val vx=targetWorld.e-center.e; val vy=targetWorld.n-center.n
+                val tangentOrigin=currentLine.lastOrNull() ?: targetWorld
+                val vx=tangentOrigin.e-center.e; val vy=tangentOrigin.n-center.n
                 val d2=vx*vx+vy*vy; val r2=radius*radius
                 if (d2>r2*1.000001) {
                     val base=r2/d2
@@ -5054,23 +5058,33 @@ class PlotView(context: Context) : View(context) {
         // Check intersections only for segments close to the cursor. This keeps
         // INT snapping responsive even in drawings containing thousands of entities.
         val snapRadius = dpLocal(42f)
-        val nearbySegments = segments.filter { (a, b) ->
-            val sa = screen(a)
-            val sb = screen(b)
-            max(sa.x, sb.x) >= x - snapRadius && min(sa.x, sb.x) <= x + snapRadius &&
-                max(sa.y, sb.y) >= y - snapRadius && min(sa.y, sb.y) <= y + snapRadius
-        }
+        val nearbySegments = segments.asSequence().map { segment ->
+            val sa = screen(segment.first)
+            val sb = screen(segment.second)
+            val dx = (sa.x + sb.x) * 0.5f - x
+            val dy = (sa.y + sb.y) * 0.5f - y
+            Triple(segment, sa, sb) to hypot(dx, dy)
+        }.filter { (entry, _) ->
+            val sa=entry.second; val sb=entry.third
+            max(sa.x,sb.x)>=x-snapRadius && min(sa.x,sb.x)<=x+snapRadius &&
+                max(sa.y,sb.y)>=y-snapRadius && min(sa.y,sb.y)<=y+snapRadius
+        }.sortedBy { it.second }.take(180).map { it.first.first }.toList()
         for (i in nearbySegments.indices) for (j in i + 1 until nearbySegments.size) {
             intersection(nearbySegments[i].first, nearbySegments[i].second,
                 nearbySegments[j].first, nearbySegments[j].second)
                 ?.let { candidates.add(Candidate(it, "INT")) }
         }
 
+        // At equal cursor distance prefer exact topology snaps over projected snaps.
+        val snapPriority = mapOf("END" to 0, "NODE" to 1, "INT" to 2, "MID" to 3,
+            "CEN" to 4, "QUAD" to 5, "GCEN" to 6, "PERP" to 7, "TAN" to 8,
+            "EXT" to 9, "PAR" to 10, "NEAR" to 11)
         val best = candidates.asSequence().mapNotNull { candidate ->
             val p = screen(candidate.vertex)
             val distance = hypot(p.x - x, p.y - y)
             if (distance <= dpLocal(42f)) Triple(candidate.vertex, distance, candidate.kind) else null
-        }.minByOrNull { it.second }
+        }.minWithOrNull(compareBy<Triple<Vertex, Double, String>> { it.second }
+            .thenBy { snapPriority[it.third] ?: 99 })
         snapKind = best?.third ?: ""
         return best?.first
     }
