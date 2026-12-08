@@ -28,6 +28,7 @@ import kotlin.math.*
 import org.json.JSONArray
 import org.json.JSONObject
 import com.surveyingpro.cad.DxfStreamReader
+import com.surveyingpro.cad.HatchPatternEngine
 import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.GeometryStore
 import com.surveyingpro.cad.WorldRect
@@ -3714,6 +3715,44 @@ class PlotView(context: Context) : View(context) {
     private fun drawFastHatchPattern(canvas: Canvas, entity: com.surveyingpro.cad.CadEntity, boundary: Path) {
         val loops = entity.hatchLoops
         if (loops.isEmpty()) return
+
+        // Prefer the complete DXF pattern-definition table (multiple line families,
+        // origin offsets and dash arrays). The legacy single-angle renderer remains
+        // as a fallback for old drawings that do not contain group 78 definitions.
+        if (entity.hatchPatternLines.isNotEmpty()) {
+            val a = world(0f, 0f)
+            val b = world(width.toFloat(), 0f)
+            val c = world(width.toFloat(), height.toFloat())
+            val d = world(0f, height.toFloat())
+            val viewport = WorldRect(
+                min(min(a.e, b.e), min(c.e, d.e)),
+                min(min(a.n, b.n), min(c.n, d.n)),
+                max(max(a.e, b.e), max(c.e, d.e)),
+                max(max(a.n, b.n), max(c.n, d.n))
+            )
+            val segments = HatchPatternEngine.generate(
+                loops, entity.hatchPatternLines, viewport,
+                maxLinesPerDefinition = 600,
+                maxSegments = 12_000,
+                maxWork = 500_000L
+            )
+            if (segments.isNotEmpty()) {
+                canvas.save()
+                canvas.clipPath(boundary)
+                paint.style = Paint.Style.STROKE
+                paint.alpha = 210
+                paint.strokeWidth = 1.0f
+                for (segment in segments) {
+                    val p1 = screen(Vertex(segment.x1, segment.y1))
+                    val p2 = screen(Vertex(segment.x2, segment.y2))
+                    canvas.drawLine(p1.x, p1.y, p2.x, p2.y, paint)
+                }
+                canvas.restore()
+                paint.alpha = 255
+                paint.style = Paint.Style.STROKE
+                return
+            }
+        }
         val angle = Math.toRadians(entity.hatchAngleDegrees)
         val dx = cos(angle)
         val dy = sin(angle)
