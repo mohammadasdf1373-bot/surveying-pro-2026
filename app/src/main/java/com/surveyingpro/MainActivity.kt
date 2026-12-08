@@ -3217,7 +3217,7 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun requestCadRender(entity: CadEntity) {
-        if (entity in pendingCadRenders || pendingCadRenders.size >= 64) return
+        if (entity in pendingCadRenders || pendingCadRenders.size + pendingHatchRegions.size >= 64) return
         pendingCadRenders.add(entity)
         val generation = cadRenderGeneration
         cadRenderExecutor.execute {
@@ -3295,7 +3295,7 @@ class PlotView(context: Context) : View(context) {
     }
 
     private fun requestHatchRegion(hatch: HatchRegion) {
-        if (hatch in pendingHatchRegions || pendingHatchRegions.size >= 32) return
+        if (hatch in pendingHatchRegions || pendingCadRenders.size + pendingHatchRegions.size >= 64) return
         pendingHatchRegions.add(hatch)
         val generation = cadRenderGeneration
         cadRenderExecutor.execute {
