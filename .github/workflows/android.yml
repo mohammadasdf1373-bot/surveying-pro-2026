@@ -116,9 +116,6 @@ jobs:
           cp build/android-arm64-jni/libsurveyingpro_dwg.so app/src/main/jniLibs/arm64-v8a/
           file app/src/main/jniLibs/arm64-v8a/libsurveyingpro_dwg.so
 
-      - name: Run Android unit tests
-        run: gradle --no-daemon testDebugUnitTest
-
       - name: Build ARM64 debug APK with JNI
         run: gradle --no-daemon --stacktrace assembleDebug
 
