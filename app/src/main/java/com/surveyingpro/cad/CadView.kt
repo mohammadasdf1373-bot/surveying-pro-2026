@@ -157,9 +157,42 @@ class CadView(context: Context) : View(context) {
      * Draws parallel hatch lines clipped to polygon loops using even/odd edge
      * intersections. This handles the common single- and multi-loop DXF hatch case.
      */
+    /**
+     * Render the actual DXF pattern definition (all line families, offsets and
+     * dash arrays). The lightweight single-angle renderer is retained only for
+     * legacy HATCH records that contain no group-78 pattern definitions.
+     */
     private fun drawPatternLines(canvas: Canvas, entity: CadEntity) {
-        val loops = entity.hatchLoops.filter { it.size >= 6 }
+        val loops = entity.hatchLoops
         if (loops.isEmpty()) return
+        paint.style = Paint.Style.STROKE
+
+        if (entity.hatchPatternLines.isNotEmpty()) {
+            val margin = 2.0 / scale
+            val halfW = width / 2.0 / scale + margin
+            val halfH = height / 2.0 / scale + margin
+            val viewport = WorldRect(
+                centerX - halfW, centerY - halfH,
+                centerX + halfW, centerY + halfH
+            )
+            val segments = HatchPatternEngine.generate(
+                loops = loops,
+                definitions = entity.hatchPatternLines,
+                viewport = viewport,
+                maxLinesPerDefinition = 1600,
+                maxSegments = 100_000,
+                maxWork = 3_000_000L
+            )
+            for (segment in segments) {
+                canvas.drawLine(
+                    worldToScreenX(segment.x1), worldToScreenY(segment.y1),
+                    worldToScreenX(segment.x2), worldToScreenY(segment.y2), paint
+                )
+            }
+            return
+        }
+
+        // Compatibility path for older/simple HATCH records without pattern lines.
         val angle = Math.toRadians(entity.hatchAngleDegrees)
         val dx = kotlin.math.cos(angle)
         val dy = kotlin.math.sin(angle)
@@ -178,14 +211,13 @@ class CadView(context: Context) : View(context) {
         }
         val spacing = entity.hatchSpacing.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val first = floor(minProjection / spacing) * spacing
-        val lineCount = ceil((maxProjection - first) / spacing).toInt().coerceIn(0, 20000)
-        val points = ArrayList<Double>()
+        val lineCount = ceil((maxProjection - first) / spacing).toInt().coerceIn(0, 4000)
         val intersections = ArrayList<Double>()
-        paint.style = Paint.Style.STROKE
         for (lineIndex in 0..lineCount) {
             val projection = first + lineIndex * spacing
             intersections.clear()
             for (loop in loops) {
+                if (loop.size < 6 || loop.size % 2 != 0) continue
                 var i = 0
                 var j = loop.size - 2
                 while (i < loop.size) {
@@ -208,12 +240,12 @@ class CadView(context: Context) : View(context) {
             while (k + 1 < intersections.size) {
                 val a = intersections[k]
                 val b = intersections[k + 1]
-                val x1 = dx * a + nx * projection
-                val y1 = dy * a + ny * projection
-                val x2 = dx * b + nx * projection
-                val y2 = dy * b + ny * projection
-                canvas.drawLine(worldToScreenX(x1), worldToScreenY(y1),
-                    worldToScreenX(x2), worldToScreenY(y2), paint)
+                canvas.drawLine(
+                    worldToScreenX(dx * a + nx * projection),
+                    worldToScreenY(dy * a + ny * projection),
+                    worldToScreenX(dx * b + nx * projection),
+                    worldToScreenY(dy * b + ny * projection), paint
+                )
                 k += 2
             }
         }
