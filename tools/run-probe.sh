@@ -13,7 +13,7 @@ while IFS= read -r -d '' f; do
  n=$((n+1)); echo "[$n] $f" >&2
  set +e; "$PROBE" "$f" >>"$TMP"; rc=$?; set -e
  if [[ $rc -ne 0 && $rc -ne 2 ]]; then echo "probe process error $rc: $f" >&2; fi
-done < <(find "$ROOT" -type f -iname '*.dwg' -print0 | sort -z)
+done < <(find "$ROOT" -type f -iname '*.dwg' -print0)
 python3 - "$TMP" "$REPORT" "$ROOT" <<'PY'
 import collections,json,pathlib,statistics,sys
 src,dst,root=sys.argv[1:]; rows=[]
