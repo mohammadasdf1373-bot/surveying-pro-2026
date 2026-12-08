@@ -2,9 +2,9 @@
 set -Eeuo pipefail
 if [[ $# -lt 1 || $# -gt 3 ]]; then echo "Usage: $0 <folder> [dwg-probe] [report.json]" >&2; exit 64; fi
 ROOT="$(cd "$1" && pwd)"
-HERE="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
-PROBE="\${2:-\${DWG_PROBE:-$HERE/../build/dwg-probe/dwg-probe}}"
-REPORT="\${3:-$ROOT/dwg-probe-aggregate.json}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROBE="${2:-${DWG_PROBE:-$HERE/../build/dwg-probe/dwg-probe}}"
+REPORT="${3:-$ROOT/dwg-probe-aggregate.json}"
 [[ -x "$PROBE" ]] || { echo "Not executable: $PROBE" >&2; exit 69; }
 command -v python3 >/dev/null
 TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
