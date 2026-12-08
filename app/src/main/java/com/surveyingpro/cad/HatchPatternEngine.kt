@@ -89,6 +89,15 @@ object HatchPatternEngine {
             while (first <= last && result.size < maxSegments && work < maxWork) {
                 val lineBaseX = definition.baseX + definition.offsetX * first.toDouble()
                 val lineBaseY = definition.baseY + definition.offsetY * first.toDouble()
+                // Clip the segment along its direction as well as limiting the
+                // perpendicular line family to the viewport above.
+                var viewMinT = Double.POSITIVE_INFINITY
+                var viewMaxT = Double.NEGATIVE_INFINITY
+                for (corner in viewCorners) {
+                    val t = (corner.first - lineBaseX) * dx + (corner.second - lineBaseY) * dy
+                    viewMinT = min(viewMinT, t)
+                    viewMaxT = max(viewMaxT, t)
+                }
                 intersections.clear()
 
                 for (loop in validLoops) {
@@ -115,8 +124,8 @@ object HatchPatternEngine {
                 intersections.sort()
                 var k = 0
                 while (k + 1 < intersections.size && result.size < maxSegments) {
-                    val start = intersections[k]
-                    val end = intersections[k + 1]
+                    val start = max(intersections[k], viewMinT)
+                    val end = min(intersections[k + 1], viewMaxT)
                     if (end - start > 1e-12) {
                         appendDashed(result, lineBaseX, lineBaseY, dx, dy, start, end,
                             definition.dashLengths, maxSegments)
