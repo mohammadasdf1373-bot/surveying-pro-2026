@@ -152,7 +152,7 @@ object HatchPatternEngine {
                     out.add(HatchSegment(bx + dx * cursor, by + dy * cursor,
                         bx + dx * min(end, cursor + dotLength), by + dy * min(end, cursor + dotLength)))
                 }
-                cursor += dotLength
+                // A zero dash is a point mark; it consumes no pattern length.
             } else {
                 val next = cursor + length
                 if (raw > 0.0) {
