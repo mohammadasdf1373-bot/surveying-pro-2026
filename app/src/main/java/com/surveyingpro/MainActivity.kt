@@ -2995,6 +2995,7 @@ class PlotView(context: Context) : View(context) {
     fun clearDrawingState() {
         // A new/switching drawing must not retain CAD entities from the previous document.
         cadGeometry = GeometryStore()
+        invalidateCadRenderCache()
         dimensionMarks.clear()
         dimensionStart = null
         layerVisibility.clear()
@@ -3087,8 +3088,177 @@ class PlotView(context: Context) : View(context) {
     // into thousands of heavyweight SurveyPoint/Vertex objects.
     @Volatile private var cadGeometry = GeometryStore()
 
+    private data class CachedCadRender(
+        val originE: Double,
+        val originN: Double,
+        val boundary: Path,
+        val hatchFill: Path?,
+        val hatchPattern: Path?
+    )
+    // UI thread owns this bounded LRU and pending set. Expensive tessellation is
+    // performed by one worker; a pinch frame only transforms already-built Paths.
+    private val cadRenderCache = object : java.util.LinkedHashMap<CadEntity, CachedCadRender>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CadEntity, CachedCadRender>?): Boolean =
+            size > 3072
+    }
+    private val pendingCadRenders = HashSet<CadEntity>()
+    private val cadRenderExecutor = java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.LinkedBlockingQueue<Runnable>(64),
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
+    )
+    private var cadRenderGeneration = 0L
+
+    private fun invalidateCadRenderCache() {
+        cadRenderGeneration++
+        pendingCadRenders.clear()
+        cadRenderCache.clear()
+        cadRenderExecutor.queue.clear()
+    }
+
+    private fun buildCadRender(entity: CadEntity): CachedCadRender {
+        val originE = entity.xy.getOrElse(0) { 0.0 }
+        val originN = entity.xy.getOrElse(1) { 0.0 }
+        fun localPath(coords: DoubleArray, close: Boolean): Path {
+            val path = Path()
+            if (coords.size >= 2) {
+                path.moveTo((coords[0] - originE).toFloat(), (coords[1] - originN).toFloat())
+                var i = 2
+                while (i + 1 < coords.size) {
+                    path.lineTo((coords[i] - originE).toFloat(), (coords[i + 1] - originN).toFloat())
+                    i += 2
+                }
+                if (close) path.close()
+            }
+            return path
+        }
+        val boundary = localPath(entity.xy, entity.closed)
+        if (entity.hatchLoops.isEmpty()) return CachedCadRender(originE, originN, boundary, null, null)
+
+        val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
+        entity.hatchLoops.forEach { loop -> if (loop.size >= 6) fill.addPath(localPath(loop, true)) }
+        val pattern = Path()
+        val loops = entity.hatchLoops.filter { it.size >= 6 }
+        if (loops.isNotEmpty() && !entity.hatchSolid) {
+            if (entity.hatchPatternLines.isNotEmpty()) {
+                val b = entity.bounds()
+                val segments = HatchPatternEngine.generate(
+                    loops, entity.hatchPatternLines,
+                    WorldRect(b[0], b[1], b[2], b[3]),
+                    maxLinesPerDefinition = 600, maxSegments = 12000, maxWork = 500000L
+                )
+                segments.forEach { seg ->
+                    pattern.moveTo((seg.x1 - originE).toFloat(), (seg.y1 - originN).toFloat())
+                    pattern.lineTo((seg.x2 - originE).toFloat(), (seg.y2 - originN).toFloat())
+                }
+            } else {
+                val angle = Math.toRadians(entity.hatchAngleDegrees)
+                val dx = kotlin.math.cos(angle); val dy = kotlin.math.sin(angle)
+                val nx = -dy; val ny = dx
+                var minP = Double.POSITIVE_INFINITY
+                var maxP = Double.NEGATIVE_INFINITY
+                loops.forEach { loop ->
+                    var i = 0
+                    while (i + 1 < loop.size) {
+                        val p = loop[i] * nx + loop[i + 1] * ny
+                        minP = min(minP, p); maxP = max(maxP, p); i += 2
+                    }
+                }
+                val spacing = entity.hatchSpacing.takeIf { it.isFinite() && it > 1e-9 } ?: 0.0
+                if (spacing > 0.0 && minP.isFinite() && maxP.isFinite()) {
+                    val first = kotlin.math.ceil(minP / spacing).toLong()
+                    val last = kotlin.math.floor(maxP / spacing).toLong()
+                    val total = (last - first + 1L).coerceAtLeast(0L)
+                    val stride = kotlin.math.ceil(total / 1200.0).toLong().coerceAtLeast(1L)
+                    val intersections = ArrayList<Double>()
+                    var line = first
+                    var work = 0L
+                    while (line <= last && work < 500000L) {
+                        val projection = line.toDouble() * spacing
+                        intersections.clear()
+                        for (loop in loops) {
+                            var i = 0; var j = loop.size - 2
+                            while (i < loop.size && work < 500000L) {
+                                val x1 = loop[j]; val y1 = loop[j + 1]
+                                val x2 = loop[i]; val y2 = loop[i + 1]
+                                val p1 = x1 * nx + y1 * ny
+                                val p2 = x2 * nx + y2 * ny
+                                if ((p1 <= projection && p2 > projection) || (p2 <= projection && p1 > projection)) {
+                                    val t = (projection - p1) / (p2 - p1)
+                                    intersections.add((x1 + t * (x2 - x1)) * dx + (y1 + t * (y2 - y1)) * dy)
+                                }
+                                j = i; i += 2; work++
+                            }
+                        }
+                        intersections.sort()
+                        var k = 0
+                        while (k + 1 < intersections.size) {
+                            val a = intersections[k]; val b = intersections[k + 1]
+                            pattern.moveTo((dx * a + nx * projection - originE).toFloat(),
+                                (dy * a + ny * projection - originN).toFloat())
+                            pattern.lineTo((dx * b + nx * projection - originE).toFloat(),
+                                (dy * b + ny * projection - originN).toFloat())
+                            k += 2
+                        }
+                        line += stride
+                    }
+                }
+            }
+        }
+        return CachedCadRender(originE, originN, boundary, fill, if (pattern.isEmpty) null else pattern)
+    }
+
+    private fun requestCadRender(entity: CadEntity) {
+        if (entity in pendingCadRenders || pendingCadRenders.size >= 64) return
+        pendingCadRenders.add(entity)
+        val generation = cadRenderGeneration
+        cadRenderExecutor.execute {
+            val result = runCatching { buildCadRender(entity) }.getOrNull()
+            post {
+                pendingCadRenders.remove(entity)
+                if (generation == cadRenderGeneration && result != null) {
+                    cadRenderCache[entity] = result
+                    postInvalidateOnAnimation()
+                }
+            }
+        }
+    }
+
+    private fun drawCachedCadEntity(canvas: Canvas, entity: CadEntity, cached: CachedCadRender) {
+        val scale = (baseScale * zoom).coerceAtLeast(1e-8f)
+        val sx = width / 2f + ((cached.originE - centerE) * scale).toFloat() + panX
+        val sy = height / 2f - ((cached.originN - centerN) * scale).toFloat() + panY
+        canvas.save()
+        canvas.translate(sx, sy)
+        canvas.scale(scale, -scale)
+        paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.5f / scale
+        if (entity.hatchLoops.isNotEmpty() && cached.hatchFill != null) {
+            if (entity.hatchSolid) {
+                paint.style = Paint.Style.FILL
+                paint.alpha = 70
+                canvas.drawPath(cached.hatchFill, paint)
+                paint.alpha = 255
+            } else if (!multiTouchGesture && cached.hatchPattern != null) {
+                canvas.save()
+                canvas.clipPath(cached.hatchFill)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.0f / scale
+                paint.alpha = 210
+                canvas.drawPath(cached.hatchPattern, paint)
+                paint.alpha = 255
+                canvas.restore()
+            }
+        }
+        paint.style = Paint.Style.STROKE
+        canvas.drawPath(cached.boundary, paint)
+        canvas.restore()
+    }
+
     fun setCadGeometry(store: GeometryStore) {
         cadGeometry = store
+        invalidateCadRenderCache()
         invalidate()
     }
 
@@ -3108,6 +3278,7 @@ class PlotView(context: Context) : View(context) {
         cadGeometry.replaceAll(all.mapIndexed { index, entity ->
             if (index in indices) transform(entity) else entity
         })
+        invalidateCadRenderCache()
         scheduleLinePathBuild()
         invalidate()
     }
@@ -3116,6 +3287,7 @@ class PlotView(context: Context) : View(context) {
         if (indices.isEmpty()) return
         val all = cadGeometry.all()
         cadGeometry.replaceAll(all.filterIndexed { index, _ -> index !in indices })
+        invalidateCadRenderCache()
         scheduleLinePathBuild()
         invalidate()
     }
@@ -3889,75 +4061,26 @@ class PlotView(context: Context) : View(context) {
         ))
         visibleCad.forEach { entity ->
             if (!isLayerVisible(entity.layer)) return@forEach
-            paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
-            paint.strokeWidth = 1.5f
-            paint.style = Paint.Style.STROKE
             val coords = entity.xy
-            if (coords.size >= 2) {
-                val path = Path()
-                val first = screen(Vertex(coords[0], coords[1]))
-                path.moveTo(first.x, first.y)
-                var i = 2
-                while (i + 1 < coords.size) {
-                    val p = screen(Vertex(coords[i], coords[i + 1]))
-                    path.lineTo(p.x, p.y)
-                    i += 2
-                }
-                if (entity.textContent != null) {
-                    val anchor = screen(Vertex(coords[0], coords[1]))
-                    paint.style = Paint.Style.FILL
-                    paint.textSize = (entity.textHeight * baseScale * zoom).toFloat().coerceIn(8f, 128f)
-                    paint.textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.1f, 10f)
-                    canvas.save()
-                    canvas.rotate(-entity.textRotationDegrees.toFloat(), anchor.x, anchor.y)
-                    canvas.drawText(entity.textContent, anchor.x, anchor.y, paint)
-                    canvas.restore()
-                } else if (entity.closed) path.close()
-                if (entity.textContent != null) {
-                    // Text is rendered at its insertion point above; do not draw a point marker.
-                } else if (entity.hatchLoops.isNotEmpty()) {
-                    // During a two-finger gesture, draw the entity outline only.
-                    // The exact hatch fill/pattern is restored on the first full frame
-                    // after the gesture; hatch geometry and import data are untouched.
-                    if (!multiTouchGesture) {
-                        val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
-                        val boundaries = ArrayList<Path>(entity.hatchLoops.size)
-                        entity.hatchLoops.forEach { loop ->
-                            if (loop.size >= 6) {
-                                val loopPath = Path()
-                                val p0 = screen(Vertex(loop[0], loop[1]))
-                                loopPath.moveTo(p0.x, p0.y)
-                                var j = 2
-                                while (j + 1 < loop.size) {
-                                    val q = screen(Vertex(loop[j], loop[j + 1]))
-                                    loopPath.lineTo(q.x, q.y)
-                                    j += 2
-                                }
-                                loopPath.close()
-                                fill.addPath(loopPath)
-                                boundaries.add(loopPath)
-                            }
-                        }
-                        if (entity.hatchSolid) {
-                            paint.style = Paint.Style.FILL
-                            paint.alpha = 70
-                            canvas.drawPath(fill, paint)
-                            paint.alpha = 255
-                        } else {
-                            drawFastHatchPattern(canvas, entity, fill)
-                        }
-                        paint.style = Paint.Style.STROKE
-                        boundaries.forEach { canvas.drawPath(it, paint) }
-                    } else {
-                        canvas.drawPath(path, paint)
-                    }
-                } else if (coords.size == 2) {
-                    val point = screen(Vertex(coords[0], coords[1]))
-                    paint.style = Paint.Style.FILL
-                    canvas.drawCircle(point.x, point.y, 3.5f, paint)
-                } else {
-                    canvas.drawPath(path, paint)
-                }
+            if (entity.textContent != null && coords.size >= 2) {
+                val anchor = screen(Vertex(coords[0], coords[1]))
+                paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+                paint.style = Paint.Style.FILL
+                paint.textSize = (entity.textHeight * baseScale * zoom).toFloat().coerceIn(8f, 128f)
+                paint.textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.1f, 10f)
+                canvas.save()
+                canvas.rotate(-entity.textRotationDegrees.toFloat(), anchor.x, anchor.y)
+                canvas.drawText(entity.textContent, anchor.x, anchor.y, paint)
+                canvas.restore()
+            } else if (entity.vertexCount == 1) {
+                val point = screen(Vertex(coords[0], coords[1]))
+                paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(point.x, point.y, 3.5f, paint)
+            } else {
+                val cached = cadRenderCache[entity]
+                if (cached == null) requestCadRender(entity)
+                else drawCachedCadEntity(canvas, entity, cached)
             }
         }
 
