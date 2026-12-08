@@ -70,9 +70,12 @@ Java_com_surveyingpro_dwg_NativeDwgBridge_convertDwg(
     env->ReleaseStringUTFChars(cacheDirValue, cacheChars);
 
     struct stat cacheInfo {};
-    if (stat(cacheDir.c_str(), &cacheInfo) != 0 || !S_ISDIR(cacheInfo.st_mode)) {
-        const int e = errno ? errno : ENOTDIR;
+    if (stat(cacheDir.c_str(), &cacheInfo) != 0) {
+        const int e = errno;
         return toJava(env, errorJson("cache_dir", -1, -1, e, std::strerror(e)));
+    }
+    if (!S_ISDIR(cacheInfo.st_mode)) {
+        return toJava(env, errorJson("cache_dir", -1, -1, ENOTDIR, std::strerror(ENOTDIR)));
     }
     if (access(cacheDir.c_str(), W_OK | X_OK) != 0) {
         const int e = errno;
