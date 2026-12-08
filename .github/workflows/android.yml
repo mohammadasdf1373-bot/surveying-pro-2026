@@ -57,6 +57,23 @@ jobs:
           name: dwg-probe-linux-x86_64
           path: dist/dwg-probe/*
           if-no-files-found: error
+      - name: Build and smoke-test dwg-probe for Android arm64
+        run: |
+          export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -d "$ANDROID_NDK_HOME"
+          bash tools/build-libredwg-android.sh /tmp/libredwg-android-arm64
+          cmake -S tools/dwg-probe -B /tmp/dwg-probe-android \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-23 \
+            -DLIBREDWG_ROOT=/tmp/libredwg-android-arm64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/dwg-probe-android --parallel 2
+          mkdir -p dist/dwg-probe-android
+          cp /tmp/dwg-probe-android/dwg-probe dist/dwg-probe-android/dwg-probe-android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dwg-probe-android-arm64
+          path: dist/dwg-probe-android/*
+          if-no-files-found: error
       - name: Build patched LibreDWG WebAssembly runtime
         run: |
           git clone --depth 1 --branch v0.9.10 https://github.com/mlightcad/libredwg-web.git /tmp/libredwg-web
