@@ -38,7 +38,7 @@ export PKG_CONFIG=/bin/false
 export PKG_CONFIG_LIBDIR="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/$API/pkgconfig"
 ./configure --host=aarch64-linux-android --build="$(./build-aux/config.guess)" \
  --prefix="$PREFIX" --disable-shared --enable-static --disable-bindings \
- --disable-write --disable-dxf --disable-json --disable-python
+ --disable-write --disable-dxf --disable-json --disable-python --disable-werror
 make -j"$(getconf _NPROCESSORS_ONLN)"
 make install
 echo "Android arm64 LibreDWG installed at: $PREFIX"
