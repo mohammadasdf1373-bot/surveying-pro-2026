@@ -39,21 +39,40 @@ class MainActivity : ComponentActivity() {
                             input.outputStream().use { target -> source.copyTo(target, 1024 * 1024) }
                         } ?: throw IllegalStateException("فایل قابل خواندن نیست")
                         runOnUiThread { status.text = "در حال تبدیل DWG با موتور بومی..." }
-                        val output = File.createTempFile("surveyingpro-native-", ".dxf", cacheDir)
+                        var output: File? = null
                         try {
+                            // Always ask native LibreDWG to write inside this app-private directory.
                             val result = JSONObject(
-                                NativeDwgBridge.convertDwg(input.absolutePath, output.absolutePath)
+                                NativeDwgBridge.convertDwg(input.absolutePath, cacheDir.absolutePath)
                             )
-                            if (!result.optBoolean("ok", false) || !output.isFile || output.length() < 16L) {
-                                throw IllegalStateException(
-                                    "LibreDWG: read=" + result.optInt("read_error", -1) +
-                                    " write=" + result.optInt("write_error", -1)
-                                )
+                            if (!result.optBoolean("ok", false)) {
+                                val detail = buildString {
+                                    append("مرحله=")
+                                    append(result.optString("stage", "unknown"))
+                                    append("؛ read=")
+                                    append(result.optInt("read_error", -1))
+                                    append("؛ write=")
+                                    append(result.optInt("write_error", -1))
+                                    append("؛ errno=")
+                                    append(result.optInt("errno", 0))
+                                    append("؛ ")
+                                    append(result.optString("system_error", "خطای نامشخص"))
+                                }
+                                throw IllegalStateException(detail)
+                            }
+                            val outputPath = result.optString("output_path")
+                            if (outputPath.isBlank()) {
+                                throw IllegalStateException("موتور DWG مسیر فایل خروجی را برنگرداند")
+                            }
+                            output = File(outputPath).canonicalFile
+                            if (output.parentFile != cacheDir.canonicalFile ||
+                                !output.isFile || output.length() < 16L) {
+                                throw IllegalStateException("فایل DXF خروجی در پوشه cache معتبر نیست")
                             }
                             input.delete()
                             onDwgConverted(output)
                         } catch (error: Throwable) {
-                            output.delete()
+                            output?.delete()
                             input.delete()
                             throw error
                         }
