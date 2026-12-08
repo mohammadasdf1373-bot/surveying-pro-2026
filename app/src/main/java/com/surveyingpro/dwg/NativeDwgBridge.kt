@@ -1,9 +1,8 @@
 package com.surveyingpro.dwg
 
 /**
- * Native LibreDWG conversion bridge. The native library is packaged for
- * arm64-v8a as libsurveyingpro_dwg.so and its Android shared dependencies
- * are packaged beside it.
+ * Native LibreDWG DWG-to-DXF bridge.
+ * The caller supplies Context.cacheDir.absolutePath; native output is created there.
  */
 object NativeDwgBridge {
     init {
@@ -11,9 +10,9 @@ object NativeDwgBridge {
     }
 
     /**
-     * Converts DWG to an ASCII DXF file using LibreDWG.
-     * Returns JSON: ok, read_error, write_error.
+     * Converts DWG to DXF in the supplied app-private cache directory.
+     * JSON includes stage, read_error, write_error, errno, system_error and output_path.
      */
     @JvmStatic
-    external fun convertDwg(inputPath: String, outputPath: String): String
+    external fun convertDwg(inputPath: String, cacheDirPath: String): String
 }
