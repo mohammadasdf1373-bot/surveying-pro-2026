@@ -16,6 +16,7 @@ set(LIBREDWG_BUILD "\${CMAKE_BINARY_DIR}/libredwg-build")
 find_program(MAKE_EXECUTABLE NAMES gmake make REQUIRED)
 find_program(SHELL_EXECUTABLE NAMES bash sh REQUIRED)
 find_package(Threads REQUIRED)
+find_package(ZLIB)
 
 ExternalProject_Add(libredwg_external
  GIT_REPOSITORY "\${LIBREDWG_GIT_REPOSITORY}"
