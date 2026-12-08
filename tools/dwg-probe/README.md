@@ -21,6 +21,6 @@ Run the executable in a compatible arm64 Android shell/runtime such as Termux. S
 
 ## Aggregate
 
-    tools/run-probe.sh /path/to/private-dwg-folder ./build/dwg-probe/dwg-probe
+    bash tools/run-probe.sh /path/to/private-dwg-folder ./build/dwg-probe/dwg-probe
 
 Scans recursively and writes aggregate JSON with success percentage, bit frequency, average time/memory and max peak RSS per size range: <1 MiB, 1–10 MiB, 10–50 MiB, >=50 MiB. Includes per-file rows. Review/redact local paths before sharing.
