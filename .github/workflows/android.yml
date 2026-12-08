@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native-desktop:
-    name: Native dwg-probe (${ matrix.os })
+    name: Native dwg-probe (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +16,7 @@ jobs:
             platform: linux-x86_64
           - os: macos-14
             platform: macos-arm64
-    runs-on: ${ matrix.os }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install native build dependencies (Linux)
@@ -45,7 +45,7 @@ jobs:
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"] == "fail"; assert d["parse_result"] == "fail"; assert "error_bits_decoded" in d; assert "peak_memory_mb" in d' "$RUNNER_TEMP/probe.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: dwg-probe-${ matrix.platform }
+          name: dwg-probe-${{ matrix.platform }}
           path: build/dwg-probe/dwg-probe
           if-no-files-found: error
   build:
