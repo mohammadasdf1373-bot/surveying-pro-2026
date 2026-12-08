@@ -80,7 +80,6 @@ sh ./autogen.sh
   --enable-static \
   --disable-bindings \
   --disable-python \
-  --disable-write \
   --disable-werror
 
 make V=1 -j"$(getconf _NPROCESSORS_ONLN)"
