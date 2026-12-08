@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onDwgConverted(file: File) {
-        status.text = "نقشه آماده شد؛ در حال بارگذاری..."
+        runOnUiThread { status.text = "نقشه آماده شد؛ در حال بارگذاری..." }
         worker.execute {
             try {
                 importDxf(FileInputStream(file), file)
