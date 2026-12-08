@@ -3249,9 +3249,9 @@ class PlotView(context: Context) : View(context) {
         val boundary = Path().apply { fillType = Path.FillType.EVEN_ODD }
         loops.forEach { loop ->
             if (loop.isNotEmpty()) {
-                moveTo((loop[0].e - origin.e).toFloat(), (loop[0].n - origin.n).toFloat())
-                for (i in 1 until loop.size) lineTo((loop[i].e - origin.e).toFloat(), (loop[i].n - origin.n).toFloat())
-                close()
+                boundary.moveTo((loop[0].e - origin.e).toFloat(), (loop[0].n - origin.n).toFloat())
+                for (i in 1 until loop.size) boundary.lineTo((loop[i].e - origin.e).toFloat(), (loop[i].n - origin.n).toFloat())
+                boundary.close()
             }
         }
         val pattern = Path()
