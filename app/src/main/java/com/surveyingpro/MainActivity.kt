@@ -5104,14 +5104,15 @@ class PlotView(context: Context) : View(context) {
 
         // At equal cursor distance prefer exact topology snaps over projected snaps.
         val snapPriority = mapOf("END" to 0, "NODE" to 1, "INT" to 2, "MID" to 3,
-            "CEN" to 4, "QUAD" to 5, "GCEN" to 6, "PERP" to 7, "TAN" to 8,
-            "EXT" to 9, "PAR" to 10, "NEAR" to 11)
+            "CEN" to 4, "QUAD" to 5, "GCEN" to 6, "APPINT" to 7, "PERP" to 8, "TAN" to 9,
+            "EXT" to 10, "PAR" to 11, "NEAR" to 12)
         val best = candidates.asSequence().mapNotNull { candidate ->
             val p = screen(candidate.vertex)
             val distance = hypot(p.x - x, p.y - y)
             if (distance <= dpLocal(42f)) Triple(candidate.vertex, distance, candidate.kind) else null
-        }.minWithOrNull(compareBy<Triple<Vertex, Double, String>> { it.second }
-            .thenBy { snapPriority[it.third] ?: 99 })
+        }.minByOrNull { candidate ->
+            candidate.second + (snapPriority[candidate.third] ?: 99) * 0.0001
+        }
         snapKind = best?.third ?: ""
         return best?.first
     }
