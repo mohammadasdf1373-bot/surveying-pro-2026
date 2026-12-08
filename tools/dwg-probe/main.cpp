@@ -59,7 +59,9 @@ int main(int argc,char**argv){
  <<",\"detected_version\":\""<<esc(version(p))<<"\",\"parse_result\":\""<<(ok?"ok":"fail")
  <<"\",\"error_code\":"<<static_cast<unsigned int>(err)<<",\"error_bits_decoded\":";
  printErrors(static_cast<unsigned int>(err));
- std::cout<<",\"entity_count\":"<<entities<<",\"layer_count\":"<<layers<<",\"parse_time_ms\":"<<ms<<",\"peak_memory_mb\":";
+ std::cout<<",\"entity_count\":";if(ok)std::cout<<entities;else std::cout<<"null";
+ std::cout<<",\"layer_count\":";if(ok)std::cout<<layers;else std::cout<<"null";
+ std::cout<<",\"parse_time_ms\":"<<ms<<",\"peak_memory_mb\":";
  if(mem<0)std::cout<<"null";else std::cout<<mem;std::cout<<"}\n";
  dwg_free(&d);return ok?0:2;
 }
