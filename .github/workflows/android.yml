@@ -30,6 +30,33 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf automake libtool libtool-bin gettext pkg-config zlib1g-dev libpcre2-dev libxml2-dev
+      - name: Build and smoke-test native dwg-probe (Linux x86_64)
+        run: |
+          sudo apt-get install -y build-essential cmake
+          git clone --depth 1 --branch 0.13.3 https://github.com/LibreDWG/libredwg.git /tmp/libredwg-native
+          cd /tmp/libredwg-native
+          sh ./autogen.sh
+          ./configure --disable-bindings --disable-write --disable-dxf --disable-json --disable-python --disable-perl --prefix=/tmp/libredwg-install
+          make -j2
+          make install
+          cd "$GITHUB_WORKSPACE"
+          cmake -S tools/dwg-probe -B /tmp/dwg-probe-build -DCMAKE_BUILD_TYPE=Release -DLIBREDWG_ROOT=/tmp/libredwg-install
+          cmake --build /tmp/dwg-probe-build --parallel 2
+          printf 'AC1015' > /tmp/probe-invalid.dwg
+          set +e
+          /tmp/dwg-probe-build/dwg-probe /tmp/probe-invalid.dwg > /tmp/probe-smoke.json
+          probe_status=$?
+          set -e
+          test "$probe_status" -eq 2
+          python3 -c 'import json; d=json.load(open("/tmp/probe-smoke.json")); assert d["parse_result"] == "fail"; assert "error_bits_decoded" in d; assert "peak_memory_mb" in d'
+          mkdir -p dist/dwg-probe
+          cp /tmp/dwg-probe-build/dwg-probe dist/dwg-probe/dwg-probe-linux-x86_64
+          cp /tmp/probe-smoke.json dist/dwg-probe/native-smoke.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dwg-probe-linux-x86_64
+          path: dist/dwg-probe/*
+          if-no-files-found: error
       - name: Build patched LibreDWG WebAssembly runtime
         run: |
           git clone --depth 1 --branch v0.9.10 https://github.com/mlightcad/libredwg-web.git /tmp/libredwg-web
