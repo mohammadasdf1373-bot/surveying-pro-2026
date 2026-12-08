@@ -73,7 +73,26 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     private val sampler = Random(0x5A17C0DEL)
     private var entitiesSeen = 0L
 
+    /** Add one entity. Bulk import uses addAll() to acquire the store lock only once. */
     @Synchronized fun add(entity: CadEntity) {
+        addInternal(entity)
+    }
+
+    /**
+     * Append a batch under one monitor acquisition. This avoids a synchronized
+     * call for every entity when a large DXF is streamed into the drawing.
+     */
+    @Synchronized fun addAll(items: Iterable<CadEntity>) {
+        for (entity in items) addInternal(entity)
+    }
+
+    /** Replace the current entity set and rebuild its spatial index in one batch. */
+    @Synchronized fun replaceAll(items: List<CadEntity>) {
+        clearInternal()
+        for (entity in items) addInternal(entity)
+    }
+
+    private fun addInternal(entity: CadEntity) {
         if (entity.vertexCount == 0) return
         val id = entities.size
         entities.add(entity)
@@ -104,17 +123,6 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
             }
             x++
         }
-    }
-
-    /** Append entities from another parsed DXF without replacing this drawing. */
-    @Synchronized fun addAll(items: Iterable<CadEntity>) {
-        items.forEach { add(it) }
-    }
-
-    /** Replace the current entity set and rebuild its spatial index after edits. */
-    @Synchronized fun replaceAll(items: List<CadEntity>) {
-        clear()
-        items.forEach { add(it) }
     }
 
     @Synchronized fun query(r: WorldRect): List<CadEntity> {
@@ -174,6 +182,10 @@ class GeometryStore(private val cellSize: Double = 1000.0) {
     @Synchronized fun all(): List<CadEntity> = entities.toList()
 
     @Synchronized fun clear() {
+        clearInternal()
+    }
+
+    private fun clearInternal() {
         entities.clear()
         cells.clear()
         overflow.clear()
