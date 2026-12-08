@@ -62,10 +62,11 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Install host build tools
+      - name: Verify host build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y autoconf automake build-essential cmake curl file gettext git libtool libtool-bin make pkg-config python3 xz-utils
+          for tool in autoconf automake cmake curl file gettext git libtoolize make pkg-config python3 tar xz; do
+            command -v "$tool"
+          done
 
       - name: Build static libxml2 for Android ARM64
         run: |
