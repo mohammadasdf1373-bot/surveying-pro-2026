@@ -20,6 +20,9 @@ def main():
  if not root.is_dir():ap.error(f"not a directory: {root}")
  if not probe.is_file() or not os.access(probe,os.X_OK):ap.error(f"probe is not executable: {probe}")
  reports.mkdir(parents=True,exist_ok=True)
+ for stale in reports.glob("*.json"):
+  try: stale.unlink()
+  except OSError: pass
  files=sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower()==".dwg")
  if not files:print("No DWG files found.",file=sys.stderr)
  for idx,path in enumerate(files,1):
@@ -52,7 +55,7 @@ def main():
   elif rc is not None and rc<0:status="crashed"
   elif rc==75 and record.get("status")=="oom_guard":status="oom_guard"
   elif rc in (0,2) and record:status=record.get("status","ok" if rc==0 else "fail")
-  else:status="crashed" if rc not in (0,2,75) else "fail"
+  else:status="crashed" if isinstance(rc,int) and rc<0 else "fail"
   try:size=path.stat().st_size
   except OSError:size=None
   record.update({"path":str(path),"relative_path":rel,"size_bytes":record.get("size_bytes",size),"status":status,
