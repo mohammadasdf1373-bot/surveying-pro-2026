@@ -12,7 +12,12 @@ Build/install LibreDWG for the same host architecture, then:
     ./build/dwg-probe/dwg-probe /path/to/sample.dwg
 
 ## Android arm64
-First build/install LibreDWG itself for Android arm64 using the NDK. Set LIBREDWG_ROOT to that Android prefix (not a desktop prefix):
+Build/install LibreDWG for Android arm64 using the NDK helper (from the repository root). Set LIBREDWG_ROOT to that Android prefix, never a desktop prefix:
+
+    export ANDROID_NDK_HOME=/path/to/android-ndk
+    bash tools/build-libredwg-android.sh "$PWD/build/libredwg-android-arm64"
+
+Then build the CLI against that prefix:
 
     cmake -S tools/dwg-probe -B build/dwg-probe-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-23 -DLIBREDWG_ROOT=/path/to/android-arm64-libredwg
     cmake --build build/dwg-probe-android --config Release
@@ -21,6 +26,6 @@ Run the executable in a compatible arm64 Android shell/runtime such as Termux. S
 
 ## Aggregate
 
-    bash tools/run-probe.sh /path/to/private-dwg-folder ./build/dwg-probe/dwg-probe
+    bash bash tools/run-probe.sh /path/to/private-dwg-folder ./build/dwg-probe/dwg-probe
 
 Scans recursively and writes aggregate JSON with success percentage, bit frequency, average time/memory and max peak RSS per size range: <1 MiB, 1–10 MiB, 10–50 MiB, >=50 MiB. Includes per-file rows. Review/redact local paths before sharing.
