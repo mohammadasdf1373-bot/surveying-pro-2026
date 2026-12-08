@@ -1,5 +1,6 @@
 #include <dwg.h>
 #include <dwg_api.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <thread>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #endif
