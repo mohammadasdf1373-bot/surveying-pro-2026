@@ -20,7 +20,7 @@ src,dst,root=sys.argv[1:]; rows=[]
 for n,line in enumerate(pathlib.Path(src).read_text().splitlines(),1):
  try: rows.append(json.loads(line))
  except json.JSONDecodeError as e: raise SystemExit(f"bad JSON line {n}: {e}")
-bands=[("under_1mb",0,1024**2),("1_to_10mb",1024**2,10*1024**2),("10_to_50mb",10*1024**2,50*1024**2),("over_50mb",50*1024**2,None)]
+bands=[("under_1mb",0,1000**2),("1_to_10mb",1000**2,10*1000**2),("10_to_50mb",10*1000**2,50*1000**2),("over_50mb",50*1000**2,None)]
 stats={}
 for name,lo,hi in bands:
  a=[r for r in rows if r["size_bytes"]>=lo and (hi is None or r["size_bytes"]<hi)]
