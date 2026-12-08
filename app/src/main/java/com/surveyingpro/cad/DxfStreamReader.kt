@@ -28,6 +28,9 @@ object DxfStreamReader {
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
         var entityType = ""
         val fields = ArrayList<Pair<Int, String>>(32)
+        // O(1) access to the first occurrence of common DXF group codes.
+        // Keep the ordered field list as well: repeated codes are meaningful for polylines/HATCH.
+        val firstFields = HashMap<Int, String>(32)
         val layerColors = HashMap<String, Int>()
         var linePairs = 0L
         var bytesRead = 0L
@@ -38,7 +41,7 @@ object DxfStreamReader {
         var inTables = false
         var pendingPolyline: LegacyPolyline? = null
 
-        fun field(code: Int): String? = fields.firstOrNull { it.first == code }?.second
+        fun field(code: Int): String? = firstFields[code]
         fun number(code: Int): Double? = field(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
         fun layerName(): String = field(8)?.ifBlank { "0" } ?: "0"
 
@@ -81,7 +84,7 @@ object DxfStreamReader {
                     emitLegacyPolyline()
                     val flags = field(70)?.toIntOrNull() ?: 0
                     val layer = layerName()
-                    val color = entityColor(fields, layerColors, layer)
+                    val color = entityColor(firstFields, layerColors, layer)
                     pendingPolyline = LegacyPolyline(ArrayList(), (flags and 1) != 0, layer, color)
                 }
                 "VERTEX" -> if (inEntities && pendingPolyline != null) {
@@ -97,6 +100,7 @@ object DxfStreamReader {
                 }
             }
             fields.clear()
+            firstFields.clear()
         }
 
         while (true) {
@@ -109,7 +113,9 @@ object DxfStreamReader {
                 flush()
                 entityType = value.trim().uppercase()
             } else if (entityType.isNotEmpty()) {
-                fields.add(code to value.trim())
+                val trimmedValue = value.trim()
+                fields.add(code to trimmedValue)
+                if (!firstFields.containsKey(code)) firstFields[code] = trimmedValue
             }
             if (linePairs % 20_000L == 0L) onProgress(bytesRead)
         }
@@ -119,10 +125,12 @@ object DxfStreamReader {
     }
 
     private fun decode(type: String, fields: List<Pair<Int, String>>, layerColors: Map<String, Int>): CadEntity? {
-        fun first(code: Int): String? = fields.firstOrNull { it.first == code }?.second
+        val firstFields = HashMap<Int, String>(32)
+        for ((code, value) in fields) if (!firstFields.containsKey(code)) firstFields[code] = value
+        fun first(code: Int): String? = firstFields[code]
         fun number(code: Int): Double? = first(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
         val layer = first(8)?.ifBlank { "0" } ?: "0"
-        val color = entityColor(fields, layerColors, layer) ?: DEFAULT_COLOR
+        val color = entityColor(firstFields, layerColors, layer) ?: DEFAULT_COLOR
 
         when (type) {
             "LINE" -> {
@@ -558,10 +566,10 @@ object DxfStreamReader {
         return coords
     }
 
-    private fun entityColor(fields: List<Pair<Int, String>>, layerColors: Map<String, Int>, layer: String): Int? {
-        val trueColor = fields.firstOrNull { it.first == 420 }?.second?.toLongOrNull()?.toInt()
+    private fun entityColor(firstFields: Map<Int, String>, layerColors: Map<String, Int>, layer: String): Int? {
+        val trueColor = firstFields[420]?.toLongOrNull()?.toInt()
         if (trueColor != null) return 0xFF000000.toInt() or (trueColor and 0x00FFFFFF)
-        val indexed = fields.firstOrNull { it.first == 62 }?.second?.toIntOrNull()
+        val indexed = firstFields[62]?.toIntOrNull()
         if (indexed != null && indexed != 0) return aciColor(abs(indexed))
         return layerColors[layer.lowercase()] ?: DEFAULT_COLOR
     }
