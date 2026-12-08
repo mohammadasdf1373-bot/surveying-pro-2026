@@ -19,7 +19,7 @@ class DwgVersionDetectorTest {
     }
 
     @Test
-    fun reportsEmptyTruncatedAndUnknownHeaders() {
+    fun reportsEmptyTruncatedAndUnsupportedHeadersSeparately() {
         assertEquals(
             DwgVersionDetector.Result.Invalid(DwgVersionDetector.InvalidReason.EMPTY_FILE),
             DwgVersionDetector.detect(ByteArrayInputStream(byteArrayOf()))
@@ -29,8 +29,8 @@ class DwgVersionDetectorTest {
             DwgVersionDetector.detect(ByteArrayInputStream("AC10".toByteArray(Charsets.US_ASCII)))
         )
         assertEquals(
-            DwgVersionDetector.Result.Invalid(DwgVersionDetector.InvalidReason.UNKNOWN_SIGNATURE, "NOTDWG"),
-            DwgVersionDetector.detect(ByteArrayInputStream("NOTDWG".toByteArray(Charsets.US_ASCII)))
+            DwgVersionDetector.Result.UnsupportedSignature("AC1036"),
+            DwgVersionDetector.detect(ByteArrayInputStream("AC1036".toByteArray(Charsets.US_ASCII)))
         )
     }
 
