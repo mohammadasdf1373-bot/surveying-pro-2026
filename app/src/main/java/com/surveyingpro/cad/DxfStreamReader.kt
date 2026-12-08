@@ -349,9 +349,62 @@ object DxfStreamReader {
                                 appendArc(loop, cx, cy, radius, start, sweep)
                             }
                         }
-                        // Ellipse and spline boundaries are not interpreted as straight
-                        // lines: unsupported curved edge types are skipped rather than
-                        // manufacturing long, incorrect chords from their control data.
+                        3 -> {
+                            // DXF elliptical edge: major-axis vector (11/21), ratio (40),
+                            // parameter angles (50/51, radians) and orientation (73).
+                            val cx = edgeValue(10); val cy = edgeValue(20)
+                            val mx = edgeValue(11); val my = edgeValue(21)
+                            val ratio = edgeValue(40); val start = edgeValue(50); val end = edgeValue(51)
+                            if (cx != null && cy != null && mx != null && my != null &&
+                                ratio != null && ratio > 0.0 && start != null && end != null) {
+                                val ccw = edgeValue(73)?.toInt() == 1
+                                var sweep = if (ccw) end - start else start - end
+                                while (sweep < 0.0) sweep += 2.0 * Math.PI
+                                while (sweep >= 2.0 * Math.PI) sweep -= 2.0 * Math.PI
+                                if (!ccw) sweep = -sweep
+                                val steps = ceil(abs(sweep) / (Math.PI / 90.0)).toInt().coerceIn(4, 720)
+                                for (step in 0..steps) {
+                                    val t = start + sweep * step / steps
+                                    val point = (cx + mx * cos(t) - my * ratio * sin(t)) to
+                                        (cy + my * cos(t) + mx * ratio * sin(t))
+                                    if (loop.isEmpty() || !closeEnough(loop.last(), point)) loop.add(point)
+                                }
+                            }
+                        }
+                        4 -> {
+                            // Spline edge: prefer fit points, then control points. Sample a
+                            // Catmull-Rom chain so curved boundaries remain curved in the fill.
+                            fun pairs(xCode: Int, yCode: Int): List<Pair<Double, Double>> {
+                                val xs = edgeData.filter { it.first == xCode }.mapNotNull { it.second.toDoubleOrNull() }
+                                val ys = edgeData.filter { it.first == yCode }.mapNotNull { it.second.toDoubleOrNull() }
+                                return xs.zip(ys).filter { it.first.isFinite() && it.second.isFinite() }
+                            }
+                            val fit = pairs(11, 21)
+                            val control = pairs(10, 20)
+                            val source = if (fit.size >= 2) fit else control
+                            if (source.size >= 2) {
+                                fun catmull(a: Double, b: Double, c: Double, d: Double, t: Double): Double {
+                                    val t2 = t * t
+                                    val t3 = t2 * t
+                                    return 0.5 * (2.0 * b + (-a + c) * t +
+                                        (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 +
+                                        (-a + 3.0 * b - 3.0 * c + d) * t3)
+                                }
+                                if (loop.isEmpty()) loop.add(source.first())
+                                for (segment in 0 until source.lastIndex) {
+                                    val p0 = source[(segment - 1).coerceAtLeast(0)]
+                                    val p1 = source[segment]
+                                    val p2 = source[segment + 1]
+                                    val p3 = source[(segment + 2).coerceAtMost(source.lastIndex)]
+                                    for (step in 1..12) {
+                                        val t = step / 12.0
+                                        val point = catmull(p0.first, p1.first, p2.first, p3.first, t) to
+                                            catmull(p0.second, p1.second, p2.second, p3.second, t)
+                                        if (loop.isEmpty() || !closeEnough(loop.last(), point)) loop.add(point)
+                                    }
+                                }
+                            }
+                        }
                         else -> Unit
                     }
                 }
@@ -378,12 +431,57 @@ object DxfStreamReader {
         if (loops.isEmpty()) return null
         val outer = loops.first()
         val solid = fields.firstOrNull { it.first == 70 }?.second?.toIntOrNull() == 1
-        val angle = fields.firstOrNull { it.first == 53 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 45.0
-        val offsetX = fields.firstOrNull { it.first == 45 }?.second?.toDoubleOrNull()
+        val overallAngle = fields.firstOrNull { it.first == 52 }?.second?.toDoubleOrNull()
             ?.takeIf { it.isFinite() } ?: 0.0
-        val offsetY = fields.firstOrNull { it.first == 46 }?.second?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() } ?: 0.0
+        val patternScale = (fields.firstOrNull { it.first == 41 }?.second?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && abs(it) > 1e-12 } ?: 1.0).let { abs(it) }
+        val patternName = fields.firstOrNull { it.first == 2 }?.second.orEmpty()
+        val origin = ocsToWcs(0.0, 0.0, 0.0, normalX, normalY, normalZ)
+        val definitionLines = ArrayList<HatchPatternLine>()
+        val definitionCountIndex = fields.indexOfFirst { it.first == 78 }
+        if (definitionCountIndex >= 0) {
+            val definitionCount = (fields[definitionCountIndex].second.toIntOrNull() ?: 0).coerceIn(0, 256)
+            var cursor = definitionCountIndex + 1
+            repeat(definitionCount) {
+                while (cursor < fields.size && fields[cursor].first != 53 && fields[cursor].first != 98) cursor++
+                if (cursor >= fields.size || fields[cursor].first != 53) return@repeat
+                val lineAngle = fields[cursor++].second.toDoubleOrNull() ?: return@repeat
+                fun take(code: Int, fallback: Double = 0.0): Double {
+                    while (cursor < fields.size && fields[cursor].first != code &&
+                        fields[cursor].first != 53 && fields[cursor].first != 98) cursor++
+                    if (cursor >= fields.size || fields[cursor].first != code) return fallback
+                    return fields[cursor++].second.toDoubleOrNull()?.takeIf { it.isFinite() } ?: fallback
+                }
+                val baseX = take(43) * patternScale
+                val baseY = take(44) * patternScale
+                val offsetX = take(45) * patternScale
+                val offsetY = take(46) * patternScale
+                val dashCount = take(79).toInt().coerceIn(0, 64)
+                val dashes = ArrayList<Double>(dashCount)
+                repeat(dashCount) { dashes.add(take(49) * patternScale) }
+
+                val angleRad = Math.toRadians(lineAngle + overallAngle)
+                val rawDirectionX = cos(angleRad)
+                val rawDirectionY = sin(angleRad)
+                val direction = ocsToWcs(rawDirectionX, rawDirectionY, 0.0, normalX, normalY, normalZ)
+                val base = ocsToWcs(baseX, baseY, elevation, normalX, normalY, normalZ)
+                val offset = ocsToWcs(offsetX, offsetY, 0.0, normalX, normalY, normalZ)
+                val worldAngle = kotlin.math.atan2(direction.second - origin.second, direction.first - origin.first)
+                definitionLines.add(HatchPatternLine(
+                    worldAngle,
+                    base.first,
+                    base.second,
+                    offset.first - origin.first,
+                    offset.second - origin.second,
+                    dashes
+                ))
+            }
+        }
+        val angle = (definitionLines.firstOrNull()?.angleRadians?.let { Math.toDegrees(it) })
+            ?: ((fields.firstOrNull { it.first == 53 }?.second?.toDoubleOrNull() ?: 45.0) + overallAngle)
+        val firstDefinition = definitionLines.firstOrNull()
+        val offsetX = firstDefinition?.offsetX ?: 0.0
+        val offsetY = firstDefinition?.offsetY ?: 0.0
         val declaredSpacing = hypot(offsetX, offsetY)
         var minX = Double.POSITIVE_INFINITY
         var minY = Double.POSITIVE_INFINITY
@@ -405,7 +503,10 @@ object DxfStreamReader {
             hatchLoops = loops,
             hatchSolid = solid,
             hatchAngleDegrees = angle,
-            hatchSpacing = spacing
+            hatchSpacing = spacing,
+            hatchPatternLines = definitionLines,
+            hatchPatternName = patternName,
+            hatchPatternScale = patternScale
         )
     }
 
