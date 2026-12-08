@@ -3051,6 +3051,35 @@ class PlotView(context: Context) : View(context) {
     private var cursorScreenX = 0f
     private var cursorScreenY = 0f
     private var cursorInitialized = false
+
+    // Native Android loupe: magnifies the actual PlotView pixels without
+    // changing the CAD camera, geometry, snapping, or drawing coordinates.
+    private var polylineMagnifier: Magnifier? = null
+    private fun updatePolylineMagnifier(sourceX: Float, sourceY: Float) {
+        if (android.os.Build.VERSION.SDK_INT < 28 || mode != Mode.POLYLINE) return
+        runCatching {
+            val loupe = polylineMagnifier ?: Magnifier.Builder(this)
+                .setSize(dpLocal(124f).toInt(), dpLocal(124f).toInt())
+                .setCornerRadius(dpLocal(62f).toFloat())
+                .setElevation(dpLocal(10f).toFloat())
+                .apply {
+                    if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(2.4f)
+                }
+                .build()
+                .also { polylineMagnifier = it }
+            loupe.show(
+                sourceX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat()),
+                sourceY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
+            )
+        }
+    }
+
+    private fun hidePolylineMagnifier() {
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            runCatching { polylineMagnifier?.dismiss() }
+        }
+    }
+
     private fun updateControlledCursor(fingerX: Float, fingerY: Float) {
         cursorScreenX = fingerX
         cursorScreenY = (fingerY - dpLocal(48f)).coerceIn(dpLocal(8f), height - dpLocal(8f))
@@ -4372,15 +4401,8 @@ class PlotView(context: Context) : View(context) {
             } else {
                 drawMapLabel(canvas, "نقطه شروع را انتخاب کنید", targetScreen.x + 18f, targetScreen.y - 22f)
             }
-            // Large, clear CAD cursor, offset from the fingertip by a fixed distance.
-            // Its screen position changes only by the same delta as the finger.
-            paint.color = Color.WHITE
-            paint.strokeWidth = 3.2f
-            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(19f), paint)
-            canvas.drawCircle(targetScreen.x, targetScreen.y, dpLocal(5f), paint)
-            canvas.drawLine(targetScreen.x - dpLocal(29f), targetScreen.y, targetScreen.x + dpLocal(29f), targetScreen.y, paint)
-            canvas.drawLine(targetScreen.x, targetScreen.y - dpLocal(29f), targetScreen.x, targetScreen.y + dpLocal(29f), paint)
-            // Small tether makes the fixed offset from the finger obvious.
+            // The native circular loupe is shown above this precise pick point.
+            // Keep only a subtle tether to make the fixed finger offset obvious.
             paint.color = Color.LTGRAY
             paint.strokeWidth = dpLocal(1.5f)
             canvas.drawLine(fingerX, fingerY - dpLocal(5f), targetScreen.x, targetScreen.y + dpLocal(22f), paint)
@@ -4677,12 +4699,14 @@ class PlotView(context: Context) : View(context) {
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
                     snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
                     polylinePreview = snapPreview ?: world(cx, cy)
+                    updatePolylineMagnifier(cx, cy)
                     invalidate()
                 }
                 boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                hidePolylineMagnifier()
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
                 longPressRunnable = null
                 multiTouchGesture = true
@@ -4738,6 +4762,7 @@ class PlotView(context: Context) : View(context) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
                     polylinePreview = snapPreview ?: world(cx, cy)
+                    updatePolylineMagnifier(cx, cy)
                     invalidate()
                 }
                 if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.POLYLINE || snapPreview != null) invalidate()
@@ -4764,6 +4789,7 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                hidePolylineMagnifier()
                 if (mode == Mode.CURSOR) {
                     updateControlledCursor(event.x, event.y)
                     performClick()
@@ -4872,6 +4898,7 @@ class PlotView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                hidePolylineMagnifier()
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
                 longPressRunnable = null
                 longPressTriggered = false
