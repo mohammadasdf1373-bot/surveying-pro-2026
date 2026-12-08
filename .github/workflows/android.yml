@@ -1,7 +1,7 @@
 name: Android Build
 on:
   push:
-    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix, version-31-dwg-core-fix, version-40-dwg-core-fix ]
+    branches: [ main, dxf-streaming-lab, dxf-engine-phase1, version-30-rebuild, version-30-memory-fix, version-31-dwg-core-fix, version-40-dwg-core-fix, cruise-native-dwg ]
   workflow_dispatch:
 permissions:
   contents: read
