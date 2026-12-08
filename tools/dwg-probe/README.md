@@ -28,4 +28,4 @@ Run the executable in a compatible arm64 Android shell/runtime such as Termux. S
 
     bash bash tools/run-probe.sh /path/to/private-dwg-folder ./build/dwg-probe/dwg-probe
 
-Scans recursively and writes aggregate JSON with success percentage, bit frequency, average time/memory and max peak RSS per size range: <1 MiB, 1–10 MiB, 10–50 MiB, >=50 MiB. Includes per-file rows. Review/redact local paths before sharing.
+Scans recursively and writes aggregate JSON with success percentage, bit frequency, average time/memory and max peak RSS per size range: <1 MiB, 1–10 MiB, 10–50 MiB, >=50 MiB. Includes per-file rows. A process crash or OOM kill is retained as a failed record with null timing/memory fields and its exit code, rather than silently dropping the file. Review/redact local paths before sharing.
