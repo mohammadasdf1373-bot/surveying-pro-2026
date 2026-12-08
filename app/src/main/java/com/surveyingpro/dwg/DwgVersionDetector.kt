@@ -5,10 +5,7 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 
-/**
- * Reads only the six-byte DWG signature. A recognized signature identifies the
- * file format family; it does not prove that the complete drawing is valid.
- */
+/** Peeks at the six-byte DWG signature without consuming a markable stream. */
 object DwgVersionDetector {
     enum class Version(val signature: String, val releaseLabel: String) {
         R13("AC1012", "AutoCAD R13"),
@@ -21,23 +18,26 @@ object DwgVersionDetector {
         R2018("AC1032", "AutoCAD 2018 DWG family");
 
         companion object {
-            fun fromSignature(signature: String): Version? =
-                values().firstOrNull { it.signature == signature }
+            fun fromSignature(bytes: ByteArray): Version? =
+                values().firstOrNull { it.signatureBytes.contentEquals(bytes) }
         }
+
+        val signatureBytes: ByteArray
+            get() = signature.map { it.code.toByte() }.toByteArray()
     }
 
     sealed class Result {
         data class Detected(val version: Version, val signature: String) : Result()
-        data class UnsupportedSignature(val signature: String) : Result()
-        data class Invalid(val reason: InvalidReason, val partialSignature: String? = null) : Result()
+        data class UnknownDwgVersion(val signature: String) : Result()
+        data class NotDwg(val signature: String) : Result()
+        data class Invalid(val reason: InvalidReason, val partialHeader: ByteArray? = null) : Result()
     }
 
     enum class InvalidReason {
         FILE_NOT_FOUND, NOT_A_REGULAR_FILE, FILE_NOT_READABLE,
-        EMPTY_FILE, TRUNCATED_HEADER, IO_ERROR
+        EMPTY_FILE, TRUNCATED_HEADER, STREAM_MARK_NOT_SUPPORTED, IO_ERROR
     }
 
-    /** Opens and closes only the stream it creates. */
     fun detect(file: File): Result {
         if (!file.exists()) return Result.Invalid(InvalidReason.FILE_NOT_FOUND)
         if (!file.isFile) return Result.Invalid(InvalidReason.NOT_A_REGULAR_FILE)
@@ -51,11 +51,20 @@ object DwgVersionDetector {
         }
     }
 
-    /** Does not close the caller-owned InputStream; reads at most six bytes. */
+    /**
+     * Requires mark/reset support so the caller can continue parsing from byte zero.
+     * The caller-owned stream is never closed. Exactly six bytes at most are inspected.
+     */
     fun detect(input: InputStream): Result {
-        val header = ByteArray(6)
-        var offset = 0
-        return try {
+        if (!input.markSupported()) {
+            return Result.Invalid(InvalidReason.STREAM_MARK_NOT_SUPPORTED)
+        }
+
+        input.mark(6)
+        var result: Result
+        try {
+            val header = ByteArray(6)
+            var offset = 0
             while (offset < header.size) {
                 val count = input.read(header, offset, header.size - offset)
                 if (count < 0) break
@@ -67,19 +76,49 @@ object DwgVersionDetector {
                     offset += count
                 }
             }
-            if (offset == 0) return Result.Invalid(InvalidReason.EMPTY_FILE)
-            if (offset < header.size) {
-                return Result.Invalid(
+
+            result = when {
+                offset == 0 -> Result.Invalid(InvalidReason.EMPTY_FILE)
+                offset < 6 -> Result.Invalid(
                     InvalidReason.TRUNCATED_HEADER,
-                    String(header, 0, offset, Charsets.US_ASCII)
+                    header.copyOf(offset)
                 )
+                else -> classify(header)
             }
-            val signature = String(header, Charsets.US_ASCII)
-            val version = Version.fromSignature(signature)
-            if (version == null) Result.UnsupportedSignature(signature)
-            else Result.Detected(version, signature)
+        } catch (_: IOException) {
+            result = Result.Invalid(InvalidReason.IO_ERROR)
+        }
+
+        return try {
+            input.reset()
+            result
         } catch (_: IOException) {
             Result.Invalid(InvalidReason.IO_ERROR)
         }
     }
+
+    private fun classify(header: ByteArray): Result {
+        val known = Version.fromSignature(header)
+        if (known != null) return Result.Detected(known, ascii(header))
+
+        val isAc10Family = header[0] == 0x41.toByte() &&
+            header[1] == 0x43.toByte() &&
+            header[2] == 0x31.toByte() &&
+            header[3] == 0x30.toByte() &&
+            isHex(header[4]) && isHex(header[5])
+
+        return if (isAc10Family) Result.UnknownDwgVersion(ascii(header))
+        else Result.NotDwg(ascii(header))
+    }
+
+    private fun isHex(value: Byte): Boolean {
+        val c = value.toInt() and 0xff
+        return c in 0x30..0x39 || c in 0x41..0x46 || c in 0x61..0x66
+    }
+
+    private fun ascii(bytes: ByteArray): String =
+        bytes.joinToString(separator = "") { b ->
+            val c = b.toInt() and 0xff
+            if (c in 0x20..0x7e) c.toChar().toString() else "\\x%02X".format(c)
+        }
 }
