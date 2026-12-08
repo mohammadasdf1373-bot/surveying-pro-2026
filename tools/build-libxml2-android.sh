@@ -42,7 +42,7 @@ cd "$WORK/src"
   --build=x86_64-pc-linux-gnu \
   --prefix="$PREFIX" \
   --enable-static \
-  --disable-shared \
+  --enable-shared \
   --without-python \
   --without-zlib \
   --without-lzma \
