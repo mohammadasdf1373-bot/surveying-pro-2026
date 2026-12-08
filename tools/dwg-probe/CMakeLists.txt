@@ -9,6 +9,7 @@ find_library(LIBREDWG_LIBRARY NAMES redwg libredwg HINTS "${LIBREDWG_ROOT}/lib" 
 add_executable(dwg-probe main.cpp)
 target_include_directories(dwg-probe PRIVATE "${LIBREDWG_INCLUDE_DIR}")
 target_link_libraries(dwg-probe PRIVATE "${LIBREDWG_LIBRARY}")
+set_target_properties(dwg-probe PROPERTIES BUILD_RPATH "${LIBREDWG_ROOT}/lib;${LIBREDWG_ROOT}/lib64" INSTALL_RPATH "${LIBREDWG_ROOT}/lib;${LIBREDWG_ROOT}/lib64")
 if(ANDROID AND NOT ANDROID_ABI STREQUAL "arm64-v8a")
  message(FATAL_ERROR "Android target must be arm64-v8a")
 endif()
