@@ -91,7 +91,6 @@ jobs:
           cp "$LIBREDWG_PREFIX/lib/libredwg.a" "$DEST/lib/libredwg.a"
           cp "$LIBXML2_PREFIX/lib/libxml2.so" "$DEST/lib/libxml2.so"
           cp -a "$LIBREDWG_PREFIX/include/." "$DEST/include/"
-          cp -a "$LIBREDWG_PREFIX/include/libredwg-internal/." "$DEST/include/libredwg-internal/"
           cp -a "$LIBXML2_PREFIX/include/libxml2/." "$DEST/include/libxml2/"
           test -s "$DEST/lib/libredwg.a"
           test -s "$DEST/lib/libxml2.so"
