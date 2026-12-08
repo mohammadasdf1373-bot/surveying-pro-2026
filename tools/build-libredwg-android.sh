@@ -87,6 +87,12 @@ make V=1 -j"$(getconf _NPROCESSORS_ONLN)"
 make install
 
 test -s "$PREFIX/lib/libredwg.a" || test -s "$PREFIX/lib/libredwg.la" || test -s "$PREFIX/lib/libredwg.so"
+# Headers required by the JNI DXF writer API (Bit_Chain + dwg_write_dxf).
+mkdir -p "$PREFIX/include/libredwg-internal"
+for header in bits.h out_dxf.h common.h config.h; do
+  test -s "src/$header" || { echo "Missing LibreDWG internal header: src/$header" >&2; exit 67; }
+  cp "src/$header" "$PREFIX/include/libredwg-internal/$header"
+done
 test -s "$PREFIX/include/dwg.h" || test -s "$PREFIX/include/libredwg/dwg.h"
 test -s "$XML_PREFIX/lib/libxml2.a"
 
