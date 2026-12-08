@@ -91,7 +91,7 @@ export ac_cv_lib_pcre2_8_pcre2_config_8=no
 export ac_cv_lib_pcre2_16_pcre2_config_16=no
 export ac_cv_lib_xml2_newXMLEntity=no
 
-./configure \
+if ! ./configure \
   --host="$TARGET" \
   --build="$(./build-aux/config.guess)" \
   --prefix="$PREFIX" \
@@ -101,7 +101,16 @@ export ac_cv_lib_xml2_newXMLEntity=no
   --disable-python \
   --disable-write \
   --disable-json \
-  --disable-werror
+  --disable-werror; then
+  echo "LibreDWG configure failed; last 50 lines of config.log:" >&2
+  tail -n 50 config.log >&2 || true
+  exit 1
+fi
+
+# Print the tail on successful configure too, so CI logs preserve the
+# final feature/header/library checks for diagnosing a later compile failure.
+echo "---- config.log (last 50 lines after configure) ----"
+tail -n 50 config.log
 
 # Audit configure's recorded pkg-config setup and validate all configured roots.
 [[ -s config.log ]] || { echo "configure did not produce config.log" >&2; exit 70; }
@@ -142,7 +151,7 @@ for package in libxml-2.0 libpcre2; do
   fi
 done
 
-make -j"$(getconf _NPROCESSORS_ONLN)"
+make V=1 -j"$(getconf _NPROCESSORS_ONLN)"
 make install
 
 echo "Android arm64 LibreDWG installed at: $PREFIX"
