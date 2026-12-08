@@ -982,6 +982,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private companion object {
+        const val DXF_IMPORT_BATCH_SIZE = 2048
+    }
+
     private fun openGsi() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -1005,12 +1009,21 @@ class MainActivity : Activity() {
      */
     private fun importDxf(uri: Uri) {
         val staging = GeometryStore()
+        // Keep only a small bounded batch in memory; index each batch under one
+        // GeometryStore lock instead of synchronizing once per imported entity.
+        val entityBatch = ArrayList<CadEntity>(DXF_IMPORT_BATCH_SIZE)
+        fun flushEntityBatch() {
+            if (entityBatch.isEmpty()) return
+            staging.addAll(entityBatch)
+            entityBatch.clear()
+        }
         try {
             val input = contentResolver.openInputStream(uri)
                 ?: throw Exception("فایل DXF خوانده نشد.")
             val summary = input.use { stream ->
-                DxfStreamReader.read(stream, onEntity = { entity ->
-                    staging.add(entity)
+                val result = DxfStreamReader.read(stream, onEntity = { entity ->
+                    entityBatch.add(entity)
+                    if (entityBatch.size >= DXF_IMPORT_BATCH_SIZE) flushEntityBatch()
                 }, onProgress = { bytes ->
                     if (bytes % 1_000_000L < 40_000L) {
                         runOnUiThread {
@@ -1018,6 +1031,8 @@ class MainActivity : Activity() {
                         }
                     }
                 })
+                flushEntityBatch()
+                result
             }
             if (summary.importedEntities == 0) {
                 throw Exception(
