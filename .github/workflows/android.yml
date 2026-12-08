@@ -6,6 +6,48 @@ on:
 permissions:
   contents: read
 jobs:
+  native-desktop:
+    name: Native dwg-probe (${ matrix.os })
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: macos-14
+            platform: macos-arm64
+    runs-on: ${ matrix.os }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake autoconf automake libtool libtool-bin gettext pkg-config zlib1g-dev libpcre2-dev libxml2-dev
+      - name: Install native build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake autoconf automake libtool gettext pkg-config pcre2 libxml2
+          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+      - name: Configure pinned LibreDWG and dwg-probe
+        run: cmake -S tools/dwg-probe -B build/dwg-probe -DCMAKE_BUILD_TYPE=Release
+      - name: Build native CLI
+        run: cmake --build build/dwg-probe --target dwg-probe --parallel 2
+      - name: Validate CLI JSON on a deliberately invalid tiny DWG
+        shell: bash
+        run: |
+          printf 'AC1015' > "$RUNNER_TEMP/invalid.dwg"
+          set +e
+          build/dwg-probe/dwg-probe --json-out "$RUNNER_TEMP/probe.json" "$RUNNER_TEMP/invalid.dwg"
+          rc=$?
+          set -e
+          test "$rc" -eq 2
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"] == "fail"; assert d["parse_result"] == "fail"; assert "error_bits_decoded" in d; assert "peak_memory_mb" in d' "$RUNNER_TEMP/probe.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dwg-probe-${ matrix.platform }
+          path: build/dwg-probe/dwg-probe
+          if-no-files-found: error
   build:
     runs-on: ubuntu-latest
     env:
