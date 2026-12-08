@@ -2996,6 +2996,7 @@ class PlotView(context: Context) : View(context) {
     fun clearDrawingState() {
         // A new/switching drawing must not retain CAD entities from the previous document.
         cadGeometry = GeometryStore()
+        invalidateVisibleCadQuery()
         invalidateCadRenderCache()
         dimensionMarks.clear()
         dimensionStart = null
@@ -3088,6 +3089,16 @@ class PlotView(context: Context) : View(context) {
     // Fast CAD geometry remains in its spatial index instead of being expanded
     // into thousands of heavyweight SurveyPoint/Vertex objects.
     @Volatile private var cadGeometry = GeometryStore()
+    // Reuse a padded viewport query while the camera remains inside it. Pinch
+    // frames no longer allocate a fresh spatial-index result on every redraw.
+    private var cachedVisibleCad: List<CadEntity> = emptyList()
+    private var cachedVisibleRect: WorldRect? = null
+    private var cachedVisibleStore: GeometryStore? = null
+    private fun invalidateVisibleCadQuery() {
+        cachedVisibleRect = null
+        cachedVisibleStore = null
+        cachedVisibleCad = emptyList()
+    }
 
     private data class CachedCadRender(
         val originE: Double,
@@ -3376,6 +3387,7 @@ class PlotView(context: Context) : View(context) {
 
     fun setCadGeometry(store: GeometryStore) {
         cadGeometry = store
+        invalidateVisibleCadQuery()
         invalidateCadRenderCache()
         invalidate()
     }
@@ -3384,6 +3396,7 @@ class PlotView(context: Context) : View(context) {
     fun appendCadGeometry(store: GeometryStore) {
         if (store.size() == 0) return
         cadGeometry.addAll(store.all())
+        invalidateVisibleCadQuery()
         invalidate()
     }
 
@@ -3397,6 +3410,7 @@ class PlotView(context: Context) : View(context) {
             if (index in indices) transform(entity) else entity
         })
         invalidateCadRenderCache()
+        invalidateVisibleCadQuery()
         scheduleLinePathBuild()
         invalidate()
     }
@@ -3406,6 +3420,7 @@ class PlotView(context: Context) : View(context) {
         val all = cadGeometry.all()
         cadGeometry.replaceAll(all.filterIndexed { index, _ -> index !in indices })
         invalidateCadRenderCache()
+        invalidateVisibleCadQuery()
         scheduleLinePathBuild()
         invalidate()
     }
@@ -4170,13 +4185,26 @@ class PlotView(context: Context) : View(context) {
         canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
         canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
 
-        // Query the spatial index for visible CAD entities only.
+        // Query a padded world viewport and reuse it across adjacent pinch frames.
         val visibleA = world(0f, height.toFloat())
         val visibleB = world(width.toFloat(), 0f)
-        val visibleCad = cadGeometry.query(WorldRect(
-            min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
-            max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
-        ))
+        val viewMinE = min(visibleA.e, visibleB.e)
+        val viewMinN = min(visibleA.n, visibleB.n)
+        val viewMaxE = max(visibleA.e, visibleB.e)
+        val viewMaxN = max(visibleA.n, visibleB.n)
+        val cachedRect = cachedVisibleRect
+        val queryStillCoversView = cachedVisibleStore === cadGeometry && cachedRect != null &&
+            cachedRect.minX <= viewMinE && cachedRect.minY <= viewMinN &&
+            cachedRect.maxX >= viewMaxE && cachedRect.maxY >= viewMaxN
+        if (!queryStillCoversView) {
+            val padE = max((viewMaxE - viewMinE) * 0.35, 1.0)
+            val padN = max((viewMaxN - viewMinN) * 0.35, 1.0)
+            val expanded = WorldRect(viewMinE - padE, viewMinN - padN, viewMaxE + padE, viewMaxN + padN)
+            cachedVisibleCad = cadGeometry.query(expanded)
+            cachedVisibleRect = expanded
+            cachedVisibleStore = cadGeometry
+        }
+        val visibleCad = cachedVisibleCad
         visibleCad.forEach { entity ->
             if (!isLayerVisible(entity.layer)) return@forEach
             val coords = entity.xy
