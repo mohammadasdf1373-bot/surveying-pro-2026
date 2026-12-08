@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Build libxml2 as a static Android arm64-v8a dependency using the NDK.
+# Build static and shared libxml2 Android arm64-v8a dependencies using the NDK.
 # Usage: ANDROID_NDK_HOME=/path/to/ndk tools/build-libxml2-android.sh [prefix]
 NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 API="${ANDROID_API:-23}"
@@ -56,6 +56,8 @@ make -j"$(getconf _NPROCESSORS_ONLN)"
 make install
 
 test -s "$PREFIX/lib/libxml2.a"
+test -s "$PREFIX/lib/libxml2.so"
 test -s "$PREFIX/include/libxml2/libxml/parser.h"
 file "$PREFIX/lib/libxml2.a"
-echo "Android arm64 static libxml2 installed: $PREFIX"
+file "$PREFIX/lib/libxml2.so"
+echo "Android arm64 static+shared libxml2 installed: $PREFIX"
