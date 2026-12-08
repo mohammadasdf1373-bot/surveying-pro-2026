@@ -4944,6 +4944,7 @@ class PlotView(context: Context) : View(context) {
         )).filter { isLayerVisible(it.layer) }
 
         val snapLines = mutableListOf<List<Vertex>>()
+        val closedSnapShapes = mutableListOf<List<Vertex>>()
         snapLines.addAll((finishedLines + listOf(currentLine)).filter {
             it.size >= 2 && isLayerVisible(it.first().layer)
         })
@@ -4962,6 +4963,7 @@ class PlotView(context: Context) : View(context) {
                 if (vertices.size >= 2) {
                     snapLines.add(vertices)
                     if (entity.closed && vertices.size > 2) {
+                        closedSnapShapes.add(vertices)
                         snapLines.add(listOf(vertices.last(), vertices.first()))
                     }
                 }
@@ -4969,7 +4971,6 @@ class PlotView(context: Context) : View(context) {
         }
 
         val segments = ArrayList<Pair<Vertex, Vertex>>()
-        val closedSnapShapes = mutableListOf<List<Vertex>>()
         snapLines.forEach { line ->
             line.forEach { candidates.add(Candidate(it, "END")) }
             for (i in 0 until line.size - 1) {
@@ -4983,7 +4984,11 @@ class PlotView(context: Context) : View(context) {
                     val t=raw.coerceIn(0.0,1.0)
                     val foot=Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h))
                     candidates.add(Candidate(foot,"NEAR"))
-                    candidates.add(Candidate(foot,"PERP"))
+                    currentLine.lastOrNull()?.let { base ->
+                        val perpRaw=((base.e-a.e)*dx+(base.n-a.n)*dy)/len2
+                        val perpT=perpRaw.coerceIn(0.0,1.0)
+                        candidates.add(Candidate(Vertex(a.e+perpT*dx,a.n+perpT*dy,a.h+perpT*(b.h-a.h)),"PERP"))
+                    }
                     if (raw<0.0 || raw>1.0) candidates.add(Candidate(Vertex(a.e+raw*dx,a.n+raw*dy),"EXT"))
                 }
                 segments.add(a to b)
