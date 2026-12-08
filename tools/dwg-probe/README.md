@@ -1,31 +1,53 @@
-# dwg-probe
+# dwg-probe — native LibreDWG diagnostic
 
-Native local LibreDWG diagnostic; no DWG content is uploaded.
+The harness runs entirely on your machine. DWG content is not uploaded.
 
-JSON fields: path, size_bytes, detected_version, parse_result, error_code, error_bits_decoded, entity_count, layer_count, parse_time_ms, peak_memory_mb. Peak memory is process maximum RSS from getrusage; each batch file runs in a fresh process. Warning-only parse codes below DWG_ERR_CRITICAL count as ok and retain warning flags. The C++ enum binds all 14 Dwg_Error flags directly to constants from the installed public headers.
+## 1. Desktop build (Linux x86_64 / macOS arm64)
 
-## Desktop
-Build/install LibreDWG for the same host architecture, then:
+Requirements: CMake 3.21+, a C/C++ compiler, Git, Python 3, make, autoconf, automake, libtool and pkg-config. On macOS, install missing build tools with Homebrew.
 
-    cmake -S tools/dwg-probe -B build/dwg-probe -DLIBREDWG_ROOT=/path/to/libredwg-prefix
-    cmake --build build/dwg-probe --config Release
-    ./build/dwg-probe/dwg-probe /path/to/sample.dwg
+From the repository root:
 
-## Android arm64
-Build/install LibreDWG for Android arm64 using the NDK helper (from the repository root). Set LIBREDWG_ROOT to that Android prefix, never a desktop prefix:
+```bash
+cmake -S tools/dwg-probe -B build/dwg-probe -DCMAKE_BUILD_TYPE=Release
+cmake --build build/dwg-probe --target dwg-probe --parallel 2
+./build/dwg-probe/dwg-probe --help
+```
 
-    export ANDROID_NDK_HOME=/path/to/android-ndk
-    bash tools/build-libredwg-android.sh "$PWD/build/libredwg-android-arm64"
+CMake fetches LibreDWG at the immutable commit `97c7225596c17430b82fd0161e7eff6beb5b1034` (verified release 0.13.3 commit), builds and installs it under the build directory, then builds the separate `dwg-probe` executable. No floating tag or branch is used.
 
-Then build the CLI against that prefix:
+Test the JSON path using a deliberately invalid tiny input:
 
-    cmake -S tools/dwg-probe -B build/dwg-probe-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-23 -DLIBREDWG_ROOT=/path/to/android-arm64-libredwg
-    cmake --build build/dwg-probe-android --config Release
+```bash
+printf 'AC1015' > /tmp/invalid.dwg
+./build/dwg-probe/dwg-probe /tmp/invalid.dwg
+```
 
-Run the executable in a compatible arm64 Android shell/runtime such as Termux. Static LibreDWG avoids shared-library loader-path issues. CMake rejects other Android ABIs and fails if the correct headers/library are absent.
+Expected: one JSON object and exit code 2 (parse failure). This validates executable startup and JSON output only; it does not demonstrate compatibility with real DWG files.
 
-## Aggregate
+## 2. Run private sample folder
 
-    bash bash tools/run-probe.sh /path/to/private-dwg-folder ./build/dwg-probe/dwg-probe
+```bash
+bash tools/run-probe.sh /path/to/dwg-folder ./build/dwg-probe/dwg-probe
+```
 
-Scans recursively and writes aggregate JSON with success percentage, bit frequency, average time/memory and max peak RSS per size range: <1 MiB, 1–10 MiB, 10–50 MiB, >=50 MiB. Includes per-file rows. A process crash or OOM kill is retained as a failed record with null timing/memory fields and its exit code, rather than silently dropping the file. Review/redact local paths before sharing.
+Defaults: a separate subprocess for each file, 300-second timeout, reports in `<folder>/reports/`, and aggregate report in `<folder>/aggregate-report.json`. Every input produces its own JSON, including timeout, crash and OOM outcomes. Each record includes process exit code/status, terminating signal (for example SIGKILL or SIGSEGV), last stderr line, elapsed wall time and file size.
+
+Optional arguments, in order:
+
+```bash
+bash tools/run-probe.sh FOLDER PROBE REPORTS_DIR AGGREGATE_JSON TIMEOUT_SECONDS MAX_MEMORY_MB ADDRESS_SPACE_LIMIT_MB
+```
+
+- `MAX_MEMORY_MB`: internal one-second RSS watchdog in dwg-probe. If exceeded, the probe writes `status: "oom_guard"` JSON and exits 75.
+- `ADDRESS_SPACE_LIMIT_MB`: optional POSIX RLIMIT_AS cap applied to each subprocess before exec. Leave 0 to disable; this is virtual address space, not a precise physical-RAM cgroup limit.
+- A kernel OOM kill cannot reliably be distinguished from an external SIGKILL using only the child exit status. Such a process is recorded as `crashed`, signal `SIGKILL`, and `possible_oom_kill: true`, not falsely asserted as confirmed OOM.
+- A timeout is recorded as `timeout` and the process group is killed.
+
+The aggregate reports version distribution, success rate, active error-bit frequency, average parse time, average and maximum peak RSS by file-size bands (<1 MB, 1–10 MB, 10–50 MB, >=50 MB), and counts of crashes, OOM-guard exits and timeouts.
+
+Review and redact local file paths before sharing reports.
+
+## 3. Android arm64
+
+The independent desktop build is the first acceptance gate. Android cross-compilation is a separate later step; it is not required to validate phase 1.
