@@ -40,18 +40,11 @@ jobs:
           from pathlib import Path
           p = Path("autogen.sh")
           s = p.read_text()
-          old = """if
-              command -v git &
-              >/dev/null
-          then
-              git submodule update --init --recursive
-          else
-              curl https://raw.githubusercontent.com/zserge/jsmn/master/jsmn.h -o jsmn/jsmn.h
-          fi"""
-          new = """mkdir -p jsmn
-          curl -fsSL https://raw.githubusercontent.com/zserge/jsmn/master/jsmn.h -o jsmn/jsmn.h"""
-          assert old in s, "Unexpected LibreDWG autogen.sh submodule block"
-          p.write_text(s.replace(old, new, 1))
+          import re
+          pattern = r"if\n[ \t]+command -v git &\n[ \t]+>/dev/null\nthen\n[ \t]+git submodule update --init --recursive\nelse\n[ \t]+curl [^\n]+\nfi"
+          s, count = re.subn(pattern, "mkdir -p jsmn\ncurl -fsSL https://raw.githubusercontent.com/zserge/jsmn/master/jsmn.h -o jsmn/jsmn.h", s, count=1)
+          assert count == 1, "Unexpected LibreDWG autogen.sh submodule block"
+          p.write_text(s)
           PY
           sh ./autogen.sh
           ./configure --disable-bindings --disable-write --disable-dxf --disable-json --disable-python --prefix=/tmp/libredwg-install
