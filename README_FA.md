@@ -22,3 +22,10 @@
 
 ## تنظیم ارتباط
 در صورت نیاز در `MainActivity.kt` خط `setParameters(9600,8,...)` را مطابق Baud Rate واقعی دستگاه تغییر دهید.
+
+
+## HATCH engine upgrade
+- Multiple DXF HATCH definition lines (group 78 / 53 / 43-49) are retained and rendered.
+- Pattern base, offset, rotation, scale and dash arrays are interpreted in WCS.
+- Ellipse and spline boundary edges are sampled instead of discarded.
+- Pattern generation is viewport-limited and bounded by line, segment and work caps.
