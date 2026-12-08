@@ -15,6 +15,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 import java.util.LinkedHashMap
+import java.util.HashSet
+import java.util.concurrent.Executors
 
 /**
  * CAD renderer. Geometry is transformed in Double precision before converting to
@@ -47,6 +49,26 @@ class CadView(context: Context) : View(context) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CadEntity, CachedGeometry>?): Boolean =
             size > 4096
     }
+    // Never tessellate large polylines or generate hatch paths on Android's UI thread.
+    private val renderExecutor = Executors.newSingleThreadExecutor()
+    private val pendingGeometry = HashSet<CadEntity>() // accessed only on the UI thread
+    private var renderGeneration = 0L
+
+    private fun requestCachedGeometry(entity: CadEntity) {
+        if (entity in pendingGeometry || pendingGeometry.size >= 64) return
+        pendingGeometry.add(entity)
+        val generation = renderGeneration
+        renderExecutor.execute {
+            val result = runCatching { buildCachedGeometry(entity) }.getOrNull()
+            post {
+                pendingGeometry.remove(entity)
+                if (generation == renderGeneration && result != null) {
+                    renderCache[entity] = result
+                    postInvalidateOnAnimation()
+                }
+            }
+        }
+    }
 
     fun availableLayers(): List<String> = store.all().asSequence()
         .map { it.layer }.filter { it.isNotBlank() }.distinct().sorted().toList()
@@ -78,6 +100,8 @@ class CadView(context: Context) : View(context) {
 
     fun clearDrawing() {
         store.clear()
+        renderGeneration++
+        pendingGeometry.clear()
         renderCache.clear()
         layerVisibility.clear()
         centerX = 0.0
@@ -126,8 +150,10 @@ class CadView(context: Context) : View(context) {
                 continue
             }
 
-            val cached = renderCache[entity] ?: buildCachedGeometry(entity).also {
-                renderCache[entity] = it
+            val cached = renderCache[entity]
+            if (cached == null) {
+                requestCachedGeometry(entity)
+                continue
             }
             paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
             paint.style = Paint.Style.STROKE
