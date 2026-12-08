@@ -4766,7 +4766,7 @@ class PlotView(context: Context) : View(context) {
                 val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
                 val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
                 snapPreview = if ((snapEnabled || mode == Mode.POLYLINE) && needsSnapPreview) findSnapVertex(cx, cy) else null
-                if (!snapEnabled || !needsSnapPreview) snapKind = ""
+                if (!(snapEnabled || mode == Mode.POLYLINE) || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
