@@ -3103,6 +3103,10 @@ class PlotView(context: Context) : View(context) {
             size > 3072
     }
     private val pendingCadRenders = HashSet<CadEntity>()
+    private val hatchRegionCache = object : java.util.LinkedHashMap<HatchRegion, CachedCadRender>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<HatchRegion, CachedCadRender>?): Boolean = size > 1024
+    }
+    private val pendingHatchRegions = HashSet<HatchRegion>()
     private val cadRenderExecutor = java.util.concurrent.ThreadPoolExecutor(
         1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
         java.util.concurrent.LinkedBlockingQueue<Runnable>(64),
@@ -3113,7 +3117,9 @@ class PlotView(context: Context) : View(context) {
     private fun invalidateCadRenderCache() {
         cadRenderGeneration++
         pendingCadRenders.clear()
+        pendingHatchRegions.clear()
         cadRenderCache.clear()
+        hatchRegionCache.clear()
         cadRenderExecutor.queue.clear()
     }
 
@@ -3223,6 +3229,112 @@ class PlotView(context: Context) : View(context) {
                 }
             }
         }
+    }
+
+    private fun buildHatchRegionRender(hatch: HatchRegion): CachedCadRender {
+        val loops = hatch.loops.ifEmpty { listOf(hatch.boundary) }.filter { it.size >= 3 }
+        val origin = loops.firstOrNull()?.firstOrNull() ?: Vertex(0.0, 0.0)
+        val boundary = Path().apply { fillType = Path.FillType.EVEN_ODD }
+        loops.forEach { loop ->
+            if (loop.isNotEmpty()) {
+                moveTo((loop[0].e - origin.e).toFloat(), (loop[0].n - origin.n).toFloat())
+                for (i in 1 until loop.size) lineTo((loop[i].e - origin.e).toFloat(), (loop[i].n - origin.n).toFloat())
+                close()
+            }
+        }
+        val pattern = Path()
+        if (!hatch.solid && hatch.spacing.isFinite() && hatch.spacing > 1e-9) {
+            val angle = Math.toRadians(-hatch.angle)
+            val dx = kotlin.math.cos(angle); val dy = kotlin.math.sin(angle)
+            val nx = -dy; val ny = dx
+            var minP = Double.POSITIVE_INFINITY; var maxP = Double.NEGATIVE_INFINITY
+            loops.forEach { loop -> loop.forEach { p ->
+                val projection = p.e * nx + p.n * ny
+                minP = min(minP, projection); maxP = max(maxP, projection)
+            } }
+            if (minP.isFinite() && maxP.isFinite()) {
+                val first = kotlin.math.ceil(minP / hatch.spacing).toLong()
+                val last = kotlin.math.floor(maxP / hatch.spacing).toLong()
+                val total = (last - first + 1L).coerceAtLeast(0L)
+                val stride = kotlin.math.ceil(total / 1200.0).toLong().coerceAtLeast(1L)
+                val intersections = ArrayList<Double>()
+                var line = first; var work = 0L
+                while (line <= last && work < 500000L) {
+                    val projection = line.toDouble() * hatch.spacing
+                    intersections.clear()
+                    for (loop in loops) {
+                        if (loop.size < 3) continue
+                        var i = 0; var j = loop.size - 1
+                        while (i < loop.size && work < 500000L) {
+                            val p1 = loop[j]; val p2 = loop[i]
+                            val a = p1.e * nx + p1.n * ny
+                            val b = p2.e * nx + p2.n * ny
+                            if ((a <= projection && b > projection) || (b <= projection && a > projection)) {
+                                val t = (projection - a) / (b - a)
+                                intersections.add((p1.e + t * (p2.e - p1.e)) * dx + (p1.n + t * (p2.n - p1.n)) * dy)
+                            }
+                            j = i; i++; work++
+                        }
+                    }
+                    intersections.sort()
+                    var k = 0
+                    while (k + 1 < intersections.size) {
+                        val a = intersections[k]; val b = intersections[k + 1]
+                        pattern.moveTo((dx * a + nx * projection - origin.e).toFloat(),
+                            (dy * a + ny * projection - origin.n).toFloat())
+                        pattern.lineTo((dx * b + nx * projection - origin.e).toFloat(),
+                            (dy * b + ny * projection - origin.n).toFloat())
+                        k += 2
+                    }
+                    line += stride
+                }
+            }
+        }
+        return CachedCadRender(origin.e, origin.n, boundary, boundary, if (pattern.isEmpty) null else pattern)
+    }
+
+    private fun requestHatchRegion(hatch: HatchRegion) {
+        if (hatch in pendingHatchRegions || pendingHatchRegions.size >= 32) return
+        pendingHatchRegions.add(hatch)
+        val generation = cadRenderGeneration
+        cadRenderExecutor.execute {
+            val result = runCatching { buildHatchRegionRender(hatch) }.getOrNull()
+            post {
+                pendingHatchRegions.remove(hatch)
+                if (generation == cadRenderGeneration && result != null) {
+                    hatchRegionCache[hatch] = result
+                    postInvalidateOnAnimation()
+                }
+            }
+        }
+    }
+
+    private fun drawCachedHatchRegion(canvas: Canvas, hatch: HatchRegion, cached: CachedCadRender) {
+        val scale = (baseScale * zoom).coerceAtLeast(1e-8f)
+        val sx = width / 2f + ((cached.originE - centerE) * scale).toFloat() + panX
+        val sy = height / 2f - ((cached.originN - centerN) * scale).toFloat() + panY
+        canvas.save()
+        canvas.translate(sx, sy)
+        canvas.scale(scale, -scale)
+        paint.color = hatch.color
+        paint.style = Paint.Style.FILL
+        paint.alpha = if (hatch.solid) 70 else 45
+        canvas.drawPath(cached.boundary, paint)
+        paint.alpha = 255
+        if (!hatch.solid && !multiTouchGesture && cached.hatchPattern != null) {
+            canvas.save()
+            canvas.clipPath(cached.hatchFill ?: cached.boundary)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1f / scale
+            paint.alpha = 210
+            canvas.drawPath(cached.hatchPattern, paint)
+            paint.alpha = 255
+            canvas.restore()
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.2f / scale
+        canvas.drawPath(cached.boundary, paint)
+        canvas.restore()
     }
 
     private fun drawCachedCadEntity(canvas: Canvas, entity: CadEntity, cached: CachedCadRender) {
@@ -4085,47 +4197,12 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        // Imported hatch pattern generation is deferred only while fingers move.
-        // The original hatch model and rendering algorithm remain unchanged.
-        if (!multiTouchGesture) dxfHatches.forEach { hatch ->
-            val loops = hatch.loops.ifEmpty { listOf(hatch.boundary) }.filter { it.size >= 3 }
-            if (isLayerVisible(hatch.layer) && loops.isNotEmpty()) {
-                val screenLoops = loops.map { loop -> loop.map { screen(it) } }
-                val clip = Path().apply {
-                    fillType = Path.FillType.EVEN_ODD
-                    screenLoops.forEach { pts ->
-                        if (pts.isNotEmpty()) {
-                            moveTo(pts[0].x, pts[0].y)
-                            for (k in 1 until pts.size) lineTo(pts[k].x, pts[k].y)
-                            close()
-                        }
-                    }
-                }
-                canvas.save()
-                canvas.clipPath(clip)
-                if (hatch.solid) {
-                    paint.style = Paint.Style.FILL; paint.color = hatch.color; paint.alpha = 70
-                    canvas.drawPath(clip, paint)
-                    paint.alpha = 255; paint.style = Paint.Style.STROKE
-                    canvas.restore()
-                    return@forEach
-                }
-                val allPts = screenLoops.flatten()
-                val a = Math.toRadians(-hatch.angle)
-                val dx = cos(a).toFloat(); val dy = sin(a).toFloat()
-                val nx = -dy; val ny = dx
-                val minP = allPts.minOf { it.x * nx + it.y * ny }
-                val maxP = allPts.maxOf { it.x * nx + it.y * ny }
-                val span = hypot(width.toDouble(), height.toDouble()).toFloat() * 2f
-                val gap = (hatch.spacing * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(4f))
-                val count = ceil((maxP - minP) / gap).toInt().coerceIn(1, 2000)
-                paint.style = Paint.Style.STROKE; paint.color = hatch.color; paint.strokeWidth = dpLocal(1f)
-                for (k in 0..count) {
-                    val q = minP + k * gap; val cx = nx * q; val cy = ny * q
-                    canvas.drawLine(cx - dx * span, cy - dy * span, cx + dx * span, cy + dy * span, paint)
-                }
-                canvas.restore()
-            }
+        // Legacy HATCH records use the same asynchronous path cache as CAD HATCH entities.
+        dxfHatches.forEach { hatch ->
+            if (!isLayerVisible(hatch.layer)) return@forEach
+            val cached = hatchRegionCache[hatch]
+            if (cached == null) requestHatchRegion(hatch)
+            else drawCachedHatchRegion(canvas, hatch, cached)
         }
 
         val surface = designSurface
