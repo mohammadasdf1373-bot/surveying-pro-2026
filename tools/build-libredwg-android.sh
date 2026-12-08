@@ -46,8 +46,8 @@ export PKG_CONFIG="$PKG_CONFIG_BIN"
 export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$SYSROOT/usr/lib/$TARGET/$API/pkgconfig:$SYSROOT/usr/lib/pkgconfig:$SYSROOT/usr/share/pkgconfig"
 export PKG_CONFIG_PATH=""
-export PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=0
-export PKG_CONFIG_ALLOW_SYSTEM_LIBS=0
+# Leave these unset: pkg-config treats their presence as permission to emit system flags.
+unset PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
