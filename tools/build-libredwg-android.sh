@@ -40,8 +40,7 @@ export LIBS="-lxml2"
 
 command -v pkg-config >/dev/null || { echo "pkg-config is required." >&2; exit 69; }
 export PKG_CONFIG="$(command -v pkg-config)"
-export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
-export PKG_CONFIG_LIBDIR="$XML_PREFIX/lib/pkgconfig:$SYSROOT/usr/lib/$TARGET/$API/pkgconfig:$SYSROOT/usr/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$XML_PREFIX/lib/pkgconfig"
 export PKG_CONFIG_PATH="$XML_PREFIX/lib/pkgconfig"
 unset PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS
 
