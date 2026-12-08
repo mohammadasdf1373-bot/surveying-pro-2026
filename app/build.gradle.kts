@@ -11,8 +11,8 @@ android {
         applicationId = "com.surveyingpro"
         minSdk = 23
         targetSdk = 28
-        versionCode = 42
-        versionName = "4.2-dxf-fast-native-dwg"
+        versionCode = 43
+        versionName = "4.3-cache-io-diagnostics"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
