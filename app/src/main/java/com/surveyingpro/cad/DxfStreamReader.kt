@@ -94,7 +94,7 @@ object DxfStreamReader {
                 }
                 "SEQEND" -> if (inEntities) emitLegacyPolyline()
                 else -> if (inEntities) {
-                    val decoded = decode(entityType, fields, layerColors)
+                    val decoded = decode(entityType, fields, firstFields, layerColors)
                     if (decoded != null) { onEntity(decoded); importedCount++ }
                     else { unsupportedCount++; unsupportedTypes.add(entityType) }
                 }
@@ -124,9 +124,12 @@ object DxfStreamReader {
         return DxfReadSummary(importedCount, unsupportedCount, unsupportedTypes)
     }
 
-    private fun decode(type: String, fields: List<Pair<Int, String>>, layerColors: Map<String, Int>): CadEntity? {
-        val firstFields = HashMap<Int, String>(32)
-        for ((code, value) in fields) if (!firstFields.containsKey(code)) firstFields[code] = value
+    private fun decode(
+        type: String,
+        fields: List<Pair<Int, String>>,
+        firstFields: Map<Int, String>,
+        layerColors: Map<String, Int>
+    ): CadEntity? {
         fun first(code: Int): String? = firstFields[code]
         fun number(code: Int): Double? = first(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
         val layer = first(8)?.ifBlank { "0" } ?: "0"
