@@ -17,7 +17,7 @@ class DwgVersionDetectorTest {
                 DwgVersionDetector.Result.Detected(expected, expected.signature),
                 DwgVersionDetector.detect(stream)
             )
-            assertEquals(0, stream.available()) // reset position is byte zero
+            assertEquals(expected.signature.length, stream.available()) // reset position is byte zero
         }
     }
 
@@ -60,20 +60,6 @@ class DwgVersionDetectorTest {
     @Test
     fun readsShortChunksAndResetsStream() {
         val bytes = "AC1027-trailing".toByteArray(Charsets.US_ASCII)
-        val stream = object : InputStream() {
-            private var index = 0
-            override fun read(): Int =
-                if (index >= bytes.size) -1 else bytes[index++].toInt() and 0xff
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                if (index >= bytes.size) return -1
-                val count = minOf(2, length, bytes.size - index)
-                System.arraycopy(bytes, index, buffer, offset, count)
-                index += count
-                return count
-            }
-        }
-        // This stream must support mark/reset; ByteArrayInputStream does, this custom
-        // stream deliberately exercises partial reads while retaining that contract.
         val marked = object : ByteArrayInputStream(bytes) {
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
                 super.read(buffer, offset, minOf(2, length))
@@ -83,7 +69,6 @@ class DwgVersionDetectorTest {
             DwgVersionDetector.detect(marked)
         )
         assertEquals(bytes.size, marked.available())
-        assertFalse(stream.markSupported())
     }
 
     @Test
