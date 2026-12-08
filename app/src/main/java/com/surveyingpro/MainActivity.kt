@@ -22,6 +22,7 @@ import android.widget.*
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import java.util.Locale
+import java.util.HashSet
 import kotlin.concurrent.thread
 import java.util.concurrent.Executors
 import kotlin.math.*
