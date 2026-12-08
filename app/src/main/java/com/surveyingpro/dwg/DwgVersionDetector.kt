@@ -5,7 +5,10 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 
-/** Reads only the six-byte DWG signature; it never loads drawing contents into memory. */
+/**
+ * Reads only the six-byte DWG signature. A recognized signature identifies the
+ * file format family; it does not prove that the complete drawing is valid.
+ */
 object DwgVersionDetector {
     enum class Version(val signature: String, val releaseLabel: String) {
         R13("AC1012", "AutoCAD R13"),
@@ -25,12 +28,13 @@ object DwgVersionDetector {
 
     sealed class Result {
         data class Detected(val version: Version, val signature: String) : Result()
-        data class Invalid(val reason: InvalidReason, val signature: String? = null) : Result()
+        data class UnsupportedSignature(val signature: String) : Result()
+        data class Invalid(val reason: InvalidReason, val partialSignature: String? = null) : Result()
     }
 
     enum class InvalidReason {
         FILE_NOT_FOUND, NOT_A_REGULAR_FILE, FILE_NOT_READABLE,
-        EMPTY_FILE, TRUNCATED_HEADER, UNKNOWN_SIGNATURE, IO_ERROR
+        EMPTY_FILE, TRUNCATED_HEADER, IO_ERROR
     }
 
     /** Opens and closes only the stream it creates. */
@@ -65,11 +69,14 @@ object DwgVersionDetector {
             }
             if (offset == 0) return Result.Invalid(InvalidReason.EMPTY_FILE)
             if (offset < header.size) {
-                return Result.Invalid(InvalidReason.TRUNCATED_HEADER, String(header, 0, offset, Charsets.US_ASCII))
+                return Result.Invalid(
+                    InvalidReason.TRUNCATED_HEADER,
+                    String(header, 0, offset, Charsets.US_ASCII)
+                )
             }
             val signature = String(header, Charsets.US_ASCII)
             val version = Version.fromSignature(signature)
-            if (version == null) Result.Invalid(InvalidReason.UNKNOWN_SIGNATURE, signature)
+            if (version == null) Result.UnsupportedSignature(signature)
             else Result.Detected(version, signature)
         } catch (_: IOException) {
             Result.Invalid(InvalidReason.IO_ERROR)
