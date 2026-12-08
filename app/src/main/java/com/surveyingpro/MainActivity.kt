@@ -4423,7 +4423,11 @@ class PlotView(context: Context) : View(context) {
             paint.strokeWidth = 2.8f
             paint.color = Color.rgb(65, 245, 205)
             when (snapKind) {
-                "END", "NODE" -> canvas.drawRect(p.x-9f,p.y-9f,p.x+9f,p.y+9f,paint)
+                "END", "NODE", "CEN", "GCEN" -> canvas.drawRect(p.x-9f,p.y-9f,p.x+9f,p.y+9f,paint)
+                "QUAD" -> {
+                    val glyph=Path().apply { moveTo(p.x,p.y-11f); lineTo(p.x+11f,p.y+11f); lineTo(p.x-11f,p.y+11f); close() }
+                    canvas.drawPath(glyph,paint)
+                }
                 "MID" -> {
                     val glyph=Path().apply { moveTo(p.x,p.y-11f); lineTo(p.x+11f,p.y); lineTo(p.x,p.y+11f); lineTo(p.x-11f,p.y); close() }
                     canvas.drawPath(glyph,paint)
@@ -4439,7 +4443,12 @@ class PlotView(context: Context) : View(context) {
             canvas.drawLine(p.x-17f,p.y,p.x+17f,p.y,paint)
             canvas.drawLine(p.x,p.y-17f,p.x,p.y+17f,paint)
             paint.style = Paint.Style.FILL
-            val snapLabel = when(snapKind) { "END" -> "انتهای خط"; "NODE" -> "نقطه"; "MID" -> "وسط خط"; "INT" -> "تقاطع"; "NEAR" -> "روی خط"; else -> "نزدیک‌ترین نقطه" }
+            val snapLabel = when(snapKind) {
+                "END" -> "Endpoint"; "NODE" -> "Node"; "MID" -> "Midpoint"; "INT" -> "Intersection"
+                "NEAR" -> "Nearest"; "PERP" -> "Perpendicular"; "EXT" -> "Extension"
+                "CEN" -> "Center"; "GCEN" -> "Geometric center"; "QUAD" -> "Quadrant"
+                "TAN" -> "Tangent"; "PAR" -> "Parallel"; else -> "Object snap"
+            }
             drawMapLabel(canvas,snapLabel,p.x+13f,p.y-15f)
         }
         if (mode == Mode.PASTE && pasteAnchor != null) {
@@ -4691,13 +4700,13 @@ class PlotView(context: Context) : View(context) {
                     longPressHandler.postDelayed(pending, 500L)
                 }
                 if (mode == Mode.ALIGN_PICK) {
-                    snapPreview = if (snapEnabled) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
+                    snapPreview = if (snapEnabled || mode == Mode.POLYLINE) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
                     invalidate()
                 }
                 if (mode == Mode.POLYLINE) {
                     // Show the cursor immediately on entering a drawing gesture.
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
-                    snapPreview = if (snapEnabled) findSnapVertex(cx, cy) else null
+                    snapPreview = if (snapEnabled || mode == Mode.POLYLINE) findSnapVertex(cx, cy) else null
                     polylinePreview = snapPreview ?: world(cx, cy)
                     updatePolylineMagnifier(cx, cy)
                     invalidate()
@@ -4756,7 +4765,7 @@ class PlotView(context: Context) : View(context) {
                 val cx = cursorX(event.x)
                 val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
                 val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
-                snapPreview = if (snapEnabled && needsSnapPreview) findSnapVertex(cx, cy) else null
+                snapPreview = if ((snapEnabled || mode == Mode.POLYLINE) && needsSnapPreview) findSnapVertex(cx, cy) else null
                 if (!snapEnabled || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
@@ -4811,7 +4820,7 @@ class PlotView(context: Context) : View(context) {
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
-                snapPreview = if (snapEnabled) findSnapVertex(releaseX, releaseY) else null
+                snapPreview = if (snapEnabled || mode == Mode.POLYLINE) findSnapVertex(releaseX, releaseY) else null
                 if (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -4960,23 +4969,69 @@ class PlotView(context: Context) : View(context) {
         }
 
         val segments = ArrayList<Pair<Vertex, Vertex>>()
+        val closedSnapShapes = mutableListOf<List<Vertex>>()
         snapLines.forEach { line ->
             line.forEach { candidates.add(Candidate(it, "END")) }
             for (i in 0 until line.size - 1) {
                 val a = line[i]
                 val b = line[i + 1]
-                candidates.add(Candidate(
-                    Vertex((a.e + b.e) / 2.0, (a.n + b.n) / 2.0, (a.h + b.h) / 2.0), "MID"
-                ))
-                val dx = b.e - a.e
-                val dy = b.n - a.n
-                val len2 = dx * dx + dy * dy
-                if (len2 > 1e-18) {
-                    val raw = ((targetWorld.e - a.e) * dx + (targetWorld.n - a.n) * dy) / len2
-                    val t = raw.coerceIn(0.0, 1.0)
-                    candidates.add(Candidate(Vertex(a.e + t * dx, a.n + t * dy, a.h + t * (b.h - a.h)), "NEAR"))
+                candidates.add(Candidate(Vertex((a.e+b.e)/2.0,(a.n+b.n)/2.0,(a.h+b.h)/2.0), "MID"))
+                val dx=b.e-a.e; val dy=b.n-a.n
+                val len2=dx*dx+dy*dy
+                if (len2>1e-18) {
+                    val raw=((targetWorld.e-a.e)*dx+(targetWorld.n-a.n)*dy)/len2
+                    val t=raw.coerceIn(0.0,1.0)
+                    val foot=Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h))
+                    candidates.add(Candidate(foot,"NEAR"))
+                    candidates.add(Candidate(foot,"PERP"))
+                    if (raw<0.0 || raw>1.0) candidates.add(Candidate(Vertex(a.e+raw*dx,a.n+raw*dy),"EXT"))
                 }
                 segments.add(a to b)
+            }
+            if (line.size>=5 && hypot(line.first().e-line.last().e,line.first().n-line.last().n)<1e-6) closedSnapShapes.add(line.dropLast(1))
+        }
+
+        // Infer circle snaps only from closed, sufficiently circular sampled boundaries.
+        closedSnapShapes.forEach { shape ->
+            val minE=shape.minOf { it.e }; val maxE=shape.maxOf { it.e }
+            val minN=shape.minOf { it.n }; val maxN=shape.maxOf { it.n }
+            val center=Vertex((minE+maxE)/2.0,(minN+maxN)/2.0)
+            val radii=shape.map { hypot(it.e-center.e,it.n-center.n) }
+            val radius=radii.average()
+            if (radius<=1e-9) return@forEach
+            val error=radii.map { abs(it-radius) }.average()/radius
+            if (error<=0.12) {
+                candidates.add(Candidate(center,"CEN"))
+                candidates.add(Candidate(Vertex(center.e,maxN),"QUAD"))
+                candidates.add(Candidate(Vertex(maxE,center.n),"QUAD"))
+                candidates.add(Candidate(Vertex(center.e,minN),"QUAD"))
+                candidates.add(Candidate(Vertex(minE,center.n),"QUAD"))
+                val vx=targetWorld.e-center.e; val vy=targetWorld.n-center.n
+                val d2=vx*vx+vy*vy; val r2=radius*radius
+                if (d2>r2*1.000001) {
+                    val base=r2/d2
+                    val side=radius*sqrt((d2-r2).coerceAtLeast(0.0))/d2
+                    candidates.add(Candidate(Vertex(center.e+base*vx-side*vy,center.n+base*vy+side*vx),"TAN"))
+                    candidates.add(Candidate(Vertex(center.e+base*vx+side*vy,center.n+base*vy-side*vx),"TAN"))
+                }
+            } else {
+                var area2=0.0; var cx=0.0; var cy=0.0
+                for (i in shape.indices) {
+                    val p=shape[i]; val q=shape[(i+1)%shape.size]
+                    val cross=p.e*q.n-q.e*p.n
+                    area2+=cross; cx+=(p.e+q.e)*cross; cy+=(p.n+q.n)*cross
+                }
+                if (abs(area2)>1e-12) candidates.add(Candidate(Vertex(cx/(3.0*area2),cy/(3.0*area2)),"GCEN"))
+            }
+        }
+
+        // Parallel tracking from the last committed polyline segment.
+        if (currentLine.size>=2) {
+            val a=currentLine[currentLine.lastIndex-1]; val b=currentLine.last()
+            val dx=b.e-a.e; val dy=b.n-a.n; val len2=dx*dx+dy*dy
+            if (len2>1e-18) {
+                val t=((targetWorld.e-b.e)*dx+(targetWorld.n-b.n)*dy)/len2
+                candidates.add(Candidate(Vertex(b.e+t*dx,b.n+t*dy),"PAR"))
             }
         }
 
@@ -5017,8 +5072,9 @@ class PlotView(context: Context) : View(context) {
 
     private fun handleTap(x: Float, y: Float) {
         // Snap to the nearest surveyed point within 36 screen pixels.
-        val snappedVertex = if (snapEnabled) findSnapVertex(x, y) else null
-        val snapped = if (snapEnabled) {
+        val snappingActive = snapEnabled || mode == Mode.POLYLINE
+        val snappedVertex = if (snappingActive) findSnapVertex(x, y) else null
+        val snapped = if (snappingActive) {
             surveyPoints.mapNotNull { point ->
                 val e = point.e.toDoubleOrNull() ?: return@mapNotNull null
                 val n = point.n.toDoubleOrNull() ?: return@mapNotNull null
