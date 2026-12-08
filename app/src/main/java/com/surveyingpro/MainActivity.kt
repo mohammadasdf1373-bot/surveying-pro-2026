@@ -178,6 +178,7 @@ class MainActivity : Activity() {
         private const val SAVE_DXF = 1003
         private const val PICK_DXF = 1004
         private const val GPS_PERMISSION = 1005
+        private const val DXF_IMPORT_BATCH_SIZE = 2048
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -982,9 +983,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private companion object {
-        const val DXF_IMPORT_BATCH_SIZE = 2048
-    }
 
     private fun openGsi() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
