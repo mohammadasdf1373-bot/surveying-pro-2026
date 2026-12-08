@@ -86,6 +86,10 @@ make V=1 -j"$(getconf _NPROCESSORS_ONLN)"
 make install
 
 test -s "$PREFIX/lib/libredwg.a" || test -s "$PREFIX/lib/libredwg.la" || test -s "$PREFIX/lib/libredwg.so"
+"$TC/llvm-nm" -g --defined-only "$PREFIX/lib/libredwg.a" | grep -q 'dwg_write_dxf' || {
+  echo "LibreDWG archive does not export dwg_write_dxf; DXF writer must be enabled." >&2
+  exit 68
+}
 # Headers required by the JNI DXF writer API (Bit_Chain + dwg_write_dxf).
 mkdir -p "$PREFIX/include/libredwg-internal"
 for header in bits.h out_dxf.h common.h config.h; do
