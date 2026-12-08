@@ -11,11 +11,25 @@ android {
         applicationId = "com.surveyingpro"
         minSdk = 23
         targetSdk = 28
-        versionCode = 41
-        versionName = "4.1-android-arm64"
+        versionCode = 42
+        versionName = "4.2-dxf-fast-native-dwg"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    // Keep native libraries in the standard Android APK location:
+    // lib/arm64-v8a/*.so
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs("src/main/jniLibs")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 
