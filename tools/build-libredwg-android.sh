@@ -22,7 +22,8 @@ sh ./autogen.sh
 export CC AR="$TC/llvm-ar" RANLIB="$TC/llvm-ranlib" STRIP="$TC/llvm-strip"
 export CFLAGS="-O2 -fPIC"
 export CPPFLAGS=""
-export PKG_CONFIG_LIBDIR=""
+export PKG_CONFIG=/bin/false
+export PKG_CONFIG_LIBDIR="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/$API/pkgconfig"
 ./configure --host=aarch64-linux-android --build="$(./build-aux/config.guess)" \
  --prefix="$PREFIX" --disable-shared --enable-static --disable-bindings \
  --disable-write --disable-dxf --disable-json --disable-python
