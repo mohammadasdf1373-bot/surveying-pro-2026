@@ -68,71 +68,84 @@ jobs:
             command -v "$tool"
           done
 
-      - name: Build static libxml2 for Android ARM64
+      - name: Build static and shared libxml2 for Android ARM64
         run: |
           bash tools/build-libxml2-android.sh "$LIBXML2_PREFIX"
           test -s "$LIBXML2_PREFIX/lib/libxml2.a"
-          file "$LIBXML2_PREFIX/lib/libxml2.a"
+          test -s "$LIBXML2_PREFIX/lib/libxml2.so"
+          file "$LIBXML2_PREFIX/lib/libxml2.a" "$LIBXML2_PREFIX/lib/libxml2.so"
 
-      - name: Build static LibreDWG for Android ARM64 against target libxml2
+      - name: Build LibreDWG static library with DXF writer enabled
         run: |
           bash tools/build-libredwg-android.sh "$LIBREDWG_PREFIX" "$LIBXML2_PREFIX"
           test -s "$LIBREDWG_PREFIX/lib/libredwg.a"
+          test -s "$LIBREDWG_PREFIX/include/libredwg-internal/bits.h"
+          test -s "$LIBREDWG_PREFIX/include/libredwg-internal/out_dxf.h"
           file "$LIBREDWG_PREFIX/lib/libredwg.a"
 
-      - name: Stage Android ARM64 static dependencies
+      - name: Stage Android ARM64 native dependencies
         shell: bash
         run: |
           DEST="app/src/main/cpp/prebuilt/arm64-v8a"
-          mkdir -p "$DEST/lib" "$DEST/include"
+          mkdir -p "$DEST/lib" "$DEST/include/libredwg-internal" "$DEST/include/libxml2"
           cp "$LIBREDWG_PREFIX/lib/libredwg.a" "$DEST/lib/libredwg.a"
-          cp "$LIBXML2_PREFIX/lib/libxml2.a" "$DEST/lib/libxml2.a"
+          cp "$LIBXML2_PREFIX/lib/libxml2.so" "$DEST/lib/libxml2.so"
           cp -a "$LIBREDWG_PREFIX/include/." "$DEST/include/"
-          mkdir -p "$DEST/include/libxml2"
+          cp -a "$LIBREDWG_PREFIX/include/libredwg-internal/." "$DEST/include/libredwg-internal/"
           cp -a "$LIBXML2_PREFIX/include/libxml2/." "$DEST/include/libxml2/"
           test -s "$DEST/lib/libredwg.a"
-          test -s "$DEST/lib/libxml2.a"
+          test -s "$DEST/lib/libxml2.so"
           test -s "$DEST/include/dwg.h" || test -s "$DEST/include/libredwg/dwg.h"
-          test -s "$DEST/include/libxml2/libxml/parser.h"
-          find "$DEST" -maxdepth 3 -type f -print | sort
+          find "$DEST" -maxdepth 4 -type f -print | sort
 
-      - name: Verify native dependency architecture
+      - name: Verify native archive architecture
         run: |
           NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$NDK_BIN/llvm-ar" t app/src/main/cpp/prebuilt/arm64-v8a/lib/libredwg.a | head -n 5
-          "$NDK_BIN/llvm-ar" t app/src/main/cpp/prebuilt/arm64-v8a/lib/libxml2.a | head -n 5
 
-      - name: Build JNI shared library with Android NDK
+      - name: Build native DWG-to-DXF JNI library
         shell: bash
         run: |
           cmake -S app/src/main/cpp -B build/android-arm64-jni \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-23 \
+            -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build/android-arm64-jni --parallel 2
           test -s build/android-arm64-jni/libsurveyingpro_dwg.so
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp build/android-arm64-jni/libsurveyingpro_dwg.so app/src/main/jniLibs/arm64-v8a/
-          file app/src/main/jniLibs/arm64-v8a/libsurveyingpro_dwg.so
+          cp "$LIBXML2_PREFIX/lib/libxml2.so" app/src/main/jniLibs/arm64-v8a/libxml2.so
+          CXX_SHARED="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          test -s "$CXX_SHARED"
+          cp "$CXX_SHARED" app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          file app/src/main/jniLibs/arm64-v8a/*.so
 
-      - name: Build ARM64 debug APK with JNI
+      - name: Build ARM64 debug APK
         run: gradle --no-daemon --stacktrace assembleDebug
 
-      - name: Verify APK contains ARM64 JNI library
+      - name: Verify APK native libraries and dependencies
         shell: bash
         run: |
+          set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/libsurveyingpro_dwg.so'
-          unzip -p "$APK" lib/arm64-v8a/libsurveyingpro_dwg.so > "$RUNNER_TEMP/libsurveyingpro_dwg.so"
-          file "$RUNNER_TEMP/libsurveyingpro_dwg.so"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$RUNNER_TEMP/libsurveyingpro_dwg.so" | grep -E 'Class:|Machine:'
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/libxml2.so'
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/libc\+\+_shared.so'
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for name in libsurveyingpro_dwg.so libxml2.so libc++_shared.so; do
+            unzip -p "$APK" "lib/arm64-v8a/$name" > "$RUNNER_TEMP/$name"
+            "$NDK_BIN/llvm-readelf" -h "$RUNNER_TEMP/$name" | grep -E 'Class:|Machine:'
+          done
+          "$NDK_BIN/llvm-readelf" -d "$RUNNER_TEMP/libsurveyingpro_dwg.so" | grep -E 'NEEDED|libxml2|libc\+\+_shared'
+          "$NDK_BIN/llvm-readelf" -d "$RUNNER_TEMP/libxml2.so" | grep NEEDED || true
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: SurveyingPro-Android-ARM64
+          name: SurveyingPro-Android-ARM64-v4.2
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
