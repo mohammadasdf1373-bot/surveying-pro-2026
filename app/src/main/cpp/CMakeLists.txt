@@ -12,7 +12,6 @@ set(INTERNAL_INCLUDE "${INCLUDE_DIR}/libredwg-internal")
 foreach(required
     "${PREBUILT}/lib/libredwg.a"
     "${PREBUILT}/lib/libxml2.so"
-    "${INCLUDE_DIR}/dwg.h"
     "${INTERNAL_INCLUDE}/bits.h"
     "${INTERNAL_INCLUDE}/out_dxf.h"
     "${INTERNAL_INCLUDE}/config.h")
@@ -20,6 +19,14 @@ foreach(required
         message(FATAL_ERROR "Required ARM64 native dependency missing: ${required}")
     endif()
 endforeach()
+
+if(EXISTS "${INCLUDE_DIR}/dwg.h")
+    set(DWG_PUBLIC_INCLUDE "${INCLUDE_DIR}")
+elseif(EXISTS "${INCLUDE_DIR}/libredwg/dwg.h")
+    set(DWG_PUBLIC_INCLUDE "${INCLUDE_DIR}/libredwg")
+else()
+    message(FATAL_ERROR "LibreDWG public header dwg.h was not staged.")
+endif()
 
 add_library(redwg STATIC IMPORTED GLOBAL)
 set_target_properties(redwg PROPERTIES IMPORTED_LOCATION "${PREBUILT}/lib/libredwg.a")
@@ -32,6 +39,7 @@ set_target_properties(xml2 PROPERTIES
 add_library(surveyingpro_dwg SHARED native_dwg_jni.cpp)
 target_compile_features(surveyingpro_dwg PRIVATE cxx_std_17)
 target_include_directories(surveyingpro_dwg PRIVATE
+    "${DWG_PUBLIC_INCLUDE}"
     "${INCLUDE_DIR}"
     "${INCLUDE_DIR}/libxml2"
     "${INTERNAL_INCLUDE}")
