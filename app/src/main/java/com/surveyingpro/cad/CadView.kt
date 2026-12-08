@@ -14,6 +14,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import java.util.LinkedHashMap
 
 /**
  * CAD renderer. Geometry is transformed in Double precision before converting to
@@ -33,6 +34,19 @@ class CadView(context: Context) : View(context) {
     private var lastY = 0f
     private var dragging = false
     private val layerVisibility = HashMap<String, Boolean>()
+    private data class CachedGeometry(
+        val originX: Double,
+        val originY: Double,
+        val boundary: Path,
+        val hatchFill: Path?,
+        val hatchPattern: Path?
+    )
+    // Geometry is converted from Double world coordinates to local Float paths once.
+    // Pinch frames then transform cached paths instead of rebuilding every vertex.
+    private val renderCache = object : LinkedHashMap<CadEntity, CachedGeometry>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CadEntity, CachedGeometry>?): Boolean =
+            size > 4096
+    }
 
     fun availableLayers(): List<String> = store.all().asSequence()
         .map { it.layer }.filter { it.isNotBlank() }.distinct().sorted().toList()
@@ -64,6 +78,7 @@ class CadView(context: Context) : View(context) {
 
     fun clearDrawing() {
         store.clear()
+        renderCache.clear()
         layerVisibility.clear()
         centerX = 0.0
         centerY = 0.0
@@ -103,63 +118,71 @@ class CadView(context: Context) : View(context) {
 
         for (entity in visible) {
             if (!isLayerVisible(entity.layer)) continue
-            paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
-            paint.strokeWidth = 1.4f
-            paint.style = Paint.Style.STROKE
-
             if (entity.vertexCount == 1) {
+                paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.4f
                 canvas.drawCircle(worldToScreenX(entity.xy[0]), worldToScreenY(entity.xy[1]), 3.0f, paint)
                 continue
             }
 
-            val boundary = buildScreenPath(entity.xy, entity.closed)
-            if (entity.hatchLoops.isNotEmpty()) {
-                drawHatch(canvas, entity, boundary)
-            } else {
-                canvas.drawPath(boundary, paint)
+            val cached = renderCache[entity] ?: buildCachedGeometry(entity).also {
+                renderCache[entity] = it
             }
+            paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = (1.4 / scale).toFloat().coerceAtLeast(0.000001f)
+
+            canvas.save()
+            canvas.translate(worldToScreenX(cached.originX), worldToScreenY(cached.originY))
+            canvas.scale(scale.toFloat(), -scale.toFloat())
+            if (entity.hatchLoops.isNotEmpty()) {
+                if (entity.hatchSolid && cached.hatchFill != null) {
+                    paint.style = Paint.Style.FILL
+                    canvas.drawPath(cached.hatchFill, paint)
+                } else if (cached.hatchPattern != null) {
+                    paint.style = Paint.Style.STROKE
+                    canvas.drawPath(cached.hatchPattern, paint)
+                }
+            }
+            paint.style = Paint.Style.STROKE
+            canvas.drawPath(cached.boundary, paint)
+            canvas.restore()
         }
     }
 
-    private fun buildScreenPath(coords: DoubleArray, closed: Boolean): Path {
+    private fun buildCachedGeometry(entity: CadEntity): CachedGeometry {
+        val originX = entity.xy[0]
+        val originY = entity.xy[1]
+        val boundary = buildLocalPath(entity.xy, entity.closed, originX, originY)
+        if (entity.hatchLoops.isEmpty()) {
+            return CachedGeometry(originX, originY, boundary, null, null)
+        }
+
+        val fill = Path().apply { fillType = Path.FillType.EVEN_ODD }
+        for (loop in entity.hatchLoops) {
+            if (loop.size >= 6) fill.addPath(buildLocalPath(loop, true, originX, originY))
+        }
+        val pattern = if (entity.hatchSolid) null else buildHatchPatternPath(entity, originX, originY)
+        return CachedGeometry(originX, originY, boundary, fill, pattern)
+    }
+
+    private fun buildLocalPath(coords: DoubleArray, closed: Boolean, originX: Double, originY: Double): Path {
         val path = Path()
         if (coords.size < 2) return path
-        path.moveTo(worldToScreenX(coords[0]), worldToScreenY(coords[1]))
+        path.moveTo((coords[0] - originX).toFloat(), (coords[1] - originY).toFloat())
         var i = 2
         while (i + 1 < coords.size) {
-            path.lineTo(worldToScreenX(coords[i]), worldToScreenY(coords[i + 1]))
+            path.lineTo((coords[i] - originX).toFloat(), (coords[i + 1] - originY).toFloat())
             i += 2
         }
         if (closed) path.close()
         return path
     }
 
-    private fun drawHatch(canvas: Canvas, entity: CadEntity, outerBoundary: Path) {
-        val fillPath = Path()
-        fillPath.fillType = Path.FillType.EVEN_ODD
-        val loops = entity.hatchLoops
-        for (loop in loops) {
-            if (loop.size >= 6) fillPath.addPath(buildScreenPath(loop, true))
-        }
-
-        if (entity.hatchSolid) {
-            paint.style = Paint.Style.FILL
-            canvas.drawPath(fillPath, paint)
-        } else {
-            drawPatternLines(canvas, entity)
-        }
-        // Always draw the hatch boundary above its fill/pattern.
-        paint.style = Paint.Style.STROKE
-        canvas.drawPath(outerBoundary, paint)
-    }
-
-    /**
-     * Draws parallel hatch lines clipped to polygon loops using even/odd edge
-     * intersections. This handles the common single- and multi-loop DXF hatch case.
-     */
-    private fun drawPatternLines(canvas: Canvas, entity: CadEntity) {
+    private fun buildHatchPatternPath(entity: CadEntity, originX: Double, originY: Double): Path? {
         val loops = entity.hatchLoops.filter { it.size >= 6 }
-        if (loops.isEmpty()) return
+        if (loops.isEmpty()) return null
         val angle = Math.toRadians(entity.hatchAngleDegrees)
         val dx = kotlin.math.cos(angle)
         val dy = kotlin.math.sin(angle)
@@ -179,9 +202,8 @@ class CadView(context: Context) : View(context) {
         val spacing = entity.hatchSpacing.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val first = floor(minProjection / spacing) * spacing
         val lineCount = ceil((maxProjection - first) / spacing).toInt().coerceIn(0, 20000)
-        val points = ArrayList<Double>()
         val intersections = ArrayList<Double>()
-        paint.style = Paint.Style.STROKE
+        val path = Path()
         for (lineIndex in 0..lineCount) {
             val projection = first + lineIndex * spacing
             intersections.clear()
@@ -208,15 +230,16 @@ class CadView(context: Context) : View(context) {
             while (k + 1 < intersections.size) {
                 val a = intersections[k]
                 val b = intersections[k + 1]
-                val x1 = dx * a + nx * projection
-                val y1 = dy * a + ny * projection
-                val x2 = dx * b + nx * projection
-                val y2 = dy * b + ny * projection
-                canvas.drawLine(worldToScreenX(x1), worldToScreenY(y1),
-                    worldToScreenX(x2), worldToScreenY(y2), paint)
+                val x1 = dx * a + nx * projection - originX
+                val y1 = dy * a + ny * projection - originY
+                val x2 = dx * b + nx * projection - originX
+                val y2 = dy * b + ny * projection - originY
+                path.moveTo(x1.toFloat(), y1.toFloat())
+                path.lineTo(x2.toFloat(), y2.toFloat())
                 k += 2
             }
         }
+        return path
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
