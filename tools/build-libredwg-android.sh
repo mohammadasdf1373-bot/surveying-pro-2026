@@ -18,6 +18,25 @@ CC="$TC/aarch64-linux-android\${API}-clang"
 rm -rf "$WORK"; mkdir -p "$WORK"
 git clone --depth 1 --branch 0.13.3 https://github.com/LibreDWG/libredwg.git "$WORK/src"
 cd "$WORK/src"
+rm -rf .git
+python3 - <<'PY'
+from pathlib import Path
+p = Path("autogen.sh")
+s = p.read_text()
+old = """if
+    command -v git &
+    >/dev/null
+then
+    git submodule update --init --recursive
+else
+    curl https://raw.githubusercontent.com/zserge/jsmn/master/jsmn.h -o jsmn/jsmn.h
+fi"""
+new = """mkdir -p jsmn
+curl -fsSL https://raw.githubusercontent.com/zserge/jsmn/master/jsmn.h -o jsmn/jsmn.h"""
+if old not in s:
+    raise SystemExit("Unexpected LibreDWG autogen.sh submodule block")
+p.write_text(s.replace(old, new, 1))
+PY
 sh ./autogen.sh
 export CC AR="$TC/llvm-ar" RANLIB="$TC/llvm-ranlib" STRIP="$TC/llvm-strip"
 export CFLAGS="-O2 -fPIC"
