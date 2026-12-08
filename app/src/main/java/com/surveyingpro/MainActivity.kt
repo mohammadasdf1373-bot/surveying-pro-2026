@@ -4444,8 +4444,8 @@ class PlotView(context: Context) : View(context) {
             canvas.drawLine(p.x,p.y-17f,p.x,p.y+17f,paint)
             paint.style = Paint.Style.FILL
             val snapLabel = when(snapKind) {
-                "END" -> "Endpoint"; "NODE" -> "Node"; "MID" -> "Midpoint"; "INT" -> "Intersection"
-                "NEAR" -> "Nearest"; "PERP" -> "Perpendicular"; "EXT" -> "Extension"
+                "END" -> "Endpoint"; "NODE" -> "Node"; "MID" -> "Midpoint"; "INT" -> "Intersection"; "APPINT" -> "Apparent intersection"
+                "NEAR" -> "Nearest"; "PERP" -> "Perpendicular"; "EXT" -> "Extension"; "APPINT" -> "Apparent intersection"
                 "CEN" -> "Center"; "GCEN" -> "Geometric center"; "QUAD" -> "Quadrant"
                 "TAN" -> "Tangent"; "PAR" -> "Parallel"; else -> "Object snap"
             }
@@ -4926,6 +4926,13 @@ class PlotView(context: Context) : View(context) {
         data class Candidate(val vertex: Vertex, val kind: String)
         val candidates = mutableListOf<Candidate>()
         val targetWorld = world(x, y)
+        val candidateRadius = dpLocal(48f)
+        fun addCandidate(vertex: Vertex, kind: String) {
+            val p = screen(vertex)
+            if (abs(p.x-x) <= candidateRadius && abs(p.y-y) <= candidateRadius) {
+                candidates.add(Candidate(vertex, kind))
+            }
+        }
 
         // Survey observations: NODE snap. Ignore invalid and placeholder coordinates.
         surveyPoints.forEach { point ->
@@ -4934,7 +4941,7 @@ class PlotView(context: Context) : View(context) {
             if (!e.isFinite() || !n.isFinite() || (e == 0.0 && n == 0.0)) return@forEach
             val p = Vertex(e, n, point.elev())
             val sp = screen(p)
-            if (abs(sp.x-x) <= dpLocal(48f) && abs(sp.y-y) <= dpLocal(48f)) candidates.add(Candidate(p, "NODE"))
+            if (abs(sp.x-x) <= candidateRadius && abs(sp.y-y) <= candidateRadius) addCandidate(p, "NODE")
         }
 
         // Survey polylines and imported CAD entities share the same snap resolver.
@@ -4955,7 +4962,7 @@ class PlotView(context: Context) : View(context) {
             if (xy.size == 2 && entity.textContent == null) {
                 val point = Vertex(xy[0], xy[1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer)
                 val sp = screen(point)
-                if (abs(sp.x-x) <= dpLocal(48f) && abs(sp.y-y) <= dpLocal(48f)) candidates.add(Candidate(point, "NODE"))
+                if (abs(sp.x-x) <= candidateRadius && abs(sp.y-y) <= candidateRadius) addCandidate(point, "NODE")
             } else if (xy.size >= 4) {
                 val vertices = ArrayList<Vertex>(xy.size / 2)
                 var i = 0
@@ -4975,24 +4982,24 @@ class PlotView(context: Context) : View(context) {
 
         val segments = ArrayList<Pair<Vertex, Vertex>>()
         snapLines.forEach { line ->
-            line.forEach { candidates.add(Candidate(it, "END")) }
+            line.forEach { addCandidate(it, "END") }
             for (i in 0 until line.size - 1) {
                 val a = line[i]
                 val b = line[i + 1]
-                candidates.add(Candidate(Vertex((a.e+b.e)/2.0,(a.n+b.n)/2.0,(a.h+b.h)/2.0), "MID"))
+                addCandidate(Vertex((a.e+b.e)/2.0,(a.n+b.n)/2.0,(a.h+b.h)/2.0), "MID")
                 val dx=b.e-a.e; val dy=b.n-a.n
                 val len2=dx*dx+dy*dy
                 if (len2>1e-18) {
                     val raw=((targetWorld.e-a.e)*dx+(targetWorld.n-a.n)*dy)/len2
                     val t=raw.coerceIn(0.0,1.0)
                     val foot=Vertex(a.e+t*dx,a.n+t*dy,a.h+t*(b.h-a.h))
-                    candidates.add(Candidate(foot,"NEAR"))
+                    addCandidate(foot,"NEAR")
                     currentLine.lastOrNull()?.let { base ->
                         val perpRaw=((base.e-a.e)*dx+(base.n-a.n)*dy)/len2
                         val perpT=perpRaw.coerceIn(0.0,1.0)
-                        candidates.add(Candidate(Vertex(a.e+perpT*dx,a.n+perpT*dy,a.h+perpT*(b.h-a.h)),"PERP"))
+                        addCandidate(Vertex(a.e+perpT*dx,a.n+perpT*dy,a.h+perpT*(b.h-a.h)),"PERP")
                     }
-                    if (raw<0.0 || raw>1.0) candidates.add(Candidate(Vertex(a.e+raw*dx,a.n+raw*dy),"EXT"))
+                    if (raw<0.0 || raw>1.0) addCandidate(Vertex(a.e+raw*dx,a.n+raw*dy),"EXT")
                 }
                 segments.add(a to b)
             }
@@ -5009,19 +5016,19 @@ class PlotView(context: Context) : View(context) {
             if (radius<=1e-9) return@forEach
             val error=radii.map { abs(it-radius) }.average()/radius
             if (error<=0.12) {
-                candidates.add(Candidate(center,"CEN"))
-                candidates.add(Candidate(Vertex(center.e,maxN),"QUAD"))
-                candidates.add(Candidate(Vertex(maxE,center.n),"QUAD"))
-                candidates.add(Candidate(Vertex(center.e,minN),"QUAD"))
-                candidates.add(Candidate(Vertex(minE,center.n),"QUAD"))
+                addCandidate(center,"CEN")
+                addCandidate(Vertex(center.e,maxN),"QUAD")
+                addCandidate(Vertex(maxE,center.n),"QUAD")
+                addCandidate(Vertex(center.e,minN),"QUAD")
+                addCandidate(Vertex(minE,center.n),"QUAD")
                 val tangentOrigin=currentLine.lastOrNull() ?: targetWorld
                 val vx=tangentOrigin.e-center.e; val vy=tangentOrigin.n-center.n
                 val d2=vx*vx+vy*vy; val r2=radius*radius
                 if (d2>r2*1.000001) {
                     val base=r2/d2
                     val side=radius*sqrt((d2-r2).coerceAtLeast(0.0))/d2
-                    candidates.add(Candidate(Vertex(center.e+base*vx-side*vy,center.n+base*vy+side*vx),"TAN"))
-                    candidates.add(Candidate(Vertex(center.e+base*vx+side*vy,center.n+base*vy-side*vx),"TAN"))
+                    addCandidate(Vertex(center.e+base*vx-side*vy,center.n+base*vy+side*vx),"TAN")
+                    addCandidate(Vertex(center.e+base*vx+side*vy,center.n+base*vy-side*vx),"TAN")
                 }
             } else {
                 var area2=0.0; var cx=0.0; var cy=0.0
@@ -5030,7 +5037,7 @@ class PlotView(context: Context) : View(context) {
                     val cross=p.e*q.n-q.e*p.n
                     area2+=cross; cx+=(p.e+q.e)*cross; cy+=(p.n+q.n)*cross
                 }
-                if (abs(area2)>1e-12) candidates.add(Candidate(Vertex(cx/(3.0*area2),cy/(3.0*area2)),"GCEN"))
+                if (abs(area2)>1e-12) addCandidate(Vertex(cx/(3.0*area2),cy/(3.0*area2)),"GCEN")
             }
         }
 
@@ -5040,19 +5047,29 @@ class PlotView(context: Context) : View(context) {
             val dx=b.e-a.e; val dy=b.n-a.n; val len2=dx*dx+dy*dy
             if (len2>1e-18) {
                 val t=((targetWorld.e-b.e)*dx+(targetWorld.n-b.n)*dy)/len2
-                candidates.add(Candidate(Vertex(b.e+t*dx,b.n+t*dy),"PAR"))
+                addCandidate(Vertex(b.e+t*dx,b.n+t*dy),"PAR")
             }
         }
 
-        fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Vertex? {
+        fun intersection(a: Vertex, b: Vertex, c: Vertex, d: Vertex, apparent: Boolean = false): Vertex? {
             val rx = b.e - a.e; val ry = b.n - a.n
             val sx = d.e - c.e; val sy = d.n - c.n
             val den = rx * sy - ry * sx
             if (abs(den) < 1e-10) return null
             val t = ((c.e - a.e) * sy - (c.n - a.n) * sx) / den
             val u = ((c.e - a.e) * ry - (c.n - a.n) * rx) / den
-            if (t !in 0.0..1.0 || u !in 0.0..1.0) return null
+            if (!apparent && (t !in 0.0..1.0 || u !in 0.0..1.0)) return null
             return Vertex(a.e + t * rx, a.n + t * ry, a.h + t * (b.h - a.h))
+        }
+
+        fun pointOnSegment(p: Vertex, a: Vertex, b: Vertex, epsilon: Double): Boolean {
+            val dx=b.e-a.e; val dy=b.n-a.n
+            val len2=dx*dx+dy*dy
+            if (len2 <= 1e-18) return hypot(p.e-a.e,p.n-a.n) <= epsilon
+            val t=((p.e-a.e)*dx+(p.n-a.n)*dy)/len2
+            if (t < -epsilon || t > 1.0+epsilon) return false
+            val px=a.e+t*dx; val py=a.n+t*dy
+            return hypot(p.e-px,p.n-py) <= epsilon
         }
 
         // Check intersections only for segments close to the cursor. This keeps
@@ -5070,9 +5087,19 @@ class PlotView(context: Context) : View(context) {
                 max(sa.y,sb.y)>=y-snapRadius && min(sa.y,sb.y)<=y+snapRadius
         }.sortedBy { it.second }.take(180).map { it.first.first }.toList()
         for (i in nearbySegments.indices) for (j in i + 1 until nearbySegments.size) {
-            intersection(nearbySegments[i].first, nearbySegments[i].second,
-                nearbySegments[j].first, nearbySegments[j].second)
-                ?.let { candidates.add(Candidate(it, "INT")) }
+            val first = nearbySegments[i]
+            val second = nearbySegments[j]
+            intersection(first.first, first.second, second.first, second.second)
+                ?.let { addCandidate(it, "INT") }
+            intersection(first.first, first.second, second.first, second.second, apparent = true)
+                ?.takeIf { point ->
+                    // Apparent intersection is meaningful only when at least one
+                    // segment must be extended to reach the crossing.
+                    val eps = 1e-8
+                    val onFirst = pointOnSegment(point, first.first, first.second, eps)
+                    val onSecond = pointOnSegment(point, second.first, second.second, eps)
+                    !onFirst || !onSecond
+                }?.let { addCandidate(it, "APPINT") }
         }
 
         // At equal cursor distance prefer exact topology snaps over projected snaps.
