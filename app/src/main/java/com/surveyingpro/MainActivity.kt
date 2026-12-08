@@ -3103,10 +3103,11 @@ class PlotView(context: Context) : View(context) {
             size > 3072
     }
     private val pendingCadRenders = HashSet<CadEntity>()
-    private val hatchRegionCache = object : java.util.LinkedHashMap<HatchRegion, CachedCadRender>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<HatchRegion, CachedCadRender>?): Boolean = size > 1024
-    }
-    private val pendingHatchRegions = HashSet<HatchRegion>()
+    // HatchRegion contains large vertex lists; identity keys avoid hashing every vertex per frame.
+    private val hatchRegionCache = java.util.IdentityHashMap<HatchRegion, CachedCadRender>()
+    private val pendingHatchRegions = java.util.Collections.newSetFromMap(
+        java.util.IdentityHashMap<HatchRegion, Boolean>()
+    )
     private val cadRenderExecutor = java.util.concurrent.ThreadPoolExecutor(
         1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
         java.util.concurrent.LinkedBlockingQueue<Runnable>(64),
@@ -3302,6 +3303,10 @@ class PlotView(context: Context) : View(context) {
             post {
                 pendingHatchRegions.remove(hatch)
                 if (generation == cadRenderGeneration && result != null) {
+                    if (hatchRegionCache.size >= 1024 && !hatchRegionCache.containsKey(hatch)) {
+                        val iterator = hatchRegionCache.keys.iterator()
+                        if (iterator.hasNext()) hatchRegionCache.remove(iterator.next())
+                    }
                     hatchRegionCache[hatch] = result
                     postInvalidateOnAnimation()
                 }
