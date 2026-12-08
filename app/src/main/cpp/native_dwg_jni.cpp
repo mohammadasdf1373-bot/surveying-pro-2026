@@ -1,7 +1,9 @@
 #include <jni.h>
 #include <dwg.h>
+extern "C" {
 #include <bits.h>
 #include <out_dxf.h>
+}
 #include <cstdio>
 #include <string>
 
