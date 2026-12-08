@@ -311,6 +311,10 @@ object DxfStreamReader {
                     }
                 }
             } else {
+                // Edge paths are not guaranteed to be serialized in boundary order.
+                // Keep each DXF edge as an independent fragment, then stitch by
+                // geometric endpoints instead of concatenating in file order.
+                val edgeFragments = ArrayList<ArrayList<Pair<Double, Double>>>()
                 var edgesRead = 0
                 while (index < fields.size && edgesRead < itemCount &&
                     fields[index].first != 92 && fields[index].first != 93 && fields[index].first != 78) {
@@ -331,10 +335,7 @@ object DxfStreamReader {
                             val x1 = edgeValue(10); val y1 = edgeValue(20)
                             val x2 = edgeValue(11); val y2 = edgeValue(21)
                             if (x1 != null && y1 != null && x2 != null && y2 != null) {
-                                val a = x1 to y1
-                                if (loop.isEmpty()) loop.add(a)
-                                else if (!closeEnough(loop.last(), a)) loop.add(a)
-                                loop.add(x2 to y2)
+                                edgeFragments.add(arrayListOf(x1 to y1, x2 to y2))
                             }
                         }
                         2 -> {
@@ -346,7 +347,9 @@ object DxfStreamReader {
                                 while (sweep < 0.0) sweep += 360.0
                                 while (sweep >= 360.0) sweep -= 360.0
                                 if (!ccw) sweep = -sweep
-                                appendArc(loop, cx, cy, radius, start, sweep)
+                                val fragment = ArrayList<Pair<Double, Double>>()
+                                appendArc(fragment, cx, cy, radius, start, sweep)
+                                if (fragment.size >= 2) edgeFragments.add(fragment)
                             }
                         }
                         3 -> {
@@ -362,22 +365,27 @@ object DxfStreamReader {
                                 while (sweep < 0.0) sweep += 2.0 * Math.PI
                                 while (sweep >= 2.0 * Math.PI) sweep -= 2.0 * Math.PI
                                 if (!ccw) sweep = -sweep
-                                val steps = ceil(abs(sweep) / (Math.PI / 90.0)).toInt().coerceIn(4, 720)
+                                val steps = ceil(abs(sweep) / (Math.PI / 180.0)).toInt().coerceIn(4, 1440)
+                                val fragment = ArrayList<Pair<Double, Double>>(steps + 1)
                                 for (step in 0..steps) {
                                     val t = start + sweep * step / steps
-                                    val point = (cx + mx * cos(t) - my * ratio * sin(t)) to
-                                        (cy + my * cos(t) + mx * ratio * sin(t))
-                                    if (loop.isEmpty() || !closeEnough(loop.last(), point)) loop.add(point)
+                                    fragment.add((cx + mx * cos(t) - my * ratio * sin(t)) to
+                                        (cy + my * cos(t) + mx * ratio * sin(t)))
                                 }
+                                if (fragment.size >= 2) edgeFragments.add(fragment)
                             }
                         }
                         4 -> {
-                            // Spline edge: prefer fit points, then control points. Sample a
-                            // Catmull-Rom chain so curved boundaries remain curved in the fill.
+                            // Spline edge: preserve each edge as a fragment. Fit points
+                            // are preferred; control points are a fallback for legacy files.
                             fun pairs(xCode: Int, yCode: Int): List<Pair<Double, Double>> {
-                                val xs = edgeData.filter { it.first == xCode }.mapNotNull { it.second.toDoubleOrNull() }
-                                val ys = edgeData.filter { it.first == yCode }.mapNotNull { it.second.toDoubleOrNull() }
-                                return xs.zip(ys).filter { it.first.isFinite() && it.second.isFinite() }
+                                val xs = edgeData.filter { it.first == xCode }.mapNotNull {
+                                    it.second.toDoubleOrNull()?.takeIf { v -> v.isFinite() }
+                                }
+                                val ys = edgeData.filter { it.first == yCode }.mapNotNull {
+                                    it.second.toDoubleOrNull()?.takeIf { v -> v.isFinite() }
+                                }
+                                return xs.zip(ys)
                             }
                             val fit = pairs(11, 21)
                             val control = pairs(10, 20)
@@ -390,23 +398,92 @@ object DxfStreamReader {
                                         (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 +
                                         (-a + 3.0 * b - 3.0 * c + d) * t3)
                                 }
-                                if (loop.isEmpty()) loop.add(source.first())
+                                val fragment = ArrayList<Pair<Double, Double>>()
+                                fragment.add(source.first())
                                 for (segment in 0 until source.lastIndex) {
                                     val p0 = source[(segment - 1).coerceAtLeast(0)]
                                     val p1 = source[segment]
                                     val p2 = source[segment + 1]
                                     val p3 = source[(segment + 2).coerceAtMost(source.lastIndex)]
-                                    for (step in 1..12) {
-                                        val t = step / 12.0
-                                        val point = catmull(p0.first, p1.first, p2.first, p3.first, t) to
-                                            catmull(p0.second, p1.second, p2.second, p3.second, t)
-                                        if (loop.isEmpty() || !closeEnough(loop.last(), point)) loop.add(point)
+                                    for (step in 1..16) {
+                                        val t = step / 16.0
+                                        fragment.add(catmull(p0.first, p1.first, p2.first, p3.first, t) to
+                                            catmull(p0.second, p1.second, p2.second, p3.second, t))
                                     }
                                 }
+                                edgeFragments.add(fragment)
                             }
                         }
                         else -> Unit
                     }
+                }
+
+                if (edgeFragments.isNotEmpty()) {
+                    val allPoints = edgeFragments.flatten()
+                    val spanX = (allPoints.maxOf { it.first } - allPoints.minOf { it.first }).coerceAtLeast(1.0)
+                    val spanY = (allPoints.maxOf { it.second } - allPoints.minOf { it.second }).coerceAtLeast(1.0)
+                    val tolerance = kotlin.math.max(1e-8, kotlin.math.max(spanX, spanY) * 1e-9)
+                    fun distance(a: Pair<Double, Double>, b: Pair<Double, Double>) =
+                        hypot(a.first - b.first, a.second - b.second)
+                    val remaining = edgeFragments.map { it.toMutableList() }.toMutableList()
+                    var bestClosed: List<Pair<Double, Double>>? = null
+                    while (remaining.isNotEmpty()) {
+                        val chain = remaining.removeAt(0)
+                        var changed = true
+                        var guard = 0
+                        while (changed && guard++ <= edgeFragments.size * 2 + 4) {
+                            changed = false
+                            if (chain.size > 2 && distance(chain.first(), chain.last()) <= tolerance) break
+                            var bestIndex = -1
+                            var bestReverse = false
+                            var bestDistance = tolerance
+                            for (candidateIndex in remaining.indices) {
+                                val candidate = remaining[candidateIndex]
+                                val dTailStart = distance(chain.last(), candidate.first())
+                                val dTailEnd = distance(chain.last(), candidate.last())
+                                if (dTailStart <= bestDistance) {
+                                    bestIndex = candidateIndex; bestReverse = false; bestDistance = dTailStart
+                                }
+                                if (dTailEnd <= bestDistance) {
+                                    bestIndex = candidateIndex; bestReverse = true; bestDistance = dTailEnd
+                                }
+                            }
+                            if (bestIndex >= 0) {
+                                val next = remaining.removeAt(bestIndex)
+                                if (bestReverse) next.reverse()
+                                next[0] = chain.last()
+                                for (i in 1 until next.size) chain.add(next[i])
+                                changed = true
+                                continue
+                            }
+                            bestIndex = -1
+                            bestReverse = false
+                            bestDistance = tolerance
+                            for (candidateIndex in remaining.indices) {
+                                val candidate = remaining[candidateIndex]
+                                val dHeadEnd = distance(chain.first(), candidate.last())
+                                val dHeadStart = distance(chain.first(), candidate.first())
+                                if (dHeadEnd <= bestDistance) {
+                                    bestIndex = candidateIndex; bestReverse = false; bestDistance = dHeadEnd
+                                }
+                                if (dHeadStart <= bestDistance) {
+                                    bestIndex = candidateIndex; bestReverse = true; bestDistance = dHeadStart
+                                }
+                            }
+                            if (bestIndex >= 0) {
+                                val next = remaining.removeAt(bestIndex)
+                                if (bestReverse) next.reverse()
+                                next[next.lastIndex] = chain.first()
+                                for (i in next.lastIndex - 1 downTo 0) chain.add(0, next[i])
+                                changed = true
+                            }
+                        }
+                        if (chain.size >= 4 && distance(chain.first(), chain.last()) <= tolerance) {
+                            chain[chain.lastIndex] = chain.first()
+                            if (bestClosed == null || chain.size > bestClosed!!.size) bestClosed = chain.toList()
+                        }
+                    }
+                    bestClosed?.let { loop.addAll(it) }
                 }
             }
 
