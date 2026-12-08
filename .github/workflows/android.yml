@@ -47,7 +47,7 @@ jobs:
           p.write_text(s)
           PY
           sh ./autogen.sh
-          ./configure --disable-bindings --disable-write --disable-dxf --disable-json --disable-python --prefix=/tmp/libredwg-install
+          ./configure --disable-bindings --disable-write --disable-dxf --disable-json --disable-python --disable-werror --prefix=/tmp/libredwg-install
           make -j2
           make install
           cd "$GITHUB_WORKSPACE"
