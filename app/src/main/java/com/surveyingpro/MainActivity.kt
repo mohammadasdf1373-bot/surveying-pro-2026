@@ -2,7 +2,6 @@ package com.surveyingpro
 
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.app.AlertDialog
 import android.widget.LinearLayout
@@ -15,6 +14,8 @@ import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.CadView
 import com.surveyingpro.cad.DxfStreamReader
 import com.surveyingpro.cad.engine.HatchRenderer
+import com.surveyingpro.dwg.NativeDwgBridge
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.Executors
@@ -22,7 +23,6 @@ import java.util.concurrent.Executors
 class MainActivity : ComponentActivity() {
     private lateinit var cad: CadView
     private lateinit var status: TextView
-    private lateinit var dwgConverter: DwgWebViewConverter
     private val worker = Executors.newSingleThreadExecutor()
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -38,14 +38,30 @@ class MainActivity : ComponentActivity() {
                         contentResolver.openInputStream(uri)?.use { source ->
                             input.outputStream().use { target -> source.copyTo(target, 1024 * 1024) }
                         } ?: throw IllegalStateException("فایل قابل خواندن نیست")
-                        runOnUiThread {
-                            status.text = "در حال آماده‌سازی نقشه..."
-                            dwgConverter.convert(input)
+                        runOnUiThread { status.text = "در حال تبدیل DWG با موتور بومی..." }
+                        val output = File.createTempFile("surveyingpro-native-", ".dxf", cacheDir)
+                        try {
+                            val result = JSONObject(
+                                NativeDwgBridge.convertDwg(input.absolutePath, output.absolutePath)
+                            )
+                            if (!result.optBoolean("ok", false) || !output.isFile || output.length() < 16L) {
+                                throw IllegalStateException(
+                                    "LibreDWG: read=" + result.optInt("read_error", -1) +
+                                    " write=" + result.optInt("write_error", -1)
+                                )
+                            }
+                            input.delete()
+                            onDwgConverted(output)
+                        } catch (error: Throwable) {
+                            output.delete()
+                            input.delete()
+                            throw error
                         }
-                    } catch (error: Exception) {
+                    } catch (error: Throwable) {
                         runOnUiThread {
-                            status.text = "آماده‌سازی نقشه انجام نشد"
-                            Toast.makeText(this, "فایل قابل خواندن نیست", Toast.LENGTH_LONG).show()
+                            status.text = "تبدیل DWG انجام نشد"
+                            val detail = error.message ?: error.javaClass.simpleName
+                            Toast.makeText(this, "خطای موتور DWG: $detail", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -185,22 +201,10 @@ class MainActivity : ComponentActivity() {
             setPadding(12, 8, 12, 8)
         }
         root.addView(status, LinearLayout.LayoutParams(-1, -2))
-        dwgConverter = DwgWebViewConverter(
-            this,
-            onConverted = { file -> onDwgConverted(file) },
-            onStatus = { message -> status.text = message },
-            onError = { message ->
-                status.text = "آماده‌سازی نقشه انجام نشد"
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            }
-        )
-        dwgConverter.view.alpha = 0.01f
-        root.addView(dwgConverter.view, LinearLayout.LayoutParams(1, 1))
         setContentView(root)
     }
 
     override fun onDestroy() {
-        dwgConverter.destroy()
         worker.shutdown()
         super.onDestroy()
     }
