@@ -29,8 +29,8 @@ jobs:
     env:
       ANDROID_API: "23"
       ANDROID_NDK_HOME: ${{ github.workspace }}/android-sdk/ndk/27.2.12479018
-      LIBXML2_PREFIX: ${{ runner.temp }}/android-arm64/libxml2
-      LIBREDWG_PREFIX: ${{ runner.temp }}/android-arm64/libredwg
+      LIBXML2_PREFIX: ${{ github.workspace }}/.android-build/libxml2
+      LIBREDWG_PREFIX: ${{ github.workspace }}/.android-build/libredwg
     steps:
       - name: Checkout
         uses: actions/checkout@v4
