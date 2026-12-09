@@ -4793,9 +4793,10 @@ class PlotView(context: Context) : View(context) {
                 longPressTriggered = false
                 multiTouchGesture = false
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
-                // Long-press box selection is disabled while drafting a polyline.
-                // A stationary finger must never switch the active command to selection.
-                if (mode != Mode.CURSOR && mode != Mode.POLYLINE) {
+                // Long-press box selection is disabled during POLYLINE and ALIGN.
+                // ALIGN touch input belongs exclusively to its four-point picker; a
+                // stationary finger must never switch the active command to selection.
+                if (mode != Mode.CURSOR && mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK) {
                     val startX = event.x
                     val startY = event.y
                     val startMode = mode
@@ -4907,7 +4908,7 @@ class PlotView(context: Context) : View(context) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     if (abs(event.x - boxStartX) > touchSlop || abs(event.y - boxStartY) > touchSlop) moved = true
-                    if (longPressTriggered && mode != Mode.POLYLINE) {
+                    if (longPressTriggered && mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK) {
                         boxEndX = event.x
                         boxEndY = event.y
                         boxSelecting = true
@@ -4949,7 +4950,9 @@ class PlotView(context: Context) : View(context) {
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
                 snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK) findSnapVertex(releaseX, releaseY) else null
-                if (mode != Mode.POLYLINE && (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT)) {
+                if (mode != Mode.POLYLINE &&
+                    ((longPressTriggered && mode != Mode.ALIGN_PICK) ||
+                        mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT)) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
