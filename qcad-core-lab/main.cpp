@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     QTextStream err(stderr);
 
     if (argc != 2) {
-        err << "usage: qcad_core_import_probe <drawing.dxf>\\n";
+        err << "usage: qcad_core_import_probe <drawing.dxf>\n";
         return 2;
     }
 
@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
     RDxfImporter importer(document);
     const QString fileName = QString::fromLocal8Bit(argv[1]);
     if (!importer.importFile(fileName, QString(), QVariantMap())) {
-        err << "QCAD_RDxfImporter_failed: " << fileName << "\\n";
+        err << "QCAD_RDxfImporter_failed: " << fileName << "\n";
         return 3;
     }
 
@@ -46,18 +46,18 @@ int main(int argc, char** argv) {
     };
 
     out << "{"
-        << "\\"ok\\":true,"
-        << "\\"engine\\":\\"QCAD_RDxfImporter\\","
-        << "\\"LINE\\":" << count(RS::EntityLine) << ","
-        << "\\"POLYLINE\\":" << count(RS::EntityPolyline) << ","
-        << "\\"CIRCLE\\":" << count(RS::EntityCircle) << ","
-        << "\\"ARC\\":" << count(RS::EntityArc) << ","
-        << "\\"SPLINE\\":" << count(RS::EntitySpline) << ","
-        << "\\"TEXT\\":" << count(RS::EntityText) << ","
-        << "\\"HATCH\\":" << count(RS::EntityHatch) << ","
-        << "\\"INSERT\\":" << count(RS::EntityBlockRef) << ","
-        << "\\"layers\\":" << storage.queryAllLayers().size() << ","
-        << "\\"blocks\\":" << storage.queryAllBlocks().size()
+        << "\"ok\":true,"
+        << "\"engine\":\"QCAD_RDxfImporter\","
+        << "\"LINE\":" << count(RS::EntityLine) << ","
+        << "\"POLYLINE\":" << count(RS::EntityPolyline) << ","
+        << "\"CIRCLE\":" << count(RS::EntityCircle) << ","
+        << "\"ARC\":" << count(RS::EntityArc) << ","
+        << "\"SPLINE\":" << count(RS::EntitySpline) << ","
+        << "\"TEXT\":" << count(RS::EntityText) << ","
+        << "\"HATCH\":" << count(RS::EntityHatch) << ","
+        << "\"INSERT\":" << count(RS::EntityBlockRef) << ","
+        << "\"layers\":" << storage.queryAllLayers().size() << ","
+        << "\"blocks\":" << storage.queryAllBlocks().size()
         << "}" << Qt::endl;
 
     RSettings::uninit();
