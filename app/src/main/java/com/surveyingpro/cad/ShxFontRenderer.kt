@@ -8,7 +8,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.util.Base64
+import android.util.Base64
 import java.util.LinkedHashMap
 import java.util.zip.GZIPInputStream
 import kotlin.math.PI
@@ -100,7 +100,7 @@ object ShxFontRenderer {
 
     private fun loadFont(context: Context): Font? = try {
         val encoded = context.assets.open("naskh_h.shx.gz.b64").bufferedReader().use { it.readText().trim() }
-        val compressed = Base64.getDecoder().decode(encoded)
+        val compressed = Base64.decode(encoded, Base64.DEFAULT)
         val bytes = GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
         parseFont(bytes)
     } catch (_: Exception) {
