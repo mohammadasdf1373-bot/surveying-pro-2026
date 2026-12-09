@@ -4456,44 +4456,8 @@ class PlotView(context: Context) : View(context) {
             paint.strokeCap = Paint.Cap.BUTT
         }
 
-        // Always show the resolved object-snap glyph during polyline and
-        // distance measurement, independently of the optional global snap toggle.
-        if ((mode == Mode.POLYLINE || mode == Mode.DIMENSION ||
-                (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK)) &&
-            snapPreview != null) {
-            val p = screen(snapPreview!!)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.8f
-            paint.color = Color.rgb(65, 245, 205)
-            when (snapKind) {
-                "END", "NODE", "CEN", "GCEN" -> canvas.drawRect(p.x-9f,p.y-9f,p.x+9f,p.y+9f,paint)
-                "QUAD" -> {
-                    val glyph=Path().apply { moveTo(p.x,p.y-11f); lineTo(p.x+11f,p.y+11f); lineTo(p.x-11f,p.y+11f); close() }
-                    canvas.drawPath(glyph,paint)
-                }
-                "MID" -> {
-                    val glyph=Path().apply { moveTo(p.x,p.y-11f); lineTo(p.x+11f,p.y); lineTo(p.x,p.y+11f); lineTo(p.x-11f,p.y); close() }
-                    canvas.drawPath(glyph,paint)
-                }
-                "INT" -> {
-                    canvas.drawCircle(p.x,p.y,11f,paint)
-                    canvas.drawLine(p.x-15f,p.y-15f,p.x+15f,p.y+15f,paint)
-                    canvas.drawLine(p.x-15f,p.y+15f,p.x+15f,p.y-15f,paint)
-                }
-                else -> canvas.drawCircle(p.x,p.y,10f,paint)
-            }
-            paint.strokeWidth = 1.5f
-            canvas.drawLine(p.x-17f,p.y,p.x+17f,p.y,paint)
-            canvas.drawLine(p.x,p.y-17f,p.x,p.y+17f,paint)
-            paint.style = Paint.Style.FILL
-            val snapLabel = when(snapKind) {
-                "END" -> "Endpoint"; "NODE" -> "Node"; "MID" -> "Midpoint"; "INT" -> "Intersection"; "APPINT" -> "Apparent intersection"
-                "NEAR" -> "Nearest"; "PERP" -> "Perpendicular"; "EXT" -> "Extension"; "APPINT" -> "Apparent intersection"
-                "CEN" -> "Center"; "GCEN" -> "Geometric center"; "QUAD" -> "Quadrant"
-                "TAN" -> "Tangent"; "PAR" -> "Parallel"; else -> "Object snap"
-            }
-            drawMapLabel(canvas,snapLabel,p.x+13f,p.y-15f)
-        }
+        // Snap marker is intentionally drawn in the final overlay pass below,
+        // so survey points, CAD annotations, and the loupe cannot visually bury it.
         if (mode == Mode.PASTE && pasteAnchor != null) {
             val target = world(pointerX, pointerY)
             val anchor = pasteAnchor!!
@@ -4677,6 +4641,49 @@ class PlotView(context: Context) : View(context) {
 
         // Draw the live phone location above CAD entities and survey annotations.
         drawPhoneGpsMarker(canvas)
+        // Final object-snap overlay: its world coordinate is the exact resolved
+        // point on the source geometry, and the loupe uses this same screen point.
+        // Drawing it last keeps the marker visible on top of dense CAD/point layers.
+        if ((mode == Mode.POLYLINE || mode == Mode.DIMENSION) && snapPreview != null && !multiTouchGesture) {
+            val p = screen(snapPreview!!)
+            val d = resources.displayMetrics.density
+            val radius = dpLocal(12f)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(225, 8, 24, 35)
+            canvas.drawCircle(p.x, p.y, radius + dpLocal(4f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(2.4f)
+            paint.color = Color.rgb(55, 255, 190)
+            when (snapKind) {
+                "END", "NODE", "CEN", "GCEN" -> canvas.drawRect(p.x-radius, p.y-radius, p.x+radius, p.y+radius, paint)
+                "QUAD" -> {
+                    val glyph = Path().apply { moveTo(p.x,p.y-radius); lineTo(p.x+radius,p.y+radius); lineTo(p.x-radius,p.y+radius); close() }
+                    canvas.drawPath(glyph, paint)
+                }
+                "MID" -> {
+                    val glyph = Path().apply { moveTo(p.x,p.y-radius); lineTo(p.x+radius,p.y); lineTo(p.x,p.y+radius); lineTo(p.x-radius,p.y); close() }
+                    canvas.drawPath(glyph, paint)
+                }
+                "INT", "APPINT" -> {
+                    canvas.drawCircle(p.x,p.y,radius,paint)
+                    canvas.drawLine(p.x-radius*1.35f,p.y-radius*1.35f,p.x+radius*1.35f,p.y+radius*1.35f,paint)
+                    canvas.drawLine(p.x-radius*1.35f,p.y+radius*1.35f,p.x+radius*1.35f,p.y-radius*1.35f,paint)
+                }
+                else -> canvas.drawCircle(p.x,p.y,radius,paint)
+            }
+            paint.strokeWidth = dpLocal(1.7f)
+            canvas.drawLine(p.x-dpLocal(19f),p.y,p.x+dpLocal(19f),p.y,paint)
+            canvas.drawLine(p.x,p.y-dpLocal(19f),p.x,p.y+dpLocal(19f),paint)
+            paint.style = Paint.Style.FILL
+            val snapLabel = when (snapKind) {
+                "END" -> "Endpoint"; "NODE" -> "Node"; "MID" -> "Midpoint"
+                "INT" -> "Intersection"; "APPINT" -> "Apparent intersection"
+                "NEAR" -> "Nearest"; "PERP" -> "Perpendicular"; "EXT" -> "Extension"
+                "CEN" -> "Center"; "GCEN" -> "Geometric center"; "QUAD" -> "Quadrant"
+                "TAN" -> "Tangent"; "PAR" -> "Parallel"; else -> "Object snap"
+            }
+            drawMapLabel(canvas, snapLabel, p.x+dpLocal(16f), p.y-dpLocal(17f))
+        }
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
