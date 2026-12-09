@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# Rebuild latest isolated Persian text layout changes
+# Rebuild latest isolated Persian text layout and KATEB BIGFONT changes
 # CI builds the full app, including the v644-based Cruise Paweh drawing tabs.
 
 on:
