@@ -3213,15 +3213,12 @@ class PlotView(context: Context) : View(context) {
                 }
                 .build()
                 .also { polylineMagnifier = it }
-            // Center the loupe on the resolved snap itself whenever one exists.
-            // The crosshair drawn at that world coordinate is therefore the exact
-            // point that will be committed when the user releases the finger.
-            val snapFocus = snapPreview?.let { screen(it) }
-            val focusX = snapFocus?.x ?: sourceX
-            val focusY = snapFocus?.y ?: sourceY
+            // Keep the loupe anchored to the moving CAD cursor, never jump it
+            // onto a snapped entity. Snap glyphs are drawn by the sibling overlay,
+            // so they remain on the drawing and are not magnified inside the loupe.
             loupe.show(
-                focusX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat()),
-                focusY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
+                sourceX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat()),
+                sourceY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
             )
         }
     }
