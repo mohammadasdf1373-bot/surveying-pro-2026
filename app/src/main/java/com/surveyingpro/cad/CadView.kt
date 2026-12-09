@@ -6,8 +6,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -224,12 +222,13 @@ class CadView(context: Context) : View(context) {
             2, 5 -> Layout.Alignment.ALIGN_OPPOSITE
             else -> Layout.Alignment.ALIGN_NORMAL
         }
-        val layout = StaticLayout.Builder.obtain(content, 0, content.length, textPaint, boxWidthPx.toInt().coerceAtLeast(1))
-            .setAlignment(alignment)
-            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
-            .setIncludePad(false)
-            .setLineSpacing(0f, entity.textLineSpacingFactor.toFloat().coerceIn(0.5f, 4f))
-            .build()
+        val layout = PersianTextLayoutEngine.layout(
+            content,
+            textPaint,
+            boxWidthPx.toInt().coerceAtLeast(1),
+            alignment,
+            entity.textLineSpacingFactor.toFloat()
+        )
 
         val anchorX = entity.textAlignmentX ?: entity.xy[0]
         val anchorY = entity.textAlignmentY ?: entity.xy[1]
