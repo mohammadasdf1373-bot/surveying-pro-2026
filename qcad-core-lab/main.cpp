@@ -1,4 +1,4 @@
-#include <QCoreApplication>
+#include <QApplication>
 #include <QTextStream>
 #include <QVariantMap>
 #include <QString>
@@ -7,15 +7,24 @@
 #include "RMemoryStorage.h"
 #include "RSpatialIndexSimple.h"
 #include "RDxfImporter.h"
+#include "RSettings.h"
 #include "RS.h"
 
 int main(int argc, char** argv) {
-    QCoreApplication app(argc, argv);
+    // QCAD's importer accesses fonts through Qt GUI facilities even when
+    // no drawing widget is created. The offscreen platform keeps this probe
+    // headless while providing a valid QGuiApplication instance.
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("SurveyingPro"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("surveyingpro.local"));
+    QCoreApplication::setApplicationName(QStringLiteral("QCADCoreImportProbe"));
+    RSettings::setNoWrite(true);
+
     QTextStream out(stdout);
     QTextStream err(stderr);
 
     if (argc != 2) {
-        err << "usage: qcad_core_import_probe <drawing.dxf>\n";
+        err << "usage: qcad_core_import_probe <drawing.dxf>\\n";
         return 2;
     }
 
@@ -28,7 +37,7 @@ int main(int argc, char** argv) {
     RDxfImporter importer(document);
     const QString fileName = QString::fromLocal8Bit(argv[1]);
     if (!importer.importFile(fileName, QString(), QVariantMap())) {
-        err << "QCAD_RDxfImporter_failed: " << fileName << "\n";
+        err << "QCAD_RDxfImporter_failed: " << fileName << "\\n";
         return 3;
     }
 
@@ -37,19 +46,20 @@ int main(int argc, char** argv) {
     };
 
     out << "{"
-        << "\"ok\":true,"
-        << "\"engine\":\"QCAD_RDxfImporter\","
-        << "\"LINE\":" << count(RS::EntityLine) << ","
-        << "\"POLYLINE\":" << count(RS::EntityPolyline) << ","
-        << "\"CIRCLE\":" << count(RS::EntityCircle) << ","
-        << "\"ARC\":" << count(RS::EntityArc) << ","
-        << "\"SPLINE\":" << count(RS::EntitySpline) << ","
-        << "\"TEXT\":" << count(RS::EntityText) << ","
-        << "\"HATCH\":" << count(RS::EntityHatch) << ","
-        << "\"INSERT\":" << count(RS::EntityBlockRef) << ","
-        << "\"layers\":" << storage.queryAllLayers().size() << ","
-        << "\"blocks\":" << storage.queryAllBlocks().size()
+        << "\\"ok\\":true,"
+        << "\\"engine\\":\\"QCAD_RDxfImporter\\","
+        << "\\"LINE\\":" << count(RS::EntityLine) << ","
+        << "\\"POLYLINE\\":" << count(RS::EntityPolyline) << ","
+        << "\\"CIRCLE\\":" << count(RS::EntityCircle) << ","
+        << "\\"ARC\\":" << count(RS::EntityArc) << ","
+        << "\\"SPLINE\\":" << count(RS::EntitySpline) << ","
+        << "\\"TEXT\\":" << count(RS::EntityText) << ","
+        << "\\"HATCH\\":" << count(RS::EntityHatch) << ","
+        << "\\"INSERT\\":" << count(RS::EntityBlockRef) << ","
+        << "\\"layers\\":" << storage.queryAllLayers().size() << ","
+        << "\\"blocks\\":" << storage.queryAllBlocks().size()
         << "}" << Qt::endl;
 
+    RSettings::uninit();
     return 0;
 }
