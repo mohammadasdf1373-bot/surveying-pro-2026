@@ -53,11 +53,16 @@ object ShxFontRenderer {
         screenY: (Double) -> Float
     ): Boolean {
         val fontName = entity.textFontName.substringAfterLast('/').lowercase()
-        if (fontName !in setOf("naskh_h.shx", "naskh-h.shx", "naskh_h2.shx", "naskh-h2.shx")) return false
-        val font = synchronized(fonts) { fonts[fontName] ?: loadFont(context)?.also { fonts[fontName] = it } } ?: return false
+        val assetBase = when (fontName) {
+            "naskh_h.shx", "naskh-h.shx", "naskh_h2.shx", "naskh-h2.shx" -> "naskh_h"
+            "naskhec.shx", "naskh-c.shx", "naskhc.shx", "naskhn.shx" -> "naskhec"
+            "naskhd.shx", "naskh-d.shx" -> "naskhd"
+            else -> return false
+        }
+        val font = synchronized(fonts) { fonts[assetBase] ?: loadFont(context, assetBase)?.also { fonts[assetBase] = it } } ?: return false
         val raw = KatebTextCodec.legacyBytes(entity.textContent ?: return false)
         if (raw.isEmpty()) return false
-        val key = fontName + ":" + raw.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val key = assetBase + ":" + raw.joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val text = synchronized(rendered) { rendered[key] ?: renderText(font, raw).also { rendered[key] = it } }
         if (text.path.isEmpty()) return false
 
@@ -98,8 +103,8 @@ object ShxFontRenderer {
         return true
     }
 
-    private fun loadFont(context: Context): Font? = try {
-        val encoded = context.assets.open("naskh_h.shx.gz.b64").bufferedReader().use { it.readText().trim() }
+    private fun loadFont(context: Context, assetBase: String): Font? = try {
+        val encoded = context.assets.open("$assetBase.shx.gz.b64").bufferedReader().use { it.readText().trim() }
         val compressed = Base64.decode(encoded, Base64.DEFAULT)
         val bytes = GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
         parseFont(bytes)
