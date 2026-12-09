@@ -339,6 +339,7 @@ class MainActivity : Activity() {
         // CAD tools operate on the same production PlotView as survey tools.
         // There is deliberately no separate CAD demo canvas or duplicate document.
         category("فایل", Color.rgb(133, 91, 42), listOf(
+            "مدیریت فونت‌ها" to { startActivity(Intent(this, FontManagerActivity::class.java)) },
             "Paste" to { startPaste(false) },
             "Paste to Original Coordinates" to { startPaste(true) },
             "نمایش طول قطعات" to {
