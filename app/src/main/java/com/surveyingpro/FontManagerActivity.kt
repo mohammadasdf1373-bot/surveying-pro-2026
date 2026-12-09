@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.documentfile.provider.DocumentFile
 import java.util.concurrent.Executors
@@ -28,6 +29,9 @@ class FontManagerActivity : Activity() {
     private lateinit var fileList: TextView
     private lateinit var addButton: Button
     private lateinit var refreshButton: Button
+    private lateinit var progressBar: ProgressBar
+    private lateinit var progressStatus: TextView
+    @Volatile private var activityDestroyed = false
     private var fontDirectory: DocumentFile? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +74,20 @@ class FontManagerActivity : Activity() {
         refreshButton = makeButton("به‌روزرسانی فهرست فونت‌ها")
         refreshButton.setOnClickListener { refreshList() }
         root.addView(refreshButton, buttonParams())
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = android.view.View.GONE
+        }
+        root.addView(progressBar, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(8) })
+        progressStatus = TextView(this).apply {
+            text = "آماده"
+            textSize = 12f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        root.addView(progressStatus)
 
         root.addView(TextView(this).apply {
             text = "فونت‌های موجود"
@@ -177,11 +195,16 @@ class FontManagerActivity : Activity() {
         }
         val target = fontDirectory ?: return
         addButton.isEnabled = false
+        refreshButton.isEnabled = false
+        progressBar.visibility = android.view.View.VISIBLE
+        progressBar.max = uris.size.coerceAtLeast(1)
+        progressBar.progress = 0
+        progressStatus.text = "شروع انتقال ${uris.size} فایل..."
         io.execute {
             var copied = 0
             var ignored = 0
             val supported = setOf("shx", "ttf", "otf")
-            for (uri in uris) {
+            for ((index, uri) in uris.withIndex()) {
                 val name = displayName(uri)?.trim().orEmpty()
                 val ext = name.substringAfterLast('.', "").lowercase()
                 if (name.isBlank() || ext !in supported) {
@@ -232,9 +255,22 @@ class FontManagerActivity : Activity() {
                 } catch (_: Exception) {
                     ignored++
                 }
+                val done = index + 1
+                if (done % 5 == 0 || done == uris.size) {
+                    runOnUiThread {
+                        if (!activityDestroyed && !isFinishing) {
+                            progressBar.progress = done
+                            progressStatus.text = "انتقال: $done از ${uris.size} | موفق: $copied | ردشده: $ignored"
+                        }
+                    }
+                }
             }
             runOnUiThread {
+                if (activityDestroyed || isFinishing) return@runOnUiThread
+                progressBar.visibility = android.view.View.GONE
                 addButton.isEnabled = true
+                refreshButton.isEnabled = true
+                progressStatus.text = "انتقال تمام شد: $copied فونت کپی شد."
                 Toast.makeText(this, "$copied فونت اضافه شد؛ $ignored فایل رد شد یا کپی نشد.", Toast.LENGTH_LONG).show()
                 refreshList()
             }
@@ -251,6 +287,7 @@ class FontManagerActivity : Activity() {
         return uri.lastPathSegment?.substringAfterLast('/')
     }
 
+    /** Enumerate SAF children on the worker thread; never build a 3,000-line TextView. */
     private fun refreshList() {
         val dir = fontDirectory
         if (dir == null || !dir.exists()) {
@@ -260,20 +297,40 @@ class FontManagerActivity : Activity() {
             refreshButton.isEnabled = false
             return
         }
-        addButton.isEnabled = true
-        refreshButton.isEnabled = true
-        val files = runCatching {
-            dir.listFiles().filter { it.isFile && it.name?.substringAfterLast('.', "")?.lowercase() in setOf("shx", "ttf", "otf") }
-                .sortedBy { it.name?.lowercase() }
-        }.getOrDefault(emptyList())
-        info.text = "پوشه فعال: SurveyingPro/Fonts\nتعداد فونت‌ها: ${files.size}"
-        fileList.text = if (files.isEmpty()) "پوشه ساخته شد؛ هنوز فونتی اضافه نکرده‌ای." else files.joinToString("\n") { "• ${it.name ?: "بدون نام"}" }
+        refreshButton.isEnabled = false
+        progressStatus.text = "در حال خواندن فهرست فونت‌ها در پس‌زمینه..."
+        io.execute {
+            val names = runCatching {
+                dir.listFiles()
+                    .asSequence()
+                    .filter { it.isFile }
+                    .mapNotNull { it.name }
+                    .filter { it.substringAfterLast('.', "").lowercase() in setOf("shx", "ttf", "otf") }
+                    .sortedBy { it.lowercase() }
+                    .toList()
+            }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (activityDestroyed || isFinishing) return@runOnUiThread
+                info.text = "پوشه فعال: SurveyingPro/Fonts\nتعداد فونت‌ها: ${names.size}"
+                fileList.text = if (names.isEmpty()) {
+                    "پوشه ساخته شد؛ هنوز فونتی اضافه نکرده‌ای."
+                } else {
+                    val limit = 60
+                    names.take(limit).joinToString("\n") { "• $it" } +
+                        if (names.size > limit) "\n\n... و ${names.size - limit} فونت دیگر. برای جلوگیری از کندی فقط ۶۰ مورد اول نمایش داده می‌شود." else ""
+                }
+                addButton.isEnabled = true
+                refreshButton.isEnabled = true
+                progressStatus.text = "فهرست به‌روز است."
+            }
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        activityDestroyed = true
+        io.shutdownNow()
         super.onDestroy()
-        io.shutdown()
     }
 }
