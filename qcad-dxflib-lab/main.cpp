@@ -23,29 +23,29 @@ struct Counts : public DL_CreationAdapter {
 
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::cerr << "usage: qcad_dxf_probe <file.dxf>\\n";
+        std::cerr << "usage: qcad_dxf_probe <file.dxf>\n";
         return 2;
     }
     std::ifstream input(argv[1], std::ios::in | std::ios::binary);
     if (!input) {
-        std::cerr << "cannot_open_input\\n";
+        std::cerr << "cannot_open_input\n";
         return 3;
     }
     DL_Dxf parser;
     Counts counts;
     const bool ok = parser.in(input, &counts);
-    std::cout << "{\\"ok\\":" << (ok ? "true" : "false")
-              << ",\\"LINE\\":" << counts.line
-              << ",\\"POLYLINE\\":" << counts.polyline
-              << ",\\"VERTEX\\":" << counts.vertex
-              << ",\\"ARC\\":" << counts.arc
-              << ",\\"CIRCLE\\":" << counts.circle
-              << ",\\"ELLIPSE\\":" << counts.ellipse
-              << ",\\"SPLINE\\":" << counts.spline
-              << ",\\"INSERT\\":" << counts.insert
-              << ",\\"TEXT\\":" << counts.text
-              << ",\\"MTEXT\\":" << counts.mtext
-              << ",\\"HATCH\\":" << counts.hatch
-              << ",\\"POINT\\":" << counts.point << "}\\n";
+    std::cout << "{\"ok\":" << (ok ? "true" : "false")
+              << ",\"LINE\":" << counts.line
+              << ",\"POLYLINE\":" << counts.polyline
+              << ",\"VERTEX\":" << counts.vertex
+              << ",\"ARC\":" << counts.arc
+              << ",\"CIRCLE\":" << counts.circle
+              << ",\"ELLIPSE\":" << counts.ellipse
+              << ",\"SPLINE\":" << counts.spline
+              << ",\"INSERT\":" << counts.insert
+              << ",\"TEXT\":" << counts.text
+              << ",\"MTEXT\":" << counts.mtext
+              << ",\"HATCH\":" << counts.hatch
+              << ",\"POINT\":" << counts.point << "}\n";
     return ok ? 0 : 4;
 }
