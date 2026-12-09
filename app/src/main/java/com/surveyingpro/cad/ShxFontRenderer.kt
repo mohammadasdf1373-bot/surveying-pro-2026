@@ -50,7 +50,7 @@ object ShxFontRenderer {
     }
 
     private fun normalizeFontName(value: String): String =
-        value.trim().replace('\\\\', '/').substringAfterLast('/').lowercase()
+        value.trim().replace('\\', '/').substringAfterLast('/').lowercase()
     private val rendered = object : LinkedHashMap<String, Rendered>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Rendered>?): Boolean = size > 768
     }
