@@ -17,6 +17,7 @@ android {
         externalNativeBuild {
             cmake { cppFlags += listOf("-std=c++11", "-fexceptions", "-frtti") }
         }
+        ndkVersion = "27.2.12479018"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
