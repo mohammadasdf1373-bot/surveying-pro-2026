@@ -1,5 +1,7 @@
 package com.surveyingpro.cad
 
+import java.nio.charset.Charset
+
 /**
  * Exact byte-for-byte port of the character shaping routine in KATEB1.LSP
  * (function taviz). It is intentionally opt-in: imported DXF text that already
@@ -63,7 +65,7 @@ object KatebTextCodec {
 
     /** Re-encodes text read with Windows-1256 to the original DXF glyph bytes. */
     fun legacyBytes(text: String): ByteArray = try {
-        text.toByteArray(Charsets.forName("windows-1256"))
+        text.toByteArray(Charset.forName("windows-1256"))
     } catch (_: Exception) {
         text.map { (it.code and 0xFF).toByte() }.toByteArray()
     }
