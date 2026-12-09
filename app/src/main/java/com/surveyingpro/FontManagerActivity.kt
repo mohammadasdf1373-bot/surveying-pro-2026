@@ -1,0 +1,234 @@
+package com.surveyingpro
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.documentfile.provider.DocumentFile
+import java.util.concurrent.Executors
+
+/** SAF-based manager for the user's persistent SurveyingPro/Fonts directory. */
+class FontManagerActivity : Activity() {
+    companion object {
+        private const val PICK_PARENT_FOLDER = 7401
+        private const val PICK_FONT_FILES = 7402
+        private const val PREFS = "surveying_pro_font_manager"
+        private const val KEY_FONT_DIR_URI = "font_directory_uri"
+    }
+
+    private val io = Executors.newSingleThreadExecutor()
+    private lateinit var info: TextView
+    private lateinit var fileList: TextView
+    private lateinit var addButton: Button
+    private lateinit var refreshButton
+    private var fontDirectory: DocumentFile? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        buildUi()
+        restoreDirectory()
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setBackgroundColor(Color.rgb(12, 20, 33))
+        }
+        root.addView(TextView(this).apply {
+            text = "مدیریت فونت‌های Surveying Pro"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(16))
+        })
+
+        info = TextView(this).apply {
+            text = "هنوز پوشه فونت‌ها انتخاب نشده است."
+            textSize = 14f
+            setTextColor(Color.rgb(190, 220, 235))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(Color.rgb(25, 39, 57))
+        }
+        root.addView(info, LinearLayout.LayoutParams(-1, -2))
+
+        val chooseButton = makeButton("ساخت پوشه SurveyingPro/Fonts")
+        chooseButton.setOnClickListener { chooseParentFolder() }
+        root.addView(chooseButton, buttonParams())
+
+        addButton = makeButton("افزودن فونت از گوشی")
+        addButton.setOnClickListener { chooseFontFiles() }
+        root.addView(addButton, buttonParams())
+
+        refreshButton = makeButton("به‌روزرسانی فهرست فونت‌ها")
+        refreshButton.setOnClickListener { refreshList() }
+        root.addView(refreshButton, buttonParams())
+
+        root.addView(TextView(this).apply {
+            text = "فونت‌های موجود"
+            textSize = 16f
+            setTextColor(Color.rgb(0, 210, 190))
+            setPadding(0, dp(18), 0, dp(8))
+        })
+        fileList = TextView(this).apply {
+            text = "برای شروع، پوشه فونت‌ها را بساز."
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(Color.rgb(20, 31, 47))
+        }
+        root.addView(ScrollView(this).apply { addView(fileList) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(TextView(this).apply {
+            text = "فرمت‌های قابل افزودن: SHX، TTF و OTF. دسترسی پوشه پس از بستن برنامه و راه‌اندازی دوباره نیز حفظ می‌شود."
+            textSize = 12f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(12), 0, 0)
+        })
+        setContentView(root)
+    }
+
+    private fun makeButton(label: String) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 14f
+        setTextColor(Color.WHITE)
+        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(31, 105, 135))
+    }
+
+    private fun buttonParams() = LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) }
+
+    private fun chooseParentFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, PICK_PARENT_FOLDER)
+    }
+
+    private fun chooseFontFiles() {
+        if (fontDirectory == null) {
+            Toast.makeText(this, "ابتدا پوشه فونت‌ها را بساز.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "font/ttf", "font/otf"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivityForResult(intent, PICK_FONT_FILES)
+    }
+
+    @Deprecated("Deprecated in Android API; retained for minSdk 23 compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        when (requestCode) {
+            PICK_PARENT_FOLDER -> {
+                val treeUri = data.data ?: return
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                try {
+                    contentResolver.takePersistableUriPermission(treeUri, flags)
+                } catch (_: SecurityException) {
+                    Toast.makeText(this, "دسترسی پایدار به پوشه داده نشد؛ دوباره انتخاب کن.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                val parent = DocumentFile.fromTreeUri(this, treeUri) ?: return
+                val appFolder = parent.findFile("SurveyingPro")?.takeIf { it.isDirectory } ?: parent.createDirectory("SurveyingPro")
+                val fonts = appFolder?.findFile("Fonts")?.takeIf { it.isDirectory } ?: appFolder?.createDirectory("Fonts")
+                if (fonts == null) {
+                    Toast.makeText(this, "ساخت پوشه ممکن نشد. یک پوشه دیگر مثل Documents انتخاب کن.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                fontDirectory = fonts
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_FONT_DIR_URI, fonts.uri.toString()).apply()
+                refreshList()
+            }
+            PICK_FONT_FILES -> {
+                val selected = mutableListOf<android.net.Uri>()
+                data.data?.let { selected.add(it) }
+                data.clipData?.let { clip -> for (i in 0 until clip.itemCount) selected.add(clip.getItemAt(i).uri) }
+                copySelectedFonts(selected.distinct())
+            }
+        }
+    }
+
+    private fun restoreDirectory() {
+        val value = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_FONT_DIR_URI, null) ?: return
+        val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return
+        fontDirectory = DocumentFile.fromTreeUri(this, uri) ?: DocumentFile.fromSingleUri(this, uri)
+        refreshList()
+    }
+
+    private fun copySelectedFonts(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        val target = fontDirectory ?: return
+        addButton.isEnabled = false
+        io.execute {
+            var copied = 0
+            var ignored = 0
+            for (uri in uris) {
+                val name = displayName(uri) ?: continue
+                val ext = name.substringAfterLast('.', "").lowercase()
+                if (ext !in setOf("shx", "ttf", "otf")) { ignored++; continue }
+                try {
+                    target.findFile(name)?.delete()
+                    val mime = when (ext) { "ttf" -> "font/ttf"; "otf" -> "font/otf"; else -> "application/octet-stream" }
+                    val outFile = target.createFile(mime, name) ?: continue
+                    val input = contentResolver.openInputStream(uri) ?: continue
+                    val output = contentResolver.openOutputStream(outFile.uri, "w") ?: continue
+                    input.use { src -> output.use { dst -> src.copyTo(dst, 32 * 1024) } }
+                    copied++
+                } catch (_: Exception) { ignored++ }
+            }
+            runOnUiThread {
+                addButton.isEnabled = true
+                Toast.makeText(this, "$copied فونت اضافه شد؛ $ignored فایل رد شد.", Toast.LENGTH_LONG).show()
+                refreshList()
+            }
+        }
+    }
+
+    private fun displayName(uri: android.net.Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) return cursor.getString(index)
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    private fun refreshList() {
+        val dir = fontDirectory
+        if (dir == null || !dir.exists()) {
+            info.text = "پوشه فونت‌ها انتخاب نشده یا دسترسی آن از بین رفته است."
+            fileList.text = "هنوز فایلی وجود ندارد."
+            addButton.isEnabled = false
+            refreshButton.isEnabled = false
+            return
+        }
+        addButton.isEnabled = true
+        refreshButton.isEnabled = true
+        val files = runCatching {
+            dir.listFiles().filter { it.isFile && it.name?.substringAfterLast('.', "")?.lowercase() in setOf("shx", "ttf", "otf") }
+                .sortedBy { it.name?.lowercase() }
+        }.getOrDefault(emptyList())
+        info.text = "پوشه فعال: SurveyingPro/Fonts\nتعداد فونت‌ها: ${files.size}"
+        fileList.text = if (files.isEmpty()) "پوشه ساخته شد؛ هنوز فونتی اضافه نکرده‌ای." else files.joinToString("\n") { "• ${it.name ?: "بدون نام"}" }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        super.onDestroy()
+        io.shutdown()
+    }
+}
