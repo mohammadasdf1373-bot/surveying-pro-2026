@@ -1,0 +1,55 @@
+#include <QCoreApplication>
+#include <QTextStream>
+#include <QVariantMap>
+#include <QString>
+
+#include "RDocument.h"
+#include "RMemoryStorage.h"
+#include "RSpatialIndexSimple.h"
+#include "RDxfImporter.h"
+#include "RS.h"
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    QTextStream out(stdout);
+    QTextStream err(stderr);
+
+    if (argc != 2) {
+        err << "usage: qcad_core_import_probe <drawing.dxf>\\n";
+        return 2;
+    }
+
+    RMemoryStorage storage;
+    RSpatialIndexSimple spatialIndex;
+    RDocument document(storage, spatialIndex);
+
+    // This is QCAD's own importer. It creates QCAD REntity objects and
+    // stores them in QCAD's RDocument/RMemoryStorage model.
+    RDxfImporter importer(document);
+    const QString fileName = QString::fromLocal8Bit(argv[1]);
+    if (!importer.importFile(fileName, QString(), QVariantMap())) {
+        err << "QCAD_RDxfImporter_failed: " << fileName << "\\n";
+        return 3;
+    }
+
+    const auto count = [&storage](RS::EntityType type) -> int {
+        return storage.queryAllEntities(false, true, type).size();
+    };
+
+    out << "{"
+        << "\"ok\":true,"
+        << "\"engine\":\"QCAD_RDxfImporter\","
+        << "\"LINE\":" << count(RS::EntityLine) << ","
+        << "\"POLYLINE\":" << count(RS::EntityPolyline) << ","
+        << "\"CIRCLE\":" << count(RS::EntityCircle) << ","
+        << "\"ARC\":" << count(RS::EntityArc) << ","
+        << "\"SPLINE\":" << count(RS::EntitySpline) << ","
+        << "\"TEXT\":" << count(RS::EntityText) << ","
+        << "\"HATCH\":" << count(RS::EntityHatch) << ","
+        << "\"INSERT\":" << count(RS::EntityBlockRef) << ","
+        << "\"layers\":" << storage.queryAllLayers().size() << ","
+        << "\"blocks\":" << storage.queryAllBlocks().size()
+        << "}" << Qt::endl;
+
+    return 0;
+}
