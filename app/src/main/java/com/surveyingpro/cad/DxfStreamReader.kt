@@ -223,10 +223,13 @@ object DxfStreamReader {
                 val style = textStyles[styleName.lowercase()] ?: DxfTextStyle()
                 val rawHeight = number(40) ?: 0.0
                 val effectiveHeight = if (rawHeight > 0.0) rawHeight else style.fixedHeight.takeIf { it > 0.0 } ?: 1.0
-                val entityWidthFactor = if (type == "MTEXT") 1.0 else
+                val entityWidthFactor = if (type == "MTEXT") style.widthFactor else
                     (number(41) ?: 1.0).coerceAtLeast(0.01) * style.widthFactor
-                val horizontal = number(72)?.toInt() ?: 0
-                val vertical = number(73)?.toInt() ?: 0
+                val mtextAttachment = number(71)?.toInt() ?: 1
+                val horizontal = if (type == "MTEXT") ((mtextAttachment - 1).coerceIn(0, 8) % 3) else number(72)?.toInt() ?: 0
+                val vertical = if (type == "MTEXT") {
+                    when ((mtextAttachment - 1).coerceIn(0, 8) / 3) { 0 -> 3; 1 -> 2; else -> 1 }
+                } else number(73)?.toInt() ?: 0
                 val alignX = if (type == "TEXT" && (horizontal != 0 || vertical != 0)) number(11) else null
                 val alignY = if (alignX != null) number(21) else null
                 return CadEntity(
