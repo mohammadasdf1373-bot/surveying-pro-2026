@@ -1,0 +1,38 @@
+name: QCAD real core DXF importer proof
+on:
+  push:
+    branches: [qcad-real-core-android]
+    paths:
+      - "qcad-core-lab/**"
+      - "third_party/qcad"
+      - ".github/workflows/qcad-core-importer.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qcad-core-import:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout pinned QCAD source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Qt 6 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ zlib1g-dev \
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
+            qt6-svg-dev libqt6opengl6-dev
+      - name: Configure against upstream QCAD CMake modules
+        run: cmake -S qcad-core-lab -B build-qcad-core -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Compile QCAD core, entity, operations and DXF importer
+        run: cmake --build build-qcad-core --target qcad_core_import_probe --parallel 2
+      - name: Import fixture using QCAD RDxfImporter
+        run: |
+          ./build-qcad-core/qcad_core_import_probe qcad-dxflib-lab/fixtures/smoke.dxf | tee qcad-core-result.json
+          grep -q '"ok":true' qcad-core-result.json
+          grep -q '"engine":"QCAD_RDxfImporter"' qcad-core-result.json
+          grep -q '"LINE":1' qcad-core-result.json
+          grep -q '"POLYLINE":1' qcad-core-result.json
+          grep -q '"CIRCLE":1' qcad-core-result.json
+          grep -q '"TEXT":1' qcad-core-result.json
