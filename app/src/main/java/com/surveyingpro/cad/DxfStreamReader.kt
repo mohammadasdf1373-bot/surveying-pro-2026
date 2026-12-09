@@ -34,15 +34,29 @@ object DxfStreamReader {
     )
 
     fun read(input: InputStream, onEntity: (CadEntity) -> Unit, onProgress: (Long) -> Unit = {}): DxfReadSummary {
-        // DXF text encoding is declared in $DWGCODEPAGE. Preserve the original
-        // legacy bytes (notably ANSI_1256) so SHX glyph IDs are not corrupted.
+        // Honor the code page declared in the DXF header (ANSI_1256 for this survey drawing).
+        // The stream is reset after inspecting the header, so geometry and entity parsing remain streaming.
         val source = BufferedInputStream(input)
         source.mark(128 * 1024)
         val headerBytes = ByteArray(128 * 1024)
         val headerLength = source.read(headerBytes).coerceAtLeast(0)
         source.reset()
         val headerText = String(headerBytes, 0, headerLength, Charsets.ISO_8859_1)
-        val declaredCodePage = Regex("""${'
+        val marker = headerText.indexOf("DWGCODEPAGE", ignoreCase = true)
+        val declaredCodePage = if (marker >= 0) {
+            Regex("ANSI_[0-9]+|UTF-8", RegexOption.IGNORE_CASE)
+                .find(headerText.substring(marker + "DWGCODEPAGE".length))?.value?.uppercase().orEmpty()
+        } else ""
+        val dxfCharset = when (declaredCodePage) {
+            "ANSI_1256" -> Charset.forName("windows-1256")
+            "ANSI_1252" -> Charset.forName("windows-1252")
+            "ANSI_1251" -> Charset.forName("windows-1251")
+            "ANSI_1254" -> Charset.forName("windows-1254")
+            "ANSI_932" -> Charset.forName("windows-932")
+            "UTF-8" -> Charsets.UTF_8
+            else -> Charsets.UTF_8
+        }
+        val reader = BufferedReader(InputStreamReader(source, dxfCharset), 64 * 1024)
         var entityType = ""
         val fields = ArrayList<Pair<Int, String>>(32)
         // O(1) access to the first occurrence of common DXF group codes.
