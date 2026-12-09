@@ -196,30 +196,50 @@ class CadView(context: Context) : View(context) {
         val content = raw.replace("\\P", "\n").replace("\\~", " ")
         if (content.isBlank()) return
 
-        val pixelHeight = (entity.textHeight * scale).toFloat().coerceIn(2f, 512f)
+        // Text stays in drawing units and naturally scales with the CAD viewport.
+        val pixelHeight = (entity.textHeight * scale).toFloat()
+        if (!pixelHeight.isFinite() || pixelHeight < 0.25f) return
+        val safeHeight = pixelHeight.coerceAtMost(4096f)
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = entity.colorArgb ?: Color.rgb(220, 225, 230)
             style = Paint.Style.FILL
-            textSize = pixelHeight
-            textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.1f, 10f)
+            textSize = safeHeight
+            textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.05f, 20f)
+            if (entity.textObliqueDegrees.isFinite()) {
+                textSkewX = -kotlin.math.tan(Math.toRadians(entity.textObliqueDegrees).toDouble()).toFloat()
+            }
         }
-        val measured = textPaint.measureText(content).coerceAtLeast(pixelHeight)
-        val layoutWidth = kotlin.math.ceil(measured + pixelHeight * 2f).toInt().coerceIn(1, 8192)
+
+        val measured = textPaint.measureText(content).coerceAtLeast(safeHeight * 0.1f)
+        val boxWidthPx = if (entity.textBoxWidth > 0.0 && entity.textBoxWidth.isFinite()) {
+            (entity.textBoxWidth * scale).toFloat().coerceIn(1f, 16384f)
+        } else {
+            (measured + safeHeight).coerceIn(1f, 16384f)
+        }
         val alignment = when (entity.textHorizontalAlignment) {
-            1 -> Layout.Alignment.ALIGN_CENTER
-            2 -> Layout.Alignment.ALIGN_OPPOSITE
+            1, 4 -> Layout.Alignment.ALIGN_CENTER
+            2, 5 -> Layout.Alignment.ALIGN_OPPOSITE
             else -> Layout.Alignment.ALIGN_NORMAL
         }
-        val layout = StaticLayout.Builder.obtain(content, 0, content.length, textPaint, layoutWidth)
+        val layout = StaticLayout.Builder.obtain(content, 0, content.length, textPaint, boxWidthPx.toInt().coerceAtLeast(1))
             .setAlignment(alignment)
             .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
             .setIncludePad(false)
+            .setLineSpacing(0f, entity.textLineSpacingFactor.toFloat().coerceIn(0.5f, 4f))
             .build()
 
+        val anchorX = entity.textAlignmentX ?: entity.xy[0]
+        val anchorY = entity.textAlignmentY ?: entity.xy[1]
         canvas.save()
-        canvas.translate(worldToScreenX(entity.xy[0]), worldToScreenY(entity.xy[1]))
+        canvas.translate(worldToScreenX(anchorX), worldToScreenY(anchorY))
         canvas.rotate(-entity.textRotationDegrees.toFloat())
-        canvas.translate(0f, -pixelHeight)
+        val verticalOffset = when (entity.textVerticalAlignment) {
+            1 -> -layout.height.toFloat()
+            2 -> -layout.height / 2f
+            3 -> 0f
+            else -> -safeHeight
+        }
+        canvas.translate(0f, verticalOffset)
         layout.draw(canvas)
         canvas.restore()
     }
