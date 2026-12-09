@@ -20,14 +20,14 @@ class FontManagerActivity : Activity() {
         private const val PICK_PARENT_FOLDER = 7401
         private const val PICK_FONT_FILES = 7402
         private const val PREFS = "surveying_pro_font_manager"
-        private const val KEY_FONT_DIR_URI = "font_directory_uri"
+        private const val KEY_TREE_URI = "font_tree_uri"
     }
 
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var info: TextView
     private lateinit var fileList: TextView
     private lateinit var addButton: Button
-    private lateinit var refreshButton
+    private lateinit var refreshButton: Button
     private var fontDirectory: DocumentFile? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -148,7 +148,7 @@ class FontManagerActivity : Activity() {
                     return
                 }
                 fontDirectory = fonts
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_FONT_DIR_URI, fonts.uri.toString()).apply()
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_TREE_URI, treeUri.toString()).apply()
                 refreshList()
             }
             PICK_FONT_FILES -> {
@@ -161,9 +161,11 @@ class FontManagerActivity : Activity() {
     }
 
     private fun restoreDirectory() {
-        val value = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_FONT_DIR_URI, null) ?: return
-        val uri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return
-        fontDirectory = DocumentFile.fromTreeUri(this, uri) ?: DocumentFile.fromSingleUri(this, uri)
+        val value = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_TREE_URI, null) ?: return
+        val treeUri = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return
+        val parent = DocumentFile.fromTreeUri(this, treeUri) ?: return
+        val appFolder = parent.findFile("SurveyingPro") ?: return
+        fontDirectory = appFolder.findFile("Fonts")
         refreshList()
     }
 
