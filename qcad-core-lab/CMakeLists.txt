@@ -15,6 +15,10 @@ endif()
 set(BUILD_QT6 ON CACHE BOOL "Build QCAD against Qt 6" FORCE)
 include("${QCAD_SOURCE_DIR}/CMakeInclude.txt")
 
+# Make Qt imported targets visible to the top-level probe target as well as
+# to the upstream QCAD subdirectories.
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Concurrent Gui Network OpenGL Sql Svg Xml PrintSupport Qml)
+
 # These are QCAD's own upstream CMake targets. No local DXF parser or
 # replacement entity model is compiled in this proof.
 add_subdirectory("${QCAD_SOURCE_DIR}/src/3rdparty/opennurbs"
