@@ -315,6 +315,7 @@ class MainActivity : Activity() {
 
         category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
             "ورود فایل DXF" to { openDxf() },
+            "آزمایش DXF جدید (dxflib)" to { startActivity(Intent(this, DxflibTestActivity::class.java)) },
             "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
             "نمایش کامل نقشه" to {
                 plot.fitToDataPublic()
