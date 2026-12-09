@@ -692,7 +692,7 @@ class MainActivity : Activity() {
         persistAlignmentGroup()
         val lineCount = selection.lineIndices.size + if (selection.includesActiveLine) 1 else 0
         val cadCount = selection.cadEntityIndices.size
-        val options = arrayOf("حذف", "کپی", "تغییر رنگ", "انتقال گروه (Move)")
+        val options = arrayOf("حذف", "کپی", "تغییر رنگ", "انتقال گروه (Move)", "گروه جهت ALIGN")
         android.app.AlertDialog.Builder(this)
             .setTitle("گروه انتخاب شد: " + selection.pointIndices.size + " نقطه، " + lineCount + " خط و " + cadCount + " عارضه CAD")
             .setItems(options) { _, which ->
@@ -704,6 +704,7 @@ class MainActivity : Activity() {
                     }
                     2 -> chooseGroupColor()
                     3 -> startMoveSelectedGroup()
+                    4 -> alignSelectedGroup()
                 }
             }
             .setNegativeButton("انصراف", null).show()
