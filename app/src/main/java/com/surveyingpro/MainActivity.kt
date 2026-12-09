@@ -5221,17 +5221,30 @@ class PlotView(context: Context) : View(context) {
                 }?.let { addCandidate(it, "APPINT") }
         }
 
-        // At equal cursor distance prefer exact topology snaps over projected snaps.
-        val snapPriority = mapOf("END" to 0, "NODE" to 1, "INT" to 2, "MID" to 3,
-            "CEN" to 4, "QUAD" to 5, "GCEN" to 6, "APPINT" to 7, "PERP" to 8, "TAN" to 9,
-            "EXT" to 10, "PAR" to 11, "NEAR" to 12)
-        val best = candidates.asSequence().mapNotNull { candidate ->
+        // Resolve true Object Snap points before the generic NEAREST projection.
+        // Previously NEAR was added for every segment and could win merely because
+        // the cursor was a few pixels off the segment, hiding MID/END/INT glyphs.
+        val snapPriority = mapOf(
+            "END" to 0, "NODE" to 1, "INT" to 2, "MID" to 3,
+            "CEN" to 4, "QUAD" to 5, "GCEN" to 6, "APPINT" to 7,
+            "PERP" to 8, "TAN" to 9, "EXT" to 10, "PAR" to 11
+        )
+        val resolved = candidates.mapNotNull { candidate ->
             val p = screen(candidate.vertex)
             val distance = hypot(p.x - x, p.y - y)
             if (distance <= dpLocal(42f)) Triple(candidate.vertex, distance, candidate.kind) else null
-        }.minByOrNull { candidate ->
-            candidate.second + (snapPriority[candidate.third] ?: 99) * 0.0001
         }
+        // Exact/topological modes get first refusal inside a tighter acquisition
+        // aperture. NEAR is only a fallback when no actual object snap is close.
+        val exactSnap = resolved.asSequence()
+            .filter { it.third != "NEAR" && it.second <= dpLocal(22f) }
+            .minWithOrNull(compareBy<Triple<Vertex, Double, String>>(
+                { snapPriority[it.third] ?: 99 }, { it.second }
+            ))
+        val nearestFallback = resolved.asSequence()
+            .filter { it.third == "NEAR" }
+            .minByOrNull { it.second }
+        val best = exactSnap ?: nearestFallback ?: resolved.minByOrNull { it.second }
         snapKind = best?.third ?: ""
         return best?.first
     }
