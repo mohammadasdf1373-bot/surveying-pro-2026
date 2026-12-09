@@ -710,4 +710,3 @@ object DxfStreamReader {
 
     private const val DEFAULT_COLOR = 0xFFE0E5EA.toInt()
 }
-}
