@@ -5238,9 +5238,10 @@ class PlotView(context: Context) : View(context) {
         // aperture. NEAR is only a fallback when no actual object snap is close.
         val exactSnap = resolved.asSequence()
             .filter { it.third != "NEAR" && it.second <= dpLocal(22f) }
-            .minWithOrNull(compareBy<Triple<Vertex, Double, String>>(
+            .sortedWith(compareBy<Triple<Vertex, Double, String>>(
                 { snapPriority[it.third] ?: 99 }, { it.second }
             ))
+            .firstOrNull()
         val nearestFallback = resolved.asSequence()
             .filter { it.third == "NEAR" }
             .minByOrNull { it.second }
