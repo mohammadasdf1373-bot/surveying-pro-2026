@@ -297,6 +297,48 @@ class MainActivity : Activity() {
             })
         }
 
+        category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
+            "ورود فایل DXF" to { openDxf() },
+            "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
+            "نمایش کامل نقشه" to {
+                plot.fitToDataPublic()
+                status.text = "نمای کامل نقشه مشترک نمایش داده شد."
+            }
+        ))
+        category("ALIGN", Color.rgb(116, 83, 150), listOf(
+            "انتخاب گروه با کادر" to {
+                plot.mode = PlotView.Mode.SELECT_GROUP
+                status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+            },
+            "اجرای ALIGN" to { alignSelectedGroup() },
+            "لغو انتخاب گروه" to {
+                alignmentGroupIndices.clear()
+                alignmentGroupLineIndices.clear()
+                alignmentGroupIncludesActiveLine = false
+                persistAlignmentGroup()
+                status.text = "گروه ALIGN لغو شد؛ مختصات هیچ عارضه‌ای تغییر نکرد."
+            }
+        ))
+
+        // CAD tools operate on the same production PlotView as survey tools.
+        // There is deliberately no separate CAD demo canvas or duplicate document.
+        category("فایل", Color.rgb(133, 91, 42), listOf(
+            "Paste" to { startPaste(false) },
+            "Paste to Original Coordinates" to { startPaste(true) },
+            "نمایش طول قطعات" to {
+                plot.showSegmentLengths = !plot.showSegmentLengths
+                plot.invalidate()
+                status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+            },
+            "باز کردن GSI" to { openGsi() },
+            "ورود DXF" to { openDxf() },
+            "خروجی DXF" to { requestDxf() },
+            "خروجی CSV" to { requestCsv() },
+            "نقشه جدید" to { newDrawing() },
+            "مدیریت نقشه‌ها" to { showDrawingManager() },
+            "فعال‌سازی GPS گوشی" to { openGpsMap() },
+            "غیرفعال‌سازی GPS گوشی" to { stopGpsTracking() }
+        ))
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
                 coordinatePanel.visibility = View.VISIBLE
@@ -348,16 +390,6 @@ class MainActivity : Activity() {
                 status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
             }
         ))
-        category("اندازه", Color.rgb(83, 117, 151), listOf(
-            "Dimension" to {
-                plot.mode = PlotView.Mode.DIMENSION
-                status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
-            },
-            "پاک‌کردن ابعاد" to {
-                plot.clearDimensions()
-                status.text = "ابعاد ترسیمی پاک شدند."
-            }
-        ))
         category("لایه‌ها", Color.rgb(82, 104, 126), listOf(
             "مدیریت لایه‌ها" to { showCadLayers() }
         ))
@@ -369,63 +401,6 @@ class MainActivity : Activity() {
         category("توتال", Color.rgb(26, 130, 102), listOf(
             "اتصال توتال‌استیشن" to { connectUsb() },
             "قطع اتصال" to { disconnectUsb() }
-        ))
-        category("فایل", Color.rgb(133, 91, 42), listOf(
-            "Copy گروه" to { copyDrawingSelection() },
-            "Move گروه" to { startMoveSelectedGroup() },
-            "Paste" to { startPaste(false) },
-            "Paste to Original Coordinates" to { startPaste(true) },
-            "نمایش طول قطعات" to {
-                plot.showSegmentLengths = !plot.showSegmentLengths
-                plot.invalidate()
-                status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
-            },
-            "باز کردن GSI" to { openGsi() },
-            "ورود DXF" to { openDxf() },
-            "خروجی DXF" to { requestDxf() },
-            "خروجی CSV" to { requestCsv() },
-            "نقشه جدید" to { newDrawing() },
-            "مدیریت نقشه‌ها" to { showDrawingManager() },
-            "فعال‌سازی GPS گوشی" to { openGpsMap() },
-            "غیرفعال‌سازی GPS گوشی" to { stopGpsTracking() }
-        ))
-        category("ALIGN", Color.rgb(116, 83, 150), listOf(
-            "ساخت گروه برداشت" to { selectAlignmentGroup() },
-            "انتخاب گروه با کادر" to {
-                plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
-            },
-            "تغییر رنگ" to {
-                plot.mode = PlotView.Mode.COLOR_SELECT
-                status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
-            },
-            "اجرای ALIGN" to { alignSelectedGroup() },
-            "لغو انتخاب گروه" to {
-                alignmentGroupIndices.clear()
-                alignmentGroupLineIndices.clear()
-                alignmentGroupIncludesActiveLine = false
-                persistAlignmentGroup()
-                status.text = "گروه ALIGN لغو شد؛ مختصات هیچ عارضه‌ای تغییر نکرد."
-            }
-        ))
-
-        // CAD tools operate on the same production PlotView as survey tools.
-        // There is deliberately no separate CAD demo canvas or duplicate document.
-        category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
-            "ورود فایل DXF" to { openDxf() },
-            "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
-            "انتخاب کادری عوارض" to {
-                plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر انتخاب را روی همان نقشه مشترک بکش."
-            },
-            "اندازه‌گیری فاصله" to {
-                plot.mode = PlotView.Mode.DIMENSION
-                status.text = "دو نقطه را روی نقشه مشترک انتخاب کن."
-            },
-            "نمایش کامل نقشه" to {
-                plot.fitToDataPublic()
-                status.text = "نمای کامل نقشه مشترک نمایش داده شد."
-            }
         ))
 
         plot = PlotView(this)
