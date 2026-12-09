@@ -272,7 +272,10 @@ object DxfStreamReader {
                     textLineSpacingFactor = (number(44) ?: 1.0).coerceIn(0.5, 4.0),
                     textAlignmentX = alignX,
                     textAlignmentY = alignY,
-                    textFontName = style.font
+                    // Persian SHX fonts are commonly declared as DXF BIGFONT (group 4), not primary font (group 3).
+                    // Prefer a supported Persian BIGFONT; otherwise preserve the original primary-font behavior.
+                    textFontName = listOf(style.bigFont, style.font).firstOrNull { ShxFontRenderer.supportsFont(it) }
+                        ?: style.font.ifBlank { style.bigFont }
                 )
             }
         }
