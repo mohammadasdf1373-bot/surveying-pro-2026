@@ -4414,17 +4414,16 @@ class PlotView(context: Context) : View(context) {
             canvas.drawLine(fingerX, fingerY - dpLocal(5f), targetScreen.x, targetScreen.y + dpLocal(22f), paint)
             canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
             // If snapping is active, show a separate larger cyan target at the true snap location.
-            snapScreen?.let { sp ->
-                // No circular snap halo: use a clean CAD crosshair.
-                // Its two diagonals intersect at the exact resolved snap point.
-                val half = dpLocal(22f)
-                paint.color = Color.rgb(65, 245, 205)
-                paint.strokeWidth = dpLocal(2.2f)
-                paint.strokeCap = Paint.Cap.SQUARE
-                canvas.drawLine(sp.x - half, sp.y - half, sp.x + half, sp.y + half, paint)
-                canvas.drawLine(sp.x - half, sp.y + half, sp.x + half, sp.y - half, paint)
-                paint.strokeCap = Paint.Cap.BUTT
-            }
+            // Keep the crosshair visible even when no object is inside snap
+            // tolerance; when snapping, its intersection moves to the exact object.
+            val crosshair = snapScreen ?: targetScreen
+            val half = dpLocal(22f)
+            paint.color = Color.rgb(65, 245, 205)
+            paint.strokeWidth = dpLocal(2.2f)
+            paint.strokeCap = Paint.Cap.SQUARE
+            canvas.drawLine(crosshair.x - half, crosshair.y - half, crosshair.x + half, crosshair.y + half, paint)
+            canvas.drawLine(crosshair.x - half, crosshair.y + half, crosshair.x + half, crosshair.y - half, paint)
+            paint.strokeCap = Paint.Cap.BUTT
         }
 
         if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && mode != Mode.POLYLINE && snapPreview != null) {
