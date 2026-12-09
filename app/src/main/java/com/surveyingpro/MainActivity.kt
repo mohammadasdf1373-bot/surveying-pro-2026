@@ -333,13 +333,12 @@ class MainActivity : Activity() {
                 plot.mode = PlotView.Mode.POLYLINE
                 polylineLengthPanel.visibility = View.VISIBLE
                 updatePolylineLengthPanel()
-                status.text = "ترسیم پلی‌لاین فعال است؛ طول مسیر در کادر پایین صفحه نمایش داده می‌شود. برای پایان، ضربدر کادر را بزن."
+                status.text = "ترسیم پلی‌لاین فعال است؛ برای ثبت و پایان، تیک سبز را بزن و برای لغو، ضربدر را."
             },
             "قطع ترسیم خودکار" to {
                 autoLineEnabled = false
                 status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
-            "پایان خط" to { finishLine() },
             "بستن محدوده" to { closeLine() },
             "Undo" to { undo() },
             "پاک‌کردن خطوط" to {
@@ -531,6 +530,27 @@ class MainActivity : Activity() {
                 if (plot.mode == PlotView.Mode.POLYLINE) undoPolylineVertex()
             }
         }, LinearLayout.LayoutParams(dp(42), dp(40)).apply { rightMargin = dp(4) })
+        // Green checkmark confirms and saves the active polyline.
+        polylineLengthPanel.addView(Button(this).apply {
+            text = "✓"
+            textSize = 22f
+            isAllCaps = false
+            minWidth = dp(38)
+            minimumWidth = dp(38)
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            setPadding(0, 0, 0, dp(2))
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(35, 145, 92))
+            contentDescription = "تأیید، پایان و ذخیره پلی‌لاین"
+            setOnClickListener {
+                if (plot.mode == PlotView.Mode.POLYLINE) {
+                    plot.mode = PlotView.Mode.POINTS
+                    finishLine()
+                }
+            }
+        }, LinearLayout.LayoutParams(dp(42), dp(40)).apply { rightMargin = dp(4) })
+        // Red X cancels only the unfinished polyline; existing lines and points remain untouched.
         polylineLengthPanel.addView(Button(this).apply {
             text = "×"
             textSize = 23f
@@ -542,11 +562,15 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(3))
             setTextColor(Color.WHITE)
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(185, 62, 67))
-            contentDescription = "پایان و ذخیره پلی‌لاین"
+            contentDescription = "لغو پلی‌لاین جاری"
             setOnClickListener {
                 if (plot.mode == PlotView.Mode.POLYLINE) {
+                    activeLine.clear()
                     plot.mode = PlotView.Mode.POINTS
-                    finishLine()
+                    plot.setData(points, lines, activeLine, designSurface)
+                    persistDrawings()
+                    polylineLengthPanel.visibility = View.GONE
+                    status.text = "ترسیم پلی‌لاین لغو شد؛ خطوط قبلی و نقاط حفظ شدند."
                 } else {
                     polylineLengthPanel.visibility = View.GONE
                 }
