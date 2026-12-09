@@ -119,7 +119,8 @@ class FontManagerActivity : Activity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "font/ttf", "font/otf"))
+            // Do not constrain MIME types: Android file providers often mislabel SHX/TTF/OTF.
+            // Validate the actual filename extension after the user selects files.
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
