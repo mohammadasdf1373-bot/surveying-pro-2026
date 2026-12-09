@@ -287,41 +287,58 @@ class FontManagerActivity : Activity() {
         return uri.lastPathSegment?.substringAfterLast('/')
     }
 
-    /** Enumerate SAF children on the worker thread; never build a 3,000-line TextView. */
+    /** Enumerate SAF children off the UI thread and show an indeterminate refresh state. */
     private fun refreshList() {
         val dir = fontDirectory
-        if (dir == null || !dir.exists()) {
+        if (dir == null) {
             info.text = "پوشه فونت‌ها انتخاب نشده یا دسترسی آن از بین رفته است."
             fileList.text = "هنوز فایلی وجود ندارد."
             addButton.isEnabled = false
             refreshButton.isEnabled = false
             return
         }
+
+        // Treat refresh like a background operation too: prevent duplicate taps and
+        // show activity while SAF providers enumerate potentially thousands of files.
+        addButton.isEnabled = false
         refreshButton.isEnabled = false
-        progressStatus.text = "در حال خواندن فهرست فونت‌ها در پس‌زمینه..."
+        progressBar.visibility = android.view.View.VISIBLE
+        progressBar.isIndeterminate = true
+        progressStatus.text = "در حال به‌روزرسانی فهرست فونت‌ها؛ لطفاً صبر کن..."
+
         io.execute {
-            val names = runCatching {
-                dir.listFiles()
+            val result = runCatching {
+                if (!dir.exists()) emptyList() else dir.listFiles()
                     .asSequence()
                     .filter { it.isFile }
                     .mapNotNull { it.name }
                     .filter { it.substringAfterLast('.', "").lowercase() in setOf("shx", "ttf", "otf") }
                     .sortedBy { it.lowercase() }
                     .toList()
-            }.getOrDefault(emptyList())
+            }
             runOnUiThread {
                 if (activityDestroyed || isFinishing) return@runOnUiThread
-                info.text = "پوشه فعال: SurveyingPro/Fonts\nتعداد فونت‌ها: ${names.size}"
+                progressBar.isIndeterminate = false
+                progressBar.visibility = android.view.View.GONE
+                if (result.isFailure) {
+                    progressStatus.text = "خواندن فهرست ناموفق بود؛ دوباره به‌روزرسانی را بزن."
+                    addButton.isEnabled = true
+                    refreshButton.isEnabled = true
+                    Toast.makeText(this, "خواندن پوشه فونت‌ها انجام نشد.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val names = result.getOrDefault(emptyList())
+                info.text = "پوشه فعال: SurveyingPro/Fonts\\nتعداد فونت‌ها: ${names.size}"
                 fileList.text = if (names.isEmpty()) {
                     "پوشه ساخته شد؛ هنوز فونتی اضافه نکرده‌ای."
                 } else {
                     val limit = 60
-                    names.take(limit).joinToString("\n") { "• $it" } +
-                        if (names.size > limit) "\n\n... و ${names.size - limit} فونت دیگر. برای جلوگیری از کندی فقط ۶۰ مورد اول نمایش داده می‌شود." else ""
+                    names.take(limit).joinToString("\\n") { "• $it" } +
+                        if (names.size > limit) "\\n\\n... و ${names.size - limit} فونت دیگر. برای جلوگیری از کندی فقط ۶۰ مورد اول نمایش داده می‌شود." else ""
                 }
                 addButton.isEnabled = true
                 refreshButton.isEnabled = true
-                progressStatus.text = "فهرست به‌روز است."
+                progressStatus.text = "فهرست به‌روز است؛ ${names.size} فونت شناسایی شد."
             }
         }
     }
