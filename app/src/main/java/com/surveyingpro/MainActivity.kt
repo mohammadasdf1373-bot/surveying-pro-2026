@@ -4267,10 +4267,14 @@ class PlotView(context: Context) : View(context) {
         canvas.drawColor(Color.rgb(13, 22, 37))
         if (!initialized) fitToData()
 
-        paint.color = Color.rgb(38, 55, 76)
-        paint.strokeWidth = 1f
-        canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
-        canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
+        // The fixed world-axis cross is a UI guide, not drawing geometry.
+        // Do not render it while the native loupe samples this view in POLYLINE mode.
+        if (mode != Mode.POLYLINE) {
+            paint.color = Color.rgb(38, 55, 76)
+            paint.strokeWidth = 1f
+            canvas.drawLine(width / 2f + panX, 0f, width / 2f + panX, height.toFloat(), paint)
+            canvas.drawLine(0f, height / 2f + panY, width.toFloat(), height / 2f + panY, paint)
+        }
 
         // Query a padded world viewport and reuse it across adjacent pinch frames.
         val visibleA = world(0f, height.toFloat())
@@ -4533,7 +4537,9 @@ class PlotView(context: Context) : View(context) {
         }
 
         // Persistent highlight shows exactly which point/vertex was last selected.
-        selectedVertex?.let { picked ->
+        // Persistent selection halo is intentionally hidden during polyline drafting:
+        // otherwise Android Magnifier samples its circle/crosshair as if it were CAD geometry.
+        if (mode != Mode.POLYLINE) selectedVertex?.let { picked ->
             val p = screen(picked)
             paint.style = Paint.Style.STROKE
             paint.color = Color.rgb(255, 235, 70)
@@ -4614,8 +4620,8 @@ class PlotView(context: Context) : View(context) {
             canvas.drawPath(marker, paint)
         }
 
-        // Draw the live phone location above CAD entities and survey annotations.
-        drawPhoneGpsMarker(canvas)
+        // GPS halo/dot is a screen annotation, not CAD geometry; keep the loupe clean.
+        if (mode != Mode.POLYLINE) drawPhoneGpsMarker(canvas)
 
     }
 
@@ -4661,7 +4667,7 @@ class PlotView(context: Context) : View(context) {
 
         if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION) || snapPreview == null) return
         val p = screen(snapPreview!!)
-        val r = dpLocal(5.5f)
+        val r = dpLocal(3.8f)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dpLocal(1.35f)
         paint.strokeCap = Paint.Cap.SQUARE
@@ -4701,8 +4707,8 @@ class PlotView(context: Context) : View(context) {
             }
         }
         // Short, fine crosshair centered on the exact geometry snap coordinate.
-        canvas.drawLine(p.x-dpLocal(7f), p.y, p.x+dpLocal(7f), p.y, paint)
-        canvas.drawLine(p.x, p.y-dpLocal(7f), p.x, p.y+dpLocal(7f), paint)
+        canvas.drawLine(p.x-dpLocal(4.5f), p.y, p.x+dpLocal(4.5f), p.y, paint)
+        canvas.drawLine(p.x, p.y-dpLocal(4.5f), p.x, p.y+dpLocal(4.5f), paint)
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
