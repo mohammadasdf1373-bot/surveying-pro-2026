@@ -211,6 +211,25 @@ class CadView(context: Context) : View(context) {
             }
         }
 
+        // Convert single-line fallback text into cached vector glyph outlines.
+        // Multi-line MTEXT keeps the existing StaticLayout path for exact wrapping.
+        if (entity.textBoxWidth <= 0.0 && !content.contains('\n')) {
+            val anchorX = entity.textAlignmentX ?: entity.xy[0]
+            val anchorY = entity.textAlignmentY ?: entity.xy[1]
+            if (VectorTextRenderer.draw(
+                    canvas = canvas,
+                    text = content,
+                    paint = textPaint,
+                    anchorX = worldToScreenX(anchorX),
+                    anchorY = worldToScreenY(anchorY),
+                    rotationDegrees = -entity.textRotationDegrees.toFloat(),
+                    horizontalAlignment = entity.textHorizontalAlignment,
+                    verticalAlignment = entity.textVerticalAlignment,
+                    defaultTopOffset = -safeHeight
+                )
+            ) return
+        }
+
         val measured = textPaint.measureText(content).coerceAtLeast(safeHeight * 0.1f)
         val boxWidthPx = if (entity.textBoxWidth > 0.0 && entity.textBoxWidth.isFinite()) {
             (entity.textBoxWidth * scale).toFloat().coerceIn(1f, 16384f)
