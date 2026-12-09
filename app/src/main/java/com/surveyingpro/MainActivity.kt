@@ -3067,9 +3067,15 @@ class PlotView(context: Context) : View(context) {
                 }
                 .build()
                 .also { polylineMagnifier = it }
+            // Center the loupe on the resolved snap itself whenever one exists.
+            // The crosshair drawn at that world coordinate is therefore the exact
+            // point that will be committed when the user releases the finger.
+            val snapFocus = snapPreview?.let { screen(it) }
+            val focusX = snapFocus?.x ?: sourceX
+            val focusY = snapFocus?.y ?: sourceY
             loupe.show(
-                sourceX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat()),
-                sourceY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
+                focusX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat()),
+                focusY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
             )
         }
     }
@@ -4409,11 +4415,15 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
             // If snapping is active, show a separate larger cyan target at the true snap location.
             snapScreen?.let { sp ->
+                // No circular snap halo: use a clean CAD crosshair.
+                // Its two diagonals intersect at the exact resolved snap point.
+                val half = dpLocal(22f)
                 paint.color = Color.rgb(65, 245, 205)
-                paint.strokeWidth = 3f
-                canvas.drawCircle(sp.x, sp.y, dpLocal(13f), paint)
-                canvas.drawLine(sp.x-dpLocal(19f),sp.y,sp.x+dpLocal(19f),sp.y,paint)
-                canvas.drawLine(sp.x,sp.y-dpLocal(19f),sp.x,sp.y+dpLocal(19f),paint)
+                paint.strokeWidth = dpLocal(2.2f)
+                paint.strokeCap = Paint.Cap.SQUARE
+                canvas.drawLine(sp.x - half, sp.y - half, sp.x + half, sp.y + half, paint)
+                canvas.drawLine(sp.x - half, sp.y + half, sp.x + half, sp.y - half, paint)
+                paint.strokeCap = Paint.Cap.BUTT
             }
         }
 
@@ -4683,7 +4693,9 @@ class PlotView(context: Context) : View(context) {
                 longPressTriggered = false
                 multiTouchGesture = false
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
-                if (mode != Mode.CURSOR) {
+                // Long-press box selection is disabled while drafting a polyline.
+                // A stationary finger must never switch the active command to selection.
+                if (mode != Mode.CURSOR && mode != Mode.POLYLINE) {
                     val startX = event.x
                     val startY = event.y
                     val startMode = mode
@@ -4779,7 +4791,7 @@ class PlotView(context: Context) : View(context) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     if (abs(event.x - boxStartX) > touchSlop || abs(event.y - boxStartY) > touchSlop) moved = true
-                    if (longPressTriggered) {
+                    if (longPressTriggered && mode != Mode.POLYLINE) {
                         boxEndX = event.x
                         boxEndY = event.y
                         boxSelecting = true
@@ -4821,7 +4833,7 @@ class PlotView(context: Context) : View(context) {
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
                 snapPreview = if (snapEnabled || mode == Mode.POLYLINE) findSnapVertex(releaseX, releaseY) else null
-                if (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                if (mode != Mode.POLYLINE && (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT)) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
