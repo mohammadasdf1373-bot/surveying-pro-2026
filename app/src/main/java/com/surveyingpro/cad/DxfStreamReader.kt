@@ -204,7 +204,11 @@ object DxfStreamReader {
                     textContent = textValue,
                     textHeight = (number(40) ?: 1.0).coerceAtLeast(0.01),
                     textRotationDegrees = number(50) ?: 0.0,
-                    textWidthFactor = (number(41) ?: 1.0).coerceAtLeast(0.01)
+                    textWidthFactor = (number(41) ?: 1.0).coerceAtLeast(0.01),
+                    textStyleName = first(7)?.ifBlank { "Standard" } ?: "Standard",
+                    textObliqueDegrees = number(51) ?: 0.0,
+                    textHorizontalAlignment = number(72)?.toInt() ?: 0,
+                    textVerticalAlignment = number(73)?.toInt() ?: 0
                 )
             }
         }
