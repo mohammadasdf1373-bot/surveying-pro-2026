@@ -17,6 +17,13 @@ import kotlin.math.sin
 data class DxfReadSummary(val importedEntities: Int, val unsupportedEntities: Int, val unsupportedTypes: Set<String>)
 
 object DxfStreamReader {
+    private data class DxfTextStyle(
+        val font: String = "",
+        val bigFont: String = "",
+        val widthFactor: Double = 1.0,
+        val obliqueDegrees: Double = 0.0,
+        val fixedHeight: Double = 0.0
+    )
     private data class LegacyPolyline(
         val points: ArrayList<Pair<Double, Double>>,
         val closed: Boolean,
@@ -32,6 +39,7 @@ object DxfStreamReader {
         // Keep the ordered field list as well: repeated codes are meaningful for polylines/HATCH.
         val firstFields = HashMap<Int, String>(32)
         val layerColors = HashMap<String, Int>()
+        val textStyles = HashMap<String, DxfTextStyle>()
         var linePairs = 0L
         var bytesRead = 0L
         var importedCount = 0
@@ -80,6 +88,19 @@ object DxfStreamReader {
                         ?: index?.let { aciColor(abs(it)) }
                     if (color != null) layerColors[name.lowercase()] = color
                 }
+                "STYLE" -> if (inTables) {
+                    val name = field(2)?.ifBlank { "Standard" } ?: "Standard"
+                    val width = field(41)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+                    val oblique = field(50)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+                    val fixedHeight = field(40)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    textStyles[name.lowercase()] = DxfTextStyle(
+                        font = field(3).orEmpty(),
+                        bigFont = field(4).orEmpty(),
+                        widthFactor = width,
+                        obliqueDegrees = oblique,
+                        fixedHeight = fixedHeight
+                    )
+                }
                 "POLYLINE" -> if (inEntities) {
                     emitLegacyPolyline()
                     val flags = field(70)?.toIntOrNull() ?: 0
@@ -94,7 +115,7 @@ object DxfStreamReader {
                 }
                 "SEQEND" -> if (inEntities) emitLegacyPolyline()
                 else -> if (inEntities) {
-                    val decoded = decode(entityType, fields, firstFields, layerColors)
+                    val decoded = decode(entityType, fields, firstFields, layerColors, textStyles)
                     if (decoded != null) { onEntity(decoded); importedCount++ }
                     else { unsupportedCount++; unsupportedTypes.add(entityType) }
                 }
@@ -128,7 +149,8 @@ object DxfStreamReader {
         type: String,
         fields: List<Pair<Int, String>>,
         firstFields: Map<Int, String>,
-        layerColors: Map<String, Int>
+        layerColors: Map<String, Int>,
+        textStyles: Map<String, DxfTextStyle>
     ): CadEntity? {
         fun first(code: Int): String? = firstFields[code]
         fun number(code: Int): Double? = first(code)?.toDoubleOrNull()?.takeIf { it.isFinite() }
@@ -197,18 +219,33 @@ object DxfStreamReader {
                     fields.filter { it.first == 3 || it.first == 1 }.joinToString("") { it.second }
                 } else first(1).orEmpty()
                 if (textValue.isBlank()) return null
+                val styleName = first(7)?.ifBlank { "Standard" } ?: "Standard"
+                val style = textStyles[styleName.lowercase()] ?: DxfTextStyle()
+                val rawHeight = number(40) ?: 0.0
+                val effectiveHeight = if (rawHeight > 0.0) rawHeight else style.fixedHeight.takeIf { it > 0.0 } ?: 1.0
+                val entityWidthFactor = if (type == "MTEXT") 1.0 else
+                    (number(41) ?: 1.0).coerceAtLeast(0.01) * style.widthFactor
+                val horizontal = number(72)?.toInt() ?: 0
+                val vertical = number(73)?.toInt() ?: 0
+                val alignX = if (type == "TEXT" && (horizontal != 0 || vertical != 0)) number(11) else null
+                val alignY = if (alignX != null) number(21) else null
                 return CadEntity(
                     xy = doubleArrayOf(x, y),
                     layer = layer,
                     colorArgb = color,
                     textContent = textValue,
-                    textHeight = (number(40) ?: 1.0).coerceAtLeast(0.01),
+                    textHeight = effectiveHeight.coerceAtLeast(0.001),
                     textRotationDegrees = number(50) ?: 0.0,
-                    textWidthFactor = (number(41) ?: 1.0).coerceAtLeast(0.01),
-                    textStyleName = first(7)?.ifBlank { "Standard" } ?: "Standard",
-                    textObliqueDegrees = number(51) ?: 0.0,
-                    textHorizontalAlignment = number(72)?.toInt() ?: 0,
-                    textVerticalAlignment = number(73)?.toInt() ?: 0
+                    textWidthFactor = entityWidthFactor.coerceIn(0.05, 20.0),
+                    textStyleName = styleName,
+                    textObliqueDegrees = number(51) ?: style.obliqueDegrees,
+                    textHorizontalAlignment = horizontal,
+                    textVerticalAlignment = vertical,
+                    textBoxWidth = if (type == "MTEXT") (number(41) ?: 0.0).coerceAtLeast(0.0) else 0.0,
+                    textLineSpacingFactor = (number(44) ?: 1.0).coerceIn(0.5, 4.0),
+                    textAlignmentX = alignX,
+                    textAlignmentY = alignY,
+                    textFontName = style.font
                 )
             }
         }
