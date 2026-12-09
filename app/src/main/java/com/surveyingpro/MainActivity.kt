@@ -163,6 +163,7 @@ class MainActivity : Activity() {
     private lateinit var coordinatePanel: FrameLayout
     private lateinit var plot: PlotView
     private lateinit var mapContainer: FrameLayout
+    private lateinit var snapOverlay: View
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
 
@@ -476,6 +477,20 @@ class MainActivity : Activity() {
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
+        // Keep the live snap glyph in a sibling overlay. Android Magnifier
+        // samples PlotView only, so the glyph is never enlarged inside the loupe.
+        snapOverlay = object : View(this) {
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                plot.drawSnapOverlay(canvas)
+            }
+        }.apply {
+            isClickable = false
+            isFocusable = false
+            setWillNotDraw(false)
+        }
+        plot.onSnapOverlayInvalidated = { snapOverlay.invalidate() }
+        mapContainer.addView(snapOverlay, FrameLayout.LayoutParams(-1, -1))
 
         // Compact live polyline measurement overlay; the close control finishes and saves the line.
         polylineLengthPanel = LinearLayout(this).apply {
@@ -2984,6 +2999,7 @@ class PlotView(context: Context) : View(context) {
 
     enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR }
     var mode = Mode.POINTS
+    var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
     var showSegmentLengths = false
     var onPointTap: ((SurveyPoint) -> Unit)? = null
@@ -3133,8 +3149,16 @@ class PlotView(context: Context) : View(context) {
     private val cursorOffsetY get() = dpLocal(58f)
     private fun cursorX(x: Float) = x
     private fun cursorY(y: Float) = (y - cursorOffsetY).coerceIn(dpLocal(8f), height - dpLocal(8f))
-    private var snapPreview: Vertex? = null
-    private var snapKind: String = ""
+    var snapPreview: Vertex? = null
+        set(value) {
+            field = value
+            onSnapOverlayInvalidated?.invoke()
+        }
+    var snapKind: String = ""
+        set(value) {
+            field = value
+            onSnapOverlayInvalidated?.invoke()
+        }
     // Live rubber-band preview while drawing a polyline.
     private var polylinePreview: Vertex? = null
     // Keep the last picked location visibly highlighted after finger release.
@@ -4641,49 +4665,57 @@ class PlotView(context: Context) : View(context) {
 
         // Draw the live phone location above CAD entities and survey annotations.
         drawPhoneGpsMarker(canvas)
-        // Final object-snap overlay: its world coordinate is the exact resolved
-        // point on the source geometry, and the loupe uses this same screen point.
-        // Drawing it last keeps the marker visible on top of dense CAD/point layers.
-        if ((mode == Mode.POLYLINE || mode == Mode.DIMENSION) && snapPreview != null && !multiTouchGesture) {
-            val p = screen(snapPreview!!)
-            val d = resources.displayMetrics.density
-            val radius = dpLocal(12f)
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb(225, 8, 24, 35)
-            canvas.drawCircle(p.x, p.y, radius + dpLocal(4f), paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dpLocal(2.4f)
-            paint.color = Color.rgb(55, 255, 190)
-            when (snapKind) {
-                "END", "NODE", "CEN", "GCEN" -> canvas.drawRect(p.x-radius, p.y-radius, p.x+radius, p.y+radius, paint)
-                "QUAD" -> {
-                    val glyph = Path().apply { moveTo(p.x,p.y-radius); lineTo(p.x+radius,p.y+radius); lineTo(p.x-radius,p.y+radius); close() }
-                    canvas.drawPath(glyph, paint)
-                }
-                "MID" -> {
-                    val glyph = Path().apply { moveTo(p.x,p.y-radius); lineTo(p.x+radius,p.y); lineTo(p.x,p.y+radius); lineTo(p.x-radius,p.y); close() }
-                    canvas.drawPath(glyph, paint)
-                }
-                "INT", "APPINT" -> {
-                    canvas.drawCircle(p.x,p.y,radius,paint)
-                    canvas.drawLine(p.x-radius*1.35f,p.y-radius*1.35f,p.x+radius*1.35f,p.y+radius*1.35f,paint)
-                    canvas.drawLine(p.x-radius*1.35f,p.y+radius*1.35f,p.x+radius*1.35f,p.y-radius*1.35f,paint)
-                }
-                else -> canvas.drawCircle(p.x,p.y,radius,paint)
+
+    }
+
+    // Draw the live snap marker on a transparent sibling layer. The base
+    // PlotView remains free of snap graphics, so its native Magnifier shows
+    // only the underlying CAD geometry and never a magnified snap symbol.
+    fun drawSnapOverlay(canvas: Canvas) {
+        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION) || snapPreview == null || multiTouchGesture) return
+        val p = screen(snapPreview!!)
+        val r = dpLocal(5.5f)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dpLocal(1.35f)
+        paint.strokeCap = Paint.Cap.SQUARE
+        paint.color = Color.rgb(35, 205, 145)
+        when (snapKind) {
+            "END", "NODE" -> {
+                canvas.drawRect(p.x-r, p.y-r, p.x+r, p.y+r, paint)
+                canvas.drawCircle(p.x, p.y, dpLocal(1.1f), paint)
             }
-            paint.strokeWidth = dpLocal(1.7f)
-            canvas.drawLine(p.x-dpLocal(19f),p.y,p.x+dpLocal(19f),p.y,paint)
-            canvas.drawLine(p.x,p.y-dpLocal(19f),p.x,p.y+dpLocal(19f),paint)
-            paint.style = Paint.Style.FILL
-            val snapLabel = when (snapKind) {
-                "END" -> "Endpoint"; "NODE" -> "Node"; "MID" -> "Midpoint"
-                "INT" -> "Intersection"; "APPINT" -> "Apparent intersection"
-                "NEAR" -> "Nearest"; "PERP" -> "Perpendicular"; "EXT" -> "Extension"
-                "CEN" -> "Center"; "GCEN" -> "Geometric center"; "QUAD" -> "Quadrant"
-                "TAN" -> "Tangent"; "PAR" -> "Parallel"; else -> "Object snap"
+            "MID" -> {
+                val glyph = Path().apply {
+                    moveTo(p.x, p.y-r); lineTo(p.x+r, p.y)
+                    lineTo(p.x, p.y+r); lineTo(p.x-r, p.y); close()
+                }
+                canvas.drawPath(glyph, paint)
             }
-            drawMapLabel(canvas, snapLabel, p.x+dpLocal(16f), p.y-dpLocal(17f))
+            "INT", "APPINT" -> {
+                canvas.drawCircle(p.x, p.y, r, paint)
+                canvas.drawLine(p.x-r, p.y-r, p.x+r, p.y+r, paint)
+                canvas.drawLine(p.x-r, p.y+r, p.x+r, p.y-r, paint)
+            }
+            "CEN", "GCEN" -> {
+                canvas.drawCircle(p.x, p.y, r, paint)
+                canvas.drawLine(p.x-r, p.y, p.x+r, p.y, paint)
+                canvas.drawLine(p.x, p.y-r, p.x, p.y+r, paint)
+            }
+            "QUAD" -> {
+                val glyph = Path().apply {
+                    moveTo(p.x, p.y-r); lineTo(p.x+r, p.y+r)
+                    lineTo(p.x-r, p.y+r); close()
+                }
+                canvas.drawPath(glyph, paint)
+            }
+            else -> {
+                canvas.drawCircle(p.x, p.y, r, paint)
+                canvas.drawLine(p.x-r*1.35f, p.y, p.x+r*1.35f, p.y, paint)
+            }
         }
+        // Short, fine crosshair centered on the exact geometry snap coordinate.
+        canvas.drawLine(p.x-dpLocal(7f), p.y, p.x+dpLocal(7f), p.y, paint)
+        canvas.drawLine(p.x, p.y-dpLocal(7f), p.x, p.y+dpLocal(7f), paint)
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
