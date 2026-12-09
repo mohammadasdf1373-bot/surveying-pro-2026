@@ -72,6 +72,8 @@ data class DesignSurface(
     val rightCrossSlope: Double
 )
 
+data class DrawingViewportState(val centerE: Double, val centerN: Double, val baseScale: Float, val zoom: Float, val panX: Float, val panY: Float)
+
 data class DrawingDocument(
     val id: String,
     var name: String,
@@ -80,7 +82,11 @@ data class DrawingDocument(
     val activeLine: MutableList<Vertex> = mutableListOf(),
     var surface: DesignSurface? = null,
     val texts: MutableList<DxfText> = mutableListOf(),
-    val hatches: MutableList<HatchRegion> = mutableListOf()
+    val hatches: MutableList<HatchRegion> = mutableListOf(),
+    // Large CAD geometry and viewport state stay resident for instant tab switching.
+    val cadEntities: MutableList<CadEntity> = mutableListOf(),
+    var viewport: DrawingViewportState? = null,
+    val layerVisibility: MutableMap<String, Boolean> = mutableMapOf()
 )
 
 /**
@@ -125,6 +131,7 @@ class MainActivity : Activity() {
     private var usbReceiverRegistered = false
     private lateinit var usbDataReceiver: android.content.BroadcastReceiver
     private lateinit var toolsPanel: LinearLayout
+    private lateinit var drawingTabsRow: LinearLayout
 
     private val points = mutableListOf<SurveyPoint>()
     private val drawings = mutableListOf<DrawingDocument>()
@@ -205,6 +212,15 @@ class MainActivity : Activity() {
             ).apply { cornerRadius = dp(12).toFloat() }
         }
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
+
+        val tabsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, dp(4), 0, dp(2))
+        }
+        drawingTabsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tabsScroll.addView(drawingTabsRow)
+        root.addView(tabsScroll, LinearLayout.LayoutParams(-1, dp(46)))
 
         status = TextView(this).apply {
             text = "آماده | برای نمایش ابزارها یکی از گروه‌ها را انتخاب کن"
@@ -660,6 +676,7 @@ class MainActivity : Activity() {
         restoreDrawings()
         restoreAlignmentGroup()
         refresh()
+        rebuildDrawingTabs()
         usbDataReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -1869,6 +1886,80 @@ class MainActivity : Activity() {
         refresh()
         plot.resetView()
         status.text = "نقشه جدید و خالی ساخته شد؛ نقشه‌های قبلی محفوظ هستند."
+        rebuildDrawingTabs()
+    }
+
+    private fun rebuildDrawingTabs() {
+        if (!::drawingTabsRow.isInitialized) return
+        drawingTabsRow.removeAllViews()
+        drawings.forEach { doc ->
+            val active = doc.id == activeDrawingId
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(7), 0, dp(4), 0)
+                background = GradientDrawable().apply {
+                    setColor(if (active) Color.rgb(22, 111, 130) else Color.rgb(29, 43, 61))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), if (active) Color.rgb(70, 220, 205) else Color.rgb(62, 83, 105))
+                }
+            }
+            val title = TextView(this).apply {
+                text = (if (active) "● " else "") + doc.name
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                maxLines = 1
+                setPadding(dp(5), dp(8), dp(7), dp(8))
+                setOnClickListener { if (!active) activateDrawing(doc.id) }
+            }
+            tab.addView(title)
+            val close = TextView(this).apply {
+                text = "×"
+                textSize = 19f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(255, 190, 190))
+                contentDescription = "بستن ${doc.name}"
+                setPadding(dp(6), 0, dp(5), 0)
+                setOnClickListener { closeDrawingTab(doc.id) }
+            }
+            tab.addView(close, LinearLayout.LayoutParams(dp(30), dp(34)))
+            drawingTabsRow.addView(tab, LinearLayout.LayoutParams(-2, dp(36)).apply { rightMargin = dp(5) })
+        }
+        val add = TextView(this).apply {
+            text = "+"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(35, 115, 92)); cornerRadius = dp(8).toFloat()
+            }
+            contentDescription = "نقشه جدید"
+            setOnClickListener { newDrawing() }
+        }
+        drawingTabsRow.addView(add, LinearLayout.LayoutParams(dp(42), dp(36)))
+    }
+
+    private fun closeDrawingTab(id: String) {
+        if (drawings.size <= 1) {
+            status.text = "حداقل یک نقشه باید باز بماند. برای شروع خالی از «+» استفاده کن."
+            return
+        }
+        val closing = drawings.firstOrNull { it.id == id } ?: return
+        AlertDialog.Builder(this)
+            .setTitle("بستن زبانه نقشه")
+            .setMessage("زبانه «${closing.name}» بسته شود؟ اطلاعات ذخیره‌شده نقشه در فهرست نقشه‌ها باقی می‌ماند.")
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("بستن") { _, _ ->
+                if (id == activeDrawingId) {
+                    val next = drawings.firstOrNull { it.id != id } ?: return@setPositiveButton
+                    activateDrawing(next.id)
+                }
+                drawings.removeAll { it.id == id }
+                persistDrawings()
+                rebuildDrawingTabs()
+                status.text = "زبانه «${closing.name}» بسته شد؛ نقشه در داده‌های ذخیره‌شده باقی ماند."
+            }
+            .show()
     }
 
     private fun showDrawingManager() {
@@ -1911,6 +2002,7 @@ class MainActivity : Activity() {
                 if (name.isNotBlank()) {
                     doc.name = name
                     persistDrawings()
+                    rebuildDrawingTabs()
                     status.text = "نام نقشه به «$name» تغییر کرد."
                 }
             }
@@ -1938,6 +2030,8 @@ class MainActivity : Activity() {
         surfaceControlActive = false
         plot.clearPastePreview()
         plot.clearDrawingState()
+        plot.setCadEntities(doc.cadEntities)
+        plot.restoreLayerVisibility(doc.layerVisibility)
         plot.alignRubberAnchor = null
         plot.alignInstruction = ""
         plot.mode = PlotView.Mode.POINTS
@@ -1947,7 +2041,9 @@ class MainActivity : Activity() {
         persistDrawings()
         persistPoints()
         refresh()
-        plot.resetView()
+        val savedViewport = doc.viewport
+        if (savedViewport != null) plot.restoreViewportState(savedViewport) else plot.resetView()
+        rebuildDrawingTabs()
         status.text = "نقشه «${doc.name}» فعال شد | نقاط: ${points.size} | خطوط: ${lines.size}"
     }
 
@@ -1960,6 +2056,9 @@ class MainActivity : Activity() {
         doc.surface = designSurface
         doc.texts.clear(); doc.texts.addAll(dxfTexts)
         doc.hatches.clear(); doc.hatches.addAll(dxfHatches)
+        doc.cadEntities.clear(); doc.cadEntities.addAll(plot.allCadEntities())
+        doc.viewport = plot.captureViewportState()
+        doc.layerVisibility.clear(); doc.layerVisibility.putAll(plot.captureLayerVisibility())
         persistDrawings()
     }
 
@@ -3478,6 +3577,35 @@ class PlotView(context: Context) : View(context) {
         cadGeometry = store
         invalidateVisibleCadQuery()
         invalidateCadRenderCache()
+        invalidate()
+    }
+
+    fun allCadEntities(): List<CadEntity> = cadGeometry.all()
+
+    fun setCadEntities(entities: List<CadEntity>) {
+        val store = GeometryStore()
+        store.addAll(entities)
+        setCadGeometry(store)
+    }
+
+    fun captureViewportState() = DrawingViewportState(centerE, centerN, baseScale, zoom, panX, panY)
+
+    fun restoreViewportState(state: DrawingViewportState) {
+        centerE = state.centerE
+        centerN = state.centerN
+        baseScale = state.baseScale.coerceAtLeast(1e-8f)
+        zoom = state.zoom.coerceIn(0.15f, 10000000f)
+        panX = state.panX
+        panY = state.panY
+        initialized = true
+        invalidate()
+    }
+
+    fun captureLayerVisibility(): Map<String, Boolean> = HashMap(layerVisibility)
+
+    fun restoreLayerVisibility(state: Map<String, Boolean>) {
+        layerVisibility.clear()
+        layerVisibility.putAll(state)
         invalidate()
     }
 
