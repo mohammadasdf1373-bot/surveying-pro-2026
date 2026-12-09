@@ -1,0 +1,27 @@
+name: QCAD dxflib isolated parser lab
+on:
+  push:
+    branches: [ qcad-dxflib-android-lab ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parser-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure
+        run: cmake -S qcad-dxflib-lab -B /tmp/qcad-dxflib-build -DCMAKE_BUILD_TYPE=Release
+      - name: Compile dxflib and probe
+        run: cmake --build /tmp/qcad-dxflib-build --parallel 2
+      - name: Parse fixture and verify entity callbacks
+        run: |
+          /tmp/qcad-dxflib-build/qcad_dxf_probe qcad-dxflib-lab/fixtures/smoke.dxf | tee /tmp/qcad-dxflib-result.json
+          grep -q '"ok":true' /tmp/qcad-dxflib-result.json
+          grep -q '"LINE":1' /tmp/qcad-dxflib-result.json
+          grep -q '"POLYLINE":1' /tmp/qcad-dxflib-result.json
+          grep -q '"VERTEX":3' /tmp/qcad-dxflib-result.json
+          grep -q '"TEXT":1' /tmp/qcad-dxflib-result.json
+          grep -q '"CIRCLE":1' /tmp/qcad-dxflib-result.json
