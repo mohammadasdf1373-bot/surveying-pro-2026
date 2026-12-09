@@ -1930,6 +1930,7 @@ class MainActivity : Activity() {
         dxfHatches.clear(); dxfHatches.addAll(doc.hatches)
         alignmentGroupIndices.clear()
         alignmentGroupLineIndices.clear()
+        alignmentGroupCadEntityIndices.clear()
         alignmentGroupIncludesActiveLine = false
         alignPicked.clear()
         // Clipboard is app-wide: keep it when switching drawing documents.
@@ -2219,9 +2220,12 @@ class MainActivity : Activity() {
         alignmentGroupIndices.sorted().forEach { pointArray.put(it) }
         val lineArray = JSONArray()
         alignmentGroupLineIndices.sorted().forEach { lineArray.put(it) }
+        val cadArray = JSONArray()
+        alignmentGroupCadEntityIndices.sorted().forEach { cadArray.put(it) }
         prefs.edit()
             .putString("align_group_indices", pointArray.toString())
             .putString("align_group_line_indices", lineArray.toString())
+            .putString("align_group_cad_indices", cadArray.toString())
             .putBoolean("align_group_active_line", alignmentGroupIncludesActiveLine)
             .apply()
     }
@@ -2241,6 +2245,11 @@ class MainActivity : Activity() {
             for (i in 0 until lineArray.length()) {
                 val index = lineArray.optInt(i, -1)
                 if (index in lines.indices) alignmentGroupLineIndices.add(index)
+            }
+            val cadArray = JSONArray(prefs.getString("align_group_cad_indices", "[]"))
+            for (i in 0 until cadArray.length()) {
+                val index = cadArray.optInt(i, -1)
+                if (index >= 0) alignmentGroupCadEntityIndices.add(index)
             }
             alignmentGroupIncludesActiveLine = prefs.getBoolean("align_group_active_line", false) && activeLine.isNotEmpty()
         } catch (_: Exception) {
@@ -2439,11 +2448,13 @@ class MainActivity : Activity() {
     }
 
     private fun alignSelectedGroup() {
+        val selectedCad = plot.cadEntitiesAt(alignmentGroupCadEntityIndices)
         val hasPoints = alignmentGroupIndices.any { it in points.indices }
         val hasLines = alignmentGroupLineIndices.any { it in lines.indices } ||
             (alignmentGroupIncludesActiveLine && activeLine.size >= 2)
-        if (!hasPoints && !hasLines) {
-            status.text = "ابتدا محدوده گروه را با کادر انتخاب کن؛ گروه باید دست‌کم دو رأس داشته باشد."
+        val hasCad = selectedCad.isNotEmpty()
+        if (!hasPoints && !hasLines && !hasCad) {
+            status.text = "گروهی برای ALIGN انتخاب نشده است؛ ابتدا محدوده را انتخاب کن."
             return
         }
         val vertices = mutableListOf<Vertex>()
@@ -2453,6 +2464,12 @@ class MainActivity : Activity() {
         }
         alignmentGroupLineIndices.filter { it in lines.indices }.forEach { i -> vertices.addAll(lines[i]) }
         if (alignmentGroupIncludesActiveLine) vertices.addAll(activeLine)
+        selectedCad.forEach { entity ->
+            for (i in 0 until entity.xy.size - 1 step 2) vertices.add(Vertex(entity.xy[i], entity.xy[i + 1]))
+            entity.hatchLoops.forEach { loop ->
+                for (i in 0 until loop.size - 1 step 2) vertices.add(Vertex(loop[i], loop[i + 1]))
+            }
+        }
         if (vertices.distinctBy { Pair((it.e * 1000).roundToLong(), (it.n * 1000).roundToLong()) }.size < 2) {
             status.text = "گروه انتخاب‌شده حداقل به دو رأس متفاوت نیاز دارد."
             return
@@ -2477,7 +2494,7 @@ class MainActivity : Activity() {
         if (inPoints) return true
         val selectedLines = alignmentGroupLineIndices.filter { it in lines.indices }.map { lines[it] } +
             if (alignmentGroupIncludesActiveLine) listOf(activeLine) else emptyList()
-        return selectedLines.any { line ->
+        val onSelectedLine = selectedLines.any { line ->
             // ALIGN may snap to any position along a selected polyline segment,
             // not only to its stored endpoints. The snapped projection lies on
             // the segment, so validate it geometrically before accepting it.
@@ -2496,6 +2513,27 @@ class MainActivity : Activity() {
                         val perpendicularDistance = cross / sqrt(lengthSquared)
                         t >= -1e-8 && t <= 1.0 + 1e-8 && perpendicularDistance <= tolerance
                     }
+                }
+            }
+        }
+        if (onSelectedLine) return true
+        val cadEntities = plot.cadEntitiesAt(alignmentGroupCadEntityIndices)
+        return cadEntities.any { entity ->
+            val paths = listOf(entity.xy) + entity.hatchLoops
+            paths.any { coords ->
+                if (coords.size < 4) false else {
+                    val vertices = (0 until coords.size - 1 step 2).map { Vertex(coords[it], coords[it + 1]) }
+                    vertices.any { abs(it.e - vertex.e) <= tolerance && abs(it.n - vertex.n) <= tolerance } ||
+                        (0 until vertices.size - 1).any { index ->
+                            val a = vertices[index]; val b = vertices[index + 1]
+                            val dx = b.e - a.e; val dy = b.n - a.n
+                            val lengthSquared = dx * dx + dy * dy
+                            if (lengthSquared <= 1e-18) false else {
+                                val t = ((vertex.e - a.e) * dx + (vertex.n - a.n) * dy) / lengthSquared
+                                val cross = abs((vertex.e - a.e) * dy - (vertex.n - a.n) * dx)
+                                t >= -1e-8 && t <= 1.0 + 1e-8 && cross / sqrt(lengthSquared) <= tolerance
+                            }
+                        }
                 }
             }
         }
@@ -2582,6 +2620,22 @@ class MainActivity : Activity() {
             for (i in line.indices) line[i] = transform(line[i])
         }
         if (alignmentGroupIncludesActiveLine) for (i in activeLine.indices) activeLine[i] = transform(activeLine[i])
+        val selectedCadIndices = alignmentGroupCadEntityIndices.toSet()
+        plot.updateCadEntitiesAt(selectedCadIndices) { entity ->
+            fun transformCoords(coords: DoubleArray): DoubleArray {
+                val out = coords.copyOf()
+                for (i in 0 until out.size - 1 step 2) {
+                    val mapped = transform(Vertex(out[i], out[i + 1]))
+                    out[i] = mapped.e
+                    out[i + 1] = mapped.n
+                }
+                return out
+            }
+            entity.copy(
+                xy = transformCoords(entity.xy),
+                hatchLoops = entity.hatchLoops.map { transformCoords(it) }
+            )
+        }
         val mappedB = transform(sourceB)
         val residual = hypot(mappedB.e - targetB.e, mappedB.n - targetB.n)
         val degrees = Math.toDegrees(angle)
