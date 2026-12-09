@@ -25,7 +25,11 @@ data class CadEntity(
     val textContent: String? = null,
     val textHeight: Double = 1.0,
     val textRotationDegrees: Double = 0.0,
-    val textWidthFactor: Double = 1.0
+    val textWidthFactor: Double = 1.0,
+    val textStyleName: String = "Standard",
+    val textObliqueDegrees: Double = 0.0,
+    val textHorizontalAlignment: Int = 0,
+    val textVerticalAlignment: Int = 0
 ) {
     val vertexCount: Int get() = xy.size / 2
     private val cachedBounds: DoubleArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
