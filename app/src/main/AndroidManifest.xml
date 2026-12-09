@@ -26,6 +26,11 @@
             android:foregroundServiceType="connectedDevice" />
 
         <activity
+            android:name=".FontManagerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".CadEngineDemoActivity"
             android:exported="false"
             android:screenOrientation="landscape" />
