@@ -3,6 +3,7 @@
 #include <sstream>
 #include <vector>
 #include <cmath>
+#include <algorithm>
 #include <iomanip>
 #include "dl_dxf.h"
 #include "dl_creationadapter.h"
@@ -40,12 +41,12 @@ struct Geometry : public DL_CreationAdapter {
     }
     std::string json() {
         flushPoly();
-        std::ostringstream o; o<<std::setprecision(15)<<"{\\"ok\\":true,\\"paths\\":[";
-        for(size_t i=0;i<paths.size();++i){ if(i)o<<","; o<<"{\\"closed\\":"<<(paths[i].closed?"true":"false")<<",\\"points\\":[";
+        std::ostringstream o; o<<std::setprecision(15)<<"{\"ok\":true,\"paths\":[";
+        for(size_t i=0;i<paths.size();++i){ if(i)o<<","; o<<"{\"closed\":"<<(paths[i].closed?"true":"false")<<",\"points\":[";
             for(size_t j=0;j<paths[i].pts.size();++j){if(j)o<<",";o<<"["<<paths[i].pts[j].first<<","<<paths[i].pts[j].second<<"]";}
             o<<"]}";
         }
-        o<<"],\\"pathCount\\":"<<paths.size()<<"}"; return o.str();
+        o<<"],\"pathCount\":"<<paths.size()<<"}"; return o.str();
     }
 };
 extern "C" JNIEXPORT jstring JNICALL
@@ -53,9 +54,9 @@ Java_com_surveyingpro_DxflibNative_parseFile(JNIEnv* env, jobject, jstring path)
     const char* p=env->GetStringUTFChars(path,nullptr);
     std::ifstream input(p,std::ios::in|std::ios::binary);
     env->ReleaseStringUTFChars(path,p);
-    if(!input) return env->NewStringUTF("{\\"ok\\":false,\\"error\\":\\"cannot_open_input\\"}");
+    if(!input) return env->NewStringUTF("{\"ok\":false,\"error\":\"cannot_open_input\"}");
     DL_Dxf parser; Geometry g; bool ok=parser.in(input,&g);
-    if(!ok) return env->NewStringUTF("{\\"ok\\":false,\\"error\\":\\"parse_failed\\"}");
+    if(!ok) return env->NewStringUTF("{\"ok\":false,\"error\":\"parse_failed\"}");
     const std::string out=g.json();
     return env->NewStringUTF(out.c_str());
 }
