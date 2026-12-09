@@ -5,6 +5,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -142,6 +146,10 @@ class CadView(context: Context) : View(context) {
 
         for (entity in visible) {
             if (!isLayerVisible(entity.layer)) continue
+            if (entity.textContent != null) {
+                drawCadText(canvas, entity)
+                continue
+            }
             if (entity.vertexCount == 1) {
                 paint.color = entity.colorArgb ?: Color.rgb(220, 225, 230)
                 paint.style = Paint.Style.STROKE
@@ -175,6 +183,45 @@ class CadView(context: Context) : View(context) {
             canvas.drawPath(cached.boundary, paint)
             canvas.restore()
         }
+    }
+
+
+    /**
+     * Draw DXF TEXT/MTEXT in screen space. StaticLayout performs Unicode
+     * bidi ordering and Arabic/Persian contextual glyph shaping; geometry
+     * rendering remains on its existing cached path and is not modified.
+     */
+    private fun drawCadText(canvas: Canvas, entity: CadEntity) {
+        val raw = entity.textContent ?: return
+        val content = raw.replace("\\P", "\n").replace("\\~", " ")
+        if (content.isBlank()) return
+
+        val pixelHeight = (entity.textHeight * scale).toFloat().coerceIn(2f, 512f)
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = entity.colorArgb ?: Color.rgb(220, 225, 230)
+            style = Paint.Style.FILL
+            textSize = pixelHeight
+            textScaleX = entity.textWidthFactor.toFloat().coerceIn(0.1f, 10f)
+        }
+        val measured = textPaint.measureText(content).coerceAtLeast(pixelHeight)
+        val layoutWidth = kotlin.math.ceil(measured + pixelHeight * 2f).toInt().coerceIn(1, 8192)
+        val alignment = when (entity.textHorizontalAlignment) {
+            1 -> Layout.Alignment.ALIGN_CENTER
+            2 -> Layout.Alignment.ALIGN_OPPOSITE
+            else -> Layout.Alignment.ALIGN_NORMAL
+        }
+        val layout = StaticLayout.Builder.obtain(content, 0, content.length, textPaint, layoutWidth)
+            .setAlignment(alignment)
+            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
+            .setIncludePad(false)
+            .build()
+
+        canvas.save()
+        canvas.translate(worldToScreenX(entity.xy[0]), worldToScreenY(entity.xy[1]))
+        canvas.rotate(-entity.textRotationDegrees.toFloat())
+        canvas.translate(0f, -pixelHeight)
+        layout.draw(canvas)
+        canvas.restore()
     }
 
     private fun buildCachedGeometry(entity: CadEntity): CachedGeometry {
