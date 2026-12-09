@@ -171,29 +171,71 @@ class FontManagerActivity : Activity() {
     }
 
     private fun copySelectedFonts(uris: List<android.net.Uri>) {
-        if (uris.isEmpty()) return
+        if (uris.isEmpty()) {
+            Toast.makeText(this, "هیچ فایلی انتخاب نشد.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val target = fontDirectory ?: return
         addButton.isEnabled = false
         io.execute {
             var copied = 0
             var ignored = 0
+            val supported = setOf("shx", "ttf", "otf")
             for (uri in uris) {
-                val name = displayName(uri) ?: continue
+                val name = displayName(uri)?.trim().orEmpty()
                 val ext = name.substringAfterLast('.', "").lowercase()
-                if (ext !in setOf("shx", "ttf", "otf")) { ignored++; continue }
+                if (name.isBlank() || ext !in supported) {
+                    ignored++
+                    continue
+                }
                 try {
-                    target.findFile(name)?.delete()
-                    val mime = when (ext) { "ttf" -> "font/ttf"; "otf" -> "font/otf"; else -> "application/octet-stream" }
-                    val outFile = target.createFile(mime, name) ?: continue
-                    val input = contentResolver.openInputStream(uri) ?: continue
-                    val output = contentResolver.openOutputStream(outFile.uri, "w") ?: continue
-                    input.use { src -> output.use { dst -> src.copyTo(dst, 32 * 1024) } }
-                    copied++
-                } catch (_: Exception) { ignored++ }
+                    val mime = when (ext) {
+                        "ttf" -> "font/ttf"
+                        "otf" -> "font/otf"
+                        else -> "application/octet-stream"
+                    }
+                    // Copy to a temporary file first so a failed import never destroys
+                    // a previously installed font with the same name.
+                    val tempName = ".$name.surveyingpro-tmp"
+                    target.findFile(tempName)?.delete()
+                    val temp = target.createFile(mime, tempName) ?: throw IllegalStateException("Cannot create temporary font")
+                    try {
+                        val input = contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Cannot read selected font")
+                        val output = contentResolver.openOutputStream(temp.uri, "w")
+                            ?: throw IllegalStateException("Cannot write font")
+                        input.use { src -> output.use { dst -> src.copyTo(dst, 32 * 1024) } }
+                        val existing = target.findFile(name)
+                        if (existing != null && !existing.delete()) {
+                            throw IllegalStateException("Cannot replace existing font")
+                        }
+                        if (!temp.renameTo(name)) {
+                            val finalFile = target.createFile(mime, name)
+                                ?: throw IllegalStateException("Cannot create final font")
+                            try {
+                                val src = contentResolver.openInputStream(temp.uri)
+                                    ?: throw IllegalStateException("Cannot read temporary font")
+                                val dst = contentResolver.openOutputStream(finalFile.uri, "w")
+                                    ?: throw IllegalStateException("Cannot write final font")
+                                src.use { inputStream -> dst.use { outputStream -> inputStream.copyTo(outputStream, 32 * 1024) } }
+                            } catch (e: Exception) {
+                                finalFile.delete()
+                                throw e
+                            }
+                            temp.delete()
+                        }
+                        copied++
+                    } catch (e: Exception) {
+                        temp.delete()
+                        throw e
+                    }
+                } catch (_: Exception) {
+                    ignored++
+                }
             }
             runOnUiThread {
                 addButton.isEnabled = true
-                Toast.makeText(this, "$copied فونت اضافه شد؛ $ignored فایل رد شد.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "$copied فونت اضافه شد؛ $ignored فایل رد شد یا کپی نشد.", Toast.LENGTH_LONG).show()
                 refreshList()
             }
         }
