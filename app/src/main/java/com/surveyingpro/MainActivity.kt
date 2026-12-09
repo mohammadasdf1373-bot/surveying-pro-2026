@@ -499,6 +499,23 @@ class MainActivity : Activity() {
             textDirection = View.TEXT_DIRECTION_LTR
         }
         polylineLengthPanel.addView(polylineLengthText, LinearLayout.LayoutParams(-2, -2))
+        // Undo only the most recently confirmed vertex of the active polyline.
+        polylineLengthPanel.addView(Button(this).apply {
+            text = "↶"
+            textSize = 23f
+            isAllCaps = false
+            minWidth = dp(38)
+            minimumWidth = dp(38)
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            setPadding(0, 0, 0, dp(3))
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(45, 112, 150))
+            contentDescription = "بازگشت آخرین رأس پلی‌لاین"
+            setOnClickListener {
+                if (plot.mode == PlotView.Mode.POLYLINE) undoPolylineVertex()
+            }
+        }, LinearLayout.LayoutParams(dp(42), dp(40)).apply { rightMargin = dp(4) })
         polylineLengthPanel.addView(Button(this).apply {
             text = "×"
             textSize = 23f
@@ -2105,6 +2122,18 @@ class MainActivity : Activity() {
         } else {
             "رأس‌های خط جاری: ${activeLine.size} — برای پایان خط از ابزار مربوطه استفاده کن."
         }
+    }
+
+    private fun undoPolylineVertex() {
+        if (activeLine.isEmpty()) {
+            status.text = "رأسی برای بازگشت وجود ندارد."
+            return
+        }
+        activeLine.removeAt(activeLine.lastIndex)
+        plot.setData(points, lines, activeLine, designSurface)
+        persistDrawings()
+        updatePolylineLengthPanel()
+        status.text = "آخرین رأس پلی‌لاین برگشت داده شد؛ " + activeLine.size + " رأس باقی ماند."
     }
 
     private fun updatePolylineLengthPanel() {
@@ -4427,7 +4456,11 @@ class PlotView(context: Context) : View(context) {
             paint.strokeCap = Paint.Cap.BUTT
         }
 
-        if (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK && mode != Mode.POLYLINE && snapPreview != null) {
+        // Always show the resolved object-snap glyph during polyline and
+        // distance measurement, independently of the optional global snap toggle.
+        if ((mode == Mode.POLYLINE || mode == Mode.DIMENSION ||
+                (snapEnabled && mode != Mode.SELECT_GROUP && mode != Mode.ALIGN_PICK)) &&
+            snapPreview != null) {
             val p = screen(snapPreview!!)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2.8f
@@ -4720,7 +4753,10 @@ class PlotView(context: Context) : View(context) {
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
                     snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION) findSnapVertex(cx, cy) else null
                     polylinePreview = snapPreview ?: world(cx, cy)
-                    updatePolylineMagnifier(cx, cy)
+                    // Refresh after the next draw pass so the loupe captures
+                    // the latest live snap glyph, not the previous frame.
+                    postInvalidateOnAnimation()
+                    post { if (mode == Mode.POLYLINE) updatePolylineMagnifier(cx, cy) }
                     invalidate()
                 }
                 boxSelecting = mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT
@@ -4784,7 +4820,10 @@ class PlotView(context: Context) : View(context) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
                     polylinePreview = snapPreview ?: world(cx, cy)
-                    updatePolylineMagnifier(cx, cy)
+                    // Refresh after the next draw pass so the loupe captures
+                    // the latest END/MID/INT/etc. glyph, not the previous frame.
+                    postInvalidateOnAnimation()
+                    post { if (mode == Mode.POLYLINE) updatePolylineMagnifier(cx, cy) }
                     invalidate()
                 }
                 if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.POLYLINE || snapPreview != null) invalidate()
