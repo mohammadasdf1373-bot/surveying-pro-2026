@@ -40,6 +40,17 @@ object ShxFontRenderer {
     )
 
     private val fonts = HashMap<String, Font>()
+
+    /** True when a DXF STYLE font filename is one of the bundled Persian SHX fonts. */
+    fun supportsFont(value: String): Boolean = when (normalizeFontName(value)) {
+        "naskh_h.shx", "naskh-h.shx", "naskh_h2.shx", "naskh-h2.shx",
+        "naskhec.shx", "naskh-c.shx", "naskhc.shx", "naskhn.shx",
+        "naskhd.shx", "naskh-d.shx" -> true
+        else -> false
+    }
+
+    private fun normalizeFontName(value: String): String =
+        value.trim().replace('\\', '/').substringAfterLast('/').lowercase()
     private val rendered = object : LinkedHashMap<String, Rendered>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Rendered>?): Boolean = size > 768
     }
@@ -52,7 +63,7 @@ object ShxFontRenderer {
         screenX: (Double) -> Float,
         screenY: (Double) -> Float
     ): Boolean {
-        val fontName = entity.textFontName.substringAfterLast('/').lowercase()
+        val fontName = normalizeFontName(entity.textFontName)
         val assetBase = when (fontName) {
             "naskh_h.shx", "naskh-h.shx", "naskh_h2.shx", "naskh-h2.shx" -> "naskh_h"
             "naskhec.shx", "naskh-c.shx", "naskhc.shx", "naskhn.shx" -> "naskhec"
