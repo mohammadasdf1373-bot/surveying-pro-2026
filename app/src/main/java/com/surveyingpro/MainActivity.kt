@@ -5236,12 +5236,9 @@ class PlotView(context: Context) : View(context) {
         }
         // Exact/topological modes get first refusal inside a tighter acquisition
         // aperture. NEAR is only a fallback when no actual object snap is close.
-        val exactSnap = resolved.asSequence()
+        val exactSnap = resolved
             .filter { it.third != "NEAR" && it.second <= dpLocal(22f) }
-            .sortedWith(compareBy<Triple<Vertex, Double, String>>(
-                { snapPriority[it.third] ?: 99 }, { it.second }
-            ))
-            .firstOrNull()
+            .minByOrNull { (snapPriority[it.third] ?: 99) * 100000.0 + it.second }
         val nearestFallback = resolved.asSequence()
             .filter { it.third == "NEAR" }
             .minByOrNull { it.second }
