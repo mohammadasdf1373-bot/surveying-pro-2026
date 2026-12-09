@@ -4428,55 +4428,8 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        // Live polyline segment: visible before pressing Break/Finish.
-        val polylineStart = currentLine.lastOrNull()
-        val liveTarget = polylinePreview
-        if (mode == Mode.POLYLINE && liveTarget != null) {
-            // Cursor is rendered at the actual finger coordinates, independently
-            // from any snapped world coordinate, preventing visual jumps.
-            val fingerX = pointerX
-            val fingerY = pointerY
-            val targetScreen = PointF(cursorX(fingerX), cursorY(fingerY))
-            val snapScreen = snapPreview?.let { screen(it) }
-            val lineTargetScreen = snapScreen ?: targetScreen
-            val startScreen = polylineStart?.let { screen(it) }
-            paint.style = Paint.Style.STROKE
-            paint.color = Color.rgb(255, 196, 55)
-            paint.strokeWidth = 3.4f
-            paint.pathEffect = null
-            if (startScreen != null) {
-                // CAD rubber-band: always visible, solid while the finger moves.
-                canvas.drawLine(startScreen.x, startScreen.y, lineTargetScreen.x, lineTargetScreen.y, paint)
-                val lineTarget = snapPreview ?: liveTarget
-                val de = lineTarget.e - polylineStart!!.e
-                val dn = lineTarget.n - polylineStart.n
-                val length = hypot(de, dn)
-                val angle = (Math.toDegrees(kotlin.math.atan2(dn, de)) + 360.0) % 360.0
-                val midX = (startScreen.x + lineTargetScreen.x) / 2f
-                val midY = (startScreen.y + lineTargetScreen.y) / 2f
-                val label = "L ${fmt(length)} m   ∠ ${String.format(Locale.US, "%.2f", angle)}°"
-                drawMapLabel(canvas, label, midX + 12f, midY - 16f)
-            } else {
-                drawMapLabel(canvas, "نقطه شروع را انتخاب کنید", targetScreen.x + 18f, targetScreen.y - 22f)
-            }
-            // The native circular loupe is shown above this precise pick point.
-            // Keep only a subtle tether to make the fixed finger offset obvious.
-            paint.color = Color.LTGRAY
-            paint.strokeWidth = dpLocal(1.5f)
-            canvas.drawLine(fingerX, fingerY - dpLocal(5f), targetScreen.x, targetScreen.y + dpLocal(22f), paint)
-            canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
-            // If snapping is active, show a separate larger cyan target at the true snap location.
-            // Keep the crosshair visible even when no object is inside snap
-            // tolerance; when snapping, its intersection moves to the exact object.
-            val crosshair = snapScreen ?: targetScreen
-            val half = dpLocal(22f)
-            paint.color = Color.rgb(65, 245, 205)
-            paint.strokeWidth = dpLocal(2.2f)
-            paint.strokeCap = Paint.Cap.SQUARE
-            canvas.drawLine(crosshair.x - half, crosshair.y - half, crosshair.x + half, crosshair.y + half, paint)
-            canvas.drawLine(crosshair.x - half, crosshair.y + half, crosshair.x + half, crosshair.y - half, paint)
-            paint.strokeCap = Paint.Cap.BUTT
-        }
+        // Polyline preview and snap graphics are rendered by the transparent
+        // sibling overlay, never into PlotView pixels sampled by Android Magnifier.
 
         // Snap marker is intentionally drawn in the final overlay pass below,
         // so survey points, CAD annotations, and the loupe cannot visually bury it.
@@ -4670,7 +4623,43 @@ class PlotView(context: Context) : View(context) {
     // PlotView remains free of snap graphics, so its native Magnifier shows
     // only the underlying CAD geometry and never a magnified snap symbol.
     fun drawSnapOverlay(canvas: Canvas) {
-        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION) || snapPreview == null || multiTouchGesture) return
+        if (multiTouchGesture) return
+
+        // Live polyline rubber-band, cursor tether and measurement label stay
+        // on the main transparent overlay; the loupe source remains clean.
+        if (mode == Mode.POLYLINE && polylinePreview != null) {
+            val polylineStart = currentLine.lastOrNull()
+            val liveTarget = polylinePreview!!
+            val fingerX = pointerX
+            val fingerY = pointerY
+            val targetScreen = PointF(cursorX(fingerX), cursorY(fingerY))
+            val snapScreen = snapPreview?.let { screen(it) }
+            val lineTargetScreen = snapScreen ?: targetScreen
+            val startScreen = polylineStart?.let { screen(it) }
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 196, 55)
+            paint.strokeWidth = 3.4f
+            paint.pathEffect = null
+            if (startScreen != null) {
+                canvas.drawLine(startScreen.x, startScreen.y, lineTargetScreen.x, lineTargetScreen.y, paint)
+                val lineTarget = snapPreview ?: liveTarget
+                val de = lineTarget.e - polylineStart!!.e
+                val dn = lineTarget.n - polylineStart.n
+                val length = hypot(de, dn)
+                val angle = (Math.toDegrees(kotlin.math.atan2(dn, de)) + 360.0) % 360.0
+                val midX = (startScreen.x + lineTargetScreen.x) / 2f
+                val midY = (startScreen.y + lineTargetScreen.y) / 2f
+                drawMapLabel(canvas, "L ${fmt(length)} m   ∠ ${String.format(Locale.US, "%.2f", angle)}°", midX + 12f, midY - 16f)
+            } else {
+                drawMapLabel(canvas, "نقطه شروع را انتخاب کنید", targetScreen.x + 18f, targetScreen.y - 22f)
+            }
+            paint.color = Color.LTGRAY
+            paint.strokeWidth = dpLocal(1.5f)
+            canvas.drawLine(fingerX, fingerY - dpLocal(5f), targetScreen.x, targetScreen.y + dpLocal(22f), paint)
+            canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
+        }
+
+        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION) || snapPreview == null) return
         val p = screen(snapPreview!!)
         val r = dpLocal(5.5f)
         paint.style = Paint.Style.STROKE
