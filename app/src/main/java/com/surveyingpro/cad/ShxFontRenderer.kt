@@ -8,7 +8,6 @@ import android.graphics.Path
 import android.graphics.RectF
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
 import java.util.Base64
 import java.util.LinkedHashMap
 import java.util.zip.GZIPInputStream
@@ -20,6 +19,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import java.nio.charset.Charset
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -59,7 +59,7 @@ object ShxFontRenderer {
         if (raw.isEmpty()) return false
         val key = fontName + ":" + raw.joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val text = synchronized(rendered) { rendered[key] ?: renderText(font, raw).also { rendered[key] = it } }
-        if (text.path.isEmpty) return false
+        if (text.path.isEmpty()) return false
 
         val height = entity.textHeight.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val unit = height / font.above.coerceAtLeast(1.0)
@@ -132,7 +132,7 @@ object ShxFontRenderer {
             while (pos < end && data[pos].toInt() != 0) pos++
             if (pos >= end) return null
             pos++
-            val codes = parseCodes(data, end)
+            val codes = parseCodes(data, pos, end)
             pos = end
             shapes[number] = codes
         }
@@ -141,11 +141,53 @@ object ShxFontRenderer {
         return Font(shapes, definition[0].toDouble().coerceAtLeast(1.0), definition[1].toDouble())
     }
 
-    private fun parseCodes(data: ByteArray, end: Int): IntArray {
-        var p = -1
-        // The caller has already consumed the zero-terminated shape name.
-        // Recover the current data start from a thread-local-free cursor passed below.
-        return IntArray(0)
+    private fun parseCodes(data: ByteArray, start: Int, end: Int): IntArray {
+        var p = start
+        val out = ArrayList<Int>(64)
+        fun u8(): Int {
+            if (p >= end) throw IndexOutOfBoundsException("SHX record truncated")
+            return data[p++].toInt() and 0xff
+        }
+        fun i8(): Int {
+            val value = u8()
+            return if (value > 127) value - 256 else value
+        }
+        fun octant(): Int {
+            val value = u8()
+            return if ((value and 128) != 0) -(value and 127) else value
+        }
+        while (p < end) {
+            val code = u8()
+            out.add(code)
+            if (code == 0) break
+            when {
+                code in setOf(1, 2, 5, 6, 14) || code > 14 -> Unit
+                code == 3 || code == 4 -> out.add(u8())
+                code == 7 -> out.add(u8())
+                code == 8 -> { out.add(i8()); out.add(i8()) }
+                code == 9 -> {
+                    while (p + 1 < end) {
+                        val x = i8(); val y = i8()
+                        out.add(x); out.add(y)
+                        if (x == 0 && y == 0) break
+                    }
+                }
+                code == 10 -> { out.add(u8()); out.add(octant()) }
+                code == 11 -> {
+                    out.add(u8()); out.add(u8()); out.add(u8()); out.add(u8()); out.add(octant())
+                }
+                code == 12 -> { out.add(i8()); out.add(i8()); out.add(i8()) }
+                code == 13 -> {
+                    while (p + 1 < end) {
+                        val x = i8(); val y = i8()
+                        out.add(x); out.add(y)
+                        if (x == 0 && y == 0) break
+                        out.add(i8())
+                    }
+                }
+            }
+        }
+        return out.toIntArray()
     }
 
     private fun renderText(font: Font, bytes: ByteArray): Rendered {
