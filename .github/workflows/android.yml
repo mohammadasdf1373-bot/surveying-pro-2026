@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# CI builds the full app, including the live coordinate cursor.
+# CI builds the full app, including the v644-based Cruise Paweh drawing tabs.
 
 on:
   push:
