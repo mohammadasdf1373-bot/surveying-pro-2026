@@ -3059,8 +3059,8 @@ class PlotView(context: Context) : View(context) {
         if (android.os.Build.VERSION.SDK_INT < 28 || mode != Mode.POLYLINE) return
         runCatching {
             val loupe = polylineMagnifier ?: Magnifier.Builder(this)
-                .setSize(dpLocal(124f).toInt(), dpLocal(124f).toInt())
-                .setCornerRadius(dpLocal(62f).toFloat())
+                .setSize(dpLocal(104f).toInt(), dpLocal(104f).toInt())
+                .setCornerRadius(dpLocal(52f).toFloat())
                 .setElevation(dpLocal(10f).toFloat())
                 .apply {
                     if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(2.4f)
@@ -3094,8 +3094,9 @@ class PlotView(context: Context) : View(context) {
         // Resolve object snaps continuously at the visible arrow tip.
         // Keep the cursor graphic fixed to the finger offset; report the exact
         // snapped world coordinate and render the snap marker separately.
-        snapPreview = if (snapEnabled) findSnapVertex(cursorScreenX, cursorScreenY) else null
-        if (!snapEnabled) snapKind = ""
+        val snapActive = mode == Mode.POLYLINE || mode == Mode.DIMENSION
+        snapPreview = if (snapActive) findSnapVertex(cursorScreenX, cursorScreenY) else null
+        if (!snapActive) snapKind = ""
         onCursorMoved?.invoke(snapPreview ?: world(cursorScreenX, cursorScreenY))
         invalidate()
     }
@@ -3728,7 +3729,7 @@ class PlotView(context: Context) : View(context) {
                 val oldZoom = zoom
                 // Apply zoom and two-finger centroid movement together. Using the
                 // previous focus keeps the world point under the fingers anchored.
-                zoom = (zoom * detector.scaleFactor).coerceIn(0.15f, 100000f)
+                zoom = (zoom * detector.scaleFactor.coerceAtLeast(0.01f).pow(1.20f)).coerceIn(0.15f, 10000000f)
                 val factor = zoom / oldZoom
                 val centerX = width / 2f
                 val centerY = height / 2f
@@ -4711,13 +4712,13 @@ class PlotView(context: Context) : View(context) {
                     longPressHandler.postDelayed(pending, 500L)
                 }
                 if (mode == Mode.ALIGN_PICK) {
-                    snapPreview = if (snapEnabled || mode == Mode.POLYLINE) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
+                    snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
                     invalidate()
                 }
                 if (mode == Mode.POLYLINE) {
                     // Show the cursor immediately on entering a drawing gesture.
                     val cx = cursorX(event.x); val cy = cursorY(event.y)
-                    snapPreview = if (snapEnabled || mode == Mode.POLYLINE) findSnapVertex(cx, cy) else null
+                    snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION) findSnapVertex(cx, cy) else null
                     polylinePreview = snapPreview ?: world(cx, cy)
                     updatePolylineMagnifier(cx, cy)
                     invalidate()
@@ -4776,8 +4777,9 @@ class PlotView(context: Context) : View(context) {
                 val cx = cursorX(event.x)
                 val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
                 val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
-                snapPreview = if ((snapEnabled || mode == Mode.POLYLINE) && needsSnapPreview) findSnapVertex(cx, cy) else null
-                if (!(snapEnabled || mode == Mode.POLYLINE) || !needsSnapPreview) snapKind = ""
+                val autoObjectSnap = mode == Mode.POLYLINE || mode == Mode.DIMENSION
+                snapPreview = if (autoObjectSnap && needsSnapPreview) findSnapVertex(cx, cy) else null
+                if (!autoObjectSnap || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
                     // one-for-one; snapping is accepted only inside the small capture radius.
@@ -4831,7 +4833,7 @@ class PlotView(context: Context) : View(context) {
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
-                snapPreview = if (snapEnabled || mode == Mode.POLYLINE) findSnapVertex(releaseX, releaseY) else null
+                snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION) findSnapVertex(releaseX, releaseY) else null
                 if (mode != Mode.POLYLINE && (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT)) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -5130,7 +5132,7 @@ class PlotView(context: Context) : View(context) {
 
     private fun handleTap(x: Float, y: Float) {
         // Snap to the nearest surveyed point within 36 screen pixels.
-        val snappingActive = snapEnabled || mode == Mode.POLYLINE
+        val snappingActive = mode == Mode.POLYLINE || mode == Mode.DIMENSION
         val snappedVertex = if (snappingActive) findSnapVertex(x, y) else null
         val snapped = if (snappingActive) {
             surveyPoints.mapNotNull { point ->
