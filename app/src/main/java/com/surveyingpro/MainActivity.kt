@@ -86,7 +86,8 @@ data class DrawingDocument(
     // Large CAD geometry and viewport state stay resident for instant tab switching.
     val cadEntities: MutableList<CadEntity> = mutableListOf(),
     var viewport: DrawingViewportState? = null,
-    val layerVisibility: MutableMap<String, Boolean> = mutableMapOf()
+    val layerVisibility: MutableMap<String, Boolean> = mutableMapOf(),
+    var isOpen: Boolean = true
 )
 
 /**
@@ -1892,7 +1893,7 @@ class MainActivity : Activity() {
     private fun rebuildDrawingTabs() {
         if (!::drawingTabsRow.isInitialized) return
         drawingTabsRow.removeAllViews()
-        drawings.forEach { doc ->
+        drawings.filter { it.isOpen }.forEach { doc ->
             val active = doc.id == activeDrawingId
             val tab = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1940,24 +1941,23 @@ class MainActivity : Activity() {
     }
 
     private fun closeDrawingTab(id: String) {
-        if (drawings.size <= 1) {
-            status.text = "حداقل یک نقشه باید باز بماند. برای شروع خالی از «+» استفاده کن."
+        val closing = drawings.firstOrNull { it.id == id && it.isOpen } ?: return
+        val next = if (id == activeDrawingId) drawings.firstOrNull { it.id != id && it.isOpen } else null
+        if (id == activeDrawingId && next == null) {
+            status.text = "حداقل یک زبانه باید باز بماند؛ برای نقشه جدید از «+» استفاده کن."
             return
         }
-        val closing = drawings.firstOrNull { it.id == id } ?: return
         AlertDialog.Builder(this)
             .setTitle("بستن زبانه نقشه")
-            .setMessage("زبانه «${closing.name}» بسته شود؟ اطلاعات ذخیره‌شده نقشه در فهرست نقشه‌ها باقی می‌ماند.")
+            .setMessage("زبانه «${closing.name}» بسته شود؟ خود نقشه حذف نمی‌شود و از مدیریت نقشه‌ها دوباره قابل بازکردن است.")
             .setNegativeButton("انصراف", null)
             .setPositiveButton("بستن") { _, _ ->
-                if (id == activeDrawingId) {
-                    val next = drawings.firstOrNull { it.id != id } ?: return@setPositiveButton
-                    activateDrawing(next.id)
-                }
-                drawings.removeAll { it.id == id }
+                if (id == activeDrawingId) saveActiveDrawing()
+                closing.isOpen = false
+                if (next != null) activateDrawing(next.id)
                 persistDrawings()
                 rebuildDrawingTabs()
-                status.text = "زبانه «${closing.name}» بسته شد؛ نقشه در داده‌های ذخیره‌شده باقی ماند."
+                status.text = "زبانه «${closing.name}» بسته شد؛ برای بازکردن دوباره از مدیریت نقشه‌ها استفاده کن."
             }
             .show()
     }
@@ -2012,6 +2012,7 @@ class MainActivity : Activity() {
     private fun activateDrawing(id: String) {
         saveActiveDrawing()
         val doc = drawings.firstOrNull { it.id == id } ?: return
+        doc.isOpen = true
         loadingDrawing = true
         activeDrawingId = doc.id
         points.clear(); points.addAll(doc.points)
@@ -2093,7 +2094,7 @@ class MainActivity : Activity() {
             val array = JSONArray()
             snapshot.forEach { doc ->
                 val obj = JSONObject()
-                obj.put("id", doc.id); obj.put("name", doc.name)
+                obj.put("id", doc.id); obj.put("name", doc.name); obj.put("open", doc.isOpen)
                 val pa = JSONArray()
                 doc.points.forEach { p -> pa.put(JSONObject().apply {
                     put("id", p.id); put("e", p.e); put("n", p.n); put("h", p.h)
@@ -2151,7 +2152,7 @@ class MainActivity : Activity() {
             val array = JSONArray(saved)
             for (i in 0 until array.length()) {
                 val obj = array.getJSONObject(i)
-                val doc = DrawingDocument(obj.optString("id"), obj.optString("name", "نقشه ${i+1}"))
+                val doc = DrawingDocument(obj.optString("id"), obj.optString("name", "نقشه ${i+1}"), isOpen = obj.optBoolean("open", true))
                 val pa = obj.optJSONArray("points") ?: JSONArray()
                 for (j in 0 until pa.length()) {
                     val p = pa.getJSONObject(j)
@@ -2205,6 +2206,7 @@ class MainActivity : Activity() {
                 drawings.add(first); activeDrawingId = first.id
             }
             val active = drawings.first { it.id == activeDrawingId }
+            active.isOpen = true
             points.clear(); points.addAll(active.points)
             lines.clear(); active.lines.forEach { lines.add(it.toMutableList()) }
             activeLine = active.activeLine.toMutableList()
