@@ -9,6 +9,7 @@ jobs:
   parser-smoke-test:
     if: github.ref == 'refs/heads/qcad-dxflib-android-lab'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,23 +30,36 @@ jobs:
   qcad-core-import:
     if: github.ref == 'refs/heads/qcad-real-core-android'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       QT_QPA_PLATFORM: offscreen
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
     steps:
       - name: Checkout pinned QCAD source
         uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: qcad-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/qcad/**', 'qcad-core-lab/**', '.github/workflows/qcad-dxflib-lab.yml') }}
+          restore-keys: |
+            qcad-ccache-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Qt 6 build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ zlib1g-dev libfreetype-dev \
+          sudo apt-get install -y cmake ninja-build g++ ccache zlib1g-dev libfreetype-dev \
             qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
             qt6-svg-dev libqt6opengl6-dev
+          ccache --show-stats
       - name: Configure against upstream QCAD CMake modules
-        run: cmake -S qcad-core-lab -B build-qcad-core -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S qcad-core-lab -B build-qcad-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Compile QCAD core, entity, operations and DXF importer
-        run: cmake --build build-qcad-core --target qcad_core_import_probe --parallel 2
+        run: |
+          cmake --build build-qcad-core --target qcad_core_import_probe --parallel 2 --verbose
+          ccache --show-stats
       - name: Import fixture using QCAD RDxfImporter
         run: |
           ./build-qcad-core/qcad_core_import_probe qcad-dxflib-lab/fixtures/smoke.dxf | tee qcad-core-result.json
