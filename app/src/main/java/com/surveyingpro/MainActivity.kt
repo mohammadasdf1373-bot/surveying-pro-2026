@@ -3100,7 +3100,8 @@ class PlotView(context: Context) : View(context) {
     // changing the CAD camera, geometry, snapping, or drawing coordinates.
     private var polylineMagnifier: Magnifier? = null
     private fun updatePolylineMagnifier(sourceX: Float, sourceY: Float) {
-        if (android.os.Build.VERSION.SDK_INT < 28 || mode != Mode.POLYLINE) return
+        if (android.os.Build.VERSION.SDK_INT < 28 ||
+            (mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK)) return
         runCatching {
             val loupe = polylineMagnifier ?: Magnifier.Builder(this)
                 .setSize(dpLocal(104f).toInt(), dpLocal(104f).toInt())
@@ -4811,7 +4812,11 @@ class PlotView(context: Context) : View(context) {
                     longPressHandler.postDelayed(pending, 500L)
                 }
                 if (mode == Mode.ALIGN_PICK) {
-                    snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION) findSnapVertex(event.x, event.y - dpLocal(48f)) else null
+                    val alignX = cursorX(event.x)
+                    val alignY = event.y - dpLocal(48f)
+                    snapPreview = findSnapVertex(alignX, alignY)
+                    postInvalidateOnAnimation()
+                    post { if (mode == Mode.ALIGN_PICK) updatePolylineMagnifier(alignX, alignY) }
                     invalidate()
                 }
                 if (mode == Mode.POLYLINE) {
@@ -4879,7 +4884,7 @@ class PlotView(context: Context) : View(context) {
                 val cx = cursorX(event.x)
                 val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
                 val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
-                val autoObjectSnap = mode == Mode.POLYLINE || mode == Mode.DIMENSION
+                val autoObjectSnap = mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK
                 snapPreview = if (autoObjectSnap && needsSnapPreview) findSnapVertex(cx, cy) else null
                 if (!autoObjectSnap || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
@@ -4890,6 +4895,11 @@ class PlotView(context: Context) : View(context) {
                     // the latest END/MID/INT/etc. glyph, not the previous frame.
                     postInvalidateOnAnimation()
                     post { if (mode == Mode.POLYLINE) updatePolylineMagnifier(cx, cy) }
+                    invalidate()
+                } else if (mode == Mode.ALIGN_PICK) {
+                    // ALIGN uses the same live object-snap resolver and loupe as CAD drafting.
+                    postInvalidateOnAnimation()
+                    post { if (mode == Mode.ALIGN_PICK) updatePolylineMagnifier(cx, cy) }
                     invalidate()
                 }
                 if (mode == Mode.ALIGN_PICK || mode == Mode.PASTE || mode == Mode.POLYLINE || snapPreview != null) invalidate()
@@ -4938,7 +4948,7 @@ class PlotView(context: Context) : View(context) {
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
                 val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
-                snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION) findSnapVertex(releaseX, releaseY) else null
+                snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK) findSnapVertex(releaseX, releaseY) else null
                 if (mode != Mode.POLYLINE && (longPressTriggered || mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT)) {
                     boxEndX = event.x
                     boxEndY = event.y
@@ -5248,7 +5258,7 @@ class PlotView(context: Context) : View(context) {
 
     private fun handleTap(x: Float, y: Float) {
         // Snap to the nearest surveyed point within 36 screen pixels.
-        val snappingActive = mode == Mode.POLYLINE || mode == Mode.DIMENSION
+        val snappingActive = mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK
         val snappedVertex = if (snappingActive) findSnapVertex(x, y) else null
         val snapped = if (snappingActive) {
             surveyPoints.mapNotNull { point ->
@@ -5310,7 +5320,7 @@ class PlotView(context: Context) : View(context) {
             }
             Mode.ALIGN_PICK -> {
                 // ALIGN confirms only a real snap target. No wide-radius nearest-point fallback.
-                val picked = if (snapEnabled) findSnapVertex(x, y) else null
+                val picked = findSnapVertex(x, y)
                 if (picked != null) {
                     selectedVertex = picked
                     selectedPointId = surveyPoints.firstOrNull { p ->
