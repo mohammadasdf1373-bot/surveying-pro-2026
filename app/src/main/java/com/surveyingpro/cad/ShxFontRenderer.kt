@@ -287,7 +287,7 @@ object ShxFontRenderer {
                         if (!skipNext) drawBulge(s, path, x.toDouble(), y.toDouble(), bulge.toDouble())
                     }
                 }
-                14 -> if (true) skipNext = true
+                14 -> { skipNext = true; continue }
             }
             skipNext = false
         }
