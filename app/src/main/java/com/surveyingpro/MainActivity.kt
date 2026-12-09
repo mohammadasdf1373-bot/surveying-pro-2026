@@ -4631,8 +4631,7 @@ class PlotView(context: Context) : View(context) {
     fun drawSnapOverlay(canvas: Canvas) {
         if (multiTouchGesture) return
 
-        // Live polyline rubber-band, cursor tether and measurement label stay
-        // on the main transparent overlay; the loupe source remains clean.
+        // Polyline rubber-band stays separate from the native magnifier source.
         if (mode == Mode.POLYLINE && polylinePreview != null) {
             val polylineStart = currentLine.lastOrNull()
             val liveTarget = polylinePreview!!
@@ -4656,8 +4655,6 @@ class PlotView(context: Context) : View(context) {
                 val midX = (startScreen.x + lineTargetScreen.x) / 2f
                 val midY = (startScreen.y + lineTargetScreen.y) / 2f
                 drawMapLabel(canvas, "L ${fmt(length)} m   ∠ ${String.format(Locale.US, "%.2f", angle)}°", midX + 12f, midY - 16f)
-            } else {
-                drawMapLabel(canvas, "نقطه شروع را انتخاب کنید", targetScreen.x + 18f, targetScreen.y - 22f)
             }
             paint.color = Color.LTGRAY
             paint.strokeWidth = dpLocal(1.5f)
@@ -4665,50 +4662,88 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
         }
 
-        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION) || snapPreview == null) return
+        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION) || snapPreview == null || snapKind.isBlank()) return
         val p = screen(snapPreview!!)
-        val r = dpLocal(3.8f)
+        val r = dpLocal(5.0f)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dpLocal(1.35f)
         paint.strokeCap = Paint.Cap.SQUARE
+        paint.pathEffect = null
         paint.color = Color.rgb(35, 205, 145)
+
+        // AutoCAD-style Object Snap glyphs: symbol only, no text and no generic
+        // crosshair. Each glyph is centered on the resolved world coordinate.
         when (snapKind) {
-            "END", "NODE" -> {
-                canvas.drawRect(p.x-r, p.y-r, p.x+r, p.y+r, paint)
-                canvas.drawCircle(p.x, p.y, dpLocal(1.1f), paint)
-            }
+            "END" -> canvas.drawRect(p.x-r, p.y-r, p.x+r, p.y+r, paint)
             "MID" -> {
                 val glyph = Path().apply {
-                    moveTo(p.x, p.y-r); lineTo(p.x+r, p.y)
-                    lineTo(p.x, p.y+r); lineTo(p.x-r, p.y); close()
+                    moveTo(p.x, p.y-r)
+                    lineTo(p.x+r, p.y+r*0.8f)
+                    lineTo(p.x-r, p.y+r*0.8f)
+                    close()
                 }
                 canvas.drawPath(glyph, paint)
             }
-            "INT", "APPINT" -> {
+            "CEN", "GCEN" -> canvas.drawCircle(p.x, p.y, r, paint)
+            "NODE" -> {
                 canvas.drawCircle(p.x, p.y, r, paint)
-                canvas.drawLine(p.x-r, p.y-r, p.x+r, p.y+r, paint)
-                canvas.drawLine(p.x-r, p.y+r, p.x+r, p.y-r, paint)
-            }
-            "CEN", "GCEN" -> {
-                canvas.drawCircle(p.x, p.y, r, paint)
-                canvas.drawLine(p.x-r, p.y, p.x+r, p.y, paint)
-                canvas.drawLine(p.x, p.y-r, p.x, p.y+r, paint)
+                canvas.drawLine(p.x-r*0.72f, p.y-r*0.72f, p.x+r*0.72f, p.y+r*0.72f, paint)
+                canvas.drawLine(p.x-r*0.72f, p.y+r*0.72f, p.x+r*0.72f, p.y-r*0.72f, paint)
             }
             "QUAD" -> {
                 val glyph = Path().apply {
-                    moveTo(p.x, p.y-r); lineTo(p.x+r, p.y+r)
-                    lineTo(p.x-r, p.y+r); close()
+                    moveTo(p.x, p.y-r)
+                    lineTo(p.x+r, p.y)
+                    lineTo(p.x, p.y+r)
+                    lineTo(p.x-r, p.y)
+                    close()
                 }
                 canvas.drawPath(glyph, paint)
             }
-            else -> {
-                canvas.drawCircle(p.x, p.y, r, paint)
-                canvas.drawLine(p.x-r*1.35f, p.y, p.x+r*1.35f, p.y, paint)
+            "INT" -> {
+                canvas.drawLine(p.x-r, p.y-r, p.x+r, p.y+r, paint)
+                canvas.drawLine(p.x-r, p.y+r, p.x+r, p.y-r, paint)
             }
+            "APPINT" -> {
+                canvas.drawRect(p.x-r, p.y-r, p.x+r, p.y+r, paint)
+                canvas.drawLine(p.x-r*0.72f, p.y-r*0.72f, p.x+r*0.72f, p.y+r*0.72f, paint)
+                canvas.drawLine(p.x-r*0.72f, p.y+r*0.72f, p.x+r*0.72f, p.y-r*0.72f, paint)
+            }
+            "EXT" -> {
+                paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(dpLocal(2.2f), dpLocal(1.8f)), 0f)
+                canvas.drawLine(p.x-r*1.35f, p.y, p.x+r*1.35f, p.y, paint)
+                paint.pathEffect = null
+            }
+            "PERP" -> {
+                val path = Path().apply {
+                    moveTo(p.x-r, p.y-r)
+                    lineTo(p.x-r, p.y+r)
+                    lineTo(p.x+r, p.y+r)
+                }
+                canvas.drawPath(path, paint)
+            }
+            "TAN" -> {
+                canvas.drawCircle(p.x, p.y-r*0.25f, r*0.72f, paint)
+                canvas.drawLine(p.x-r*1.35f, p.y+r*0.72f, p.x+r*1.35f, p.y+r*0.72f, paint)
+            }
+            "NEAR" -> {
+                val path = Path().apply {
+                    moveTo(p.x-r, p.y-r)
+                    lineTo(p.x+r, p.y-r)
+                    lineTo(p.x, p.y)
+                    lineTo(p.x+r, p.y+r)
+                    lineTo(p.x-r, p.y+r)
+                    lineTo(p.x, p.y)
+                    close()
+                }
+                canvas.drawPath(path, paint)
+            }
+            "PAR" -> {
+                canvas.drawLine(p.x-r, p.y+r, p.x+r*0.25f, p.y-r, paint)
+                canvas.drawLine(p.x-r*0.25f, p.y+r, p.x+r, p.y-r, paint)
+            }
+            else -> canvas.drawCircle(p.x, p.y, r, paint)
         }
-        // Short, fine crosshair centered on the exact geometry snap coordinate.
-        canvas.drawLine(p.x-dpLocal(4.5f), p.y, p.x+dpLocal(4.5f), p.y, paint)
-        canvas.drawLine(p.x, p.y-dpLocal(4.5f), p.x, p.y+dpLocal(4.5f), paint)
     }
 
     private fun dpLocal(v: Float): Float = v * resources.displayMetrics.density
