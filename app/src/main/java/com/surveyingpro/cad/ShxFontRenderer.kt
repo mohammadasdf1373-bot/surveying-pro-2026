@@ -75,9 +75,9 @@ object ShxFontRenderer {
         val anchorX = entity.textAlignmentX ?: entity.xy[0]
         val anchorY = entity.textAlignmentY ?: entity.xy[1]
         val verticalOffset = when (entity.textVerticalAlignment) {
-            1 -> -font.below
+            1 -> font.below
             2 -> -(font.above - font.below) / 2.0
-            3 -> font.above
+            3 -> -font.above
             else -> 0.0
         }
 
