@@ -192,6 +192,9 @@ class CadView(context: Context) : View(context) {
      * rendering remains on its existing cached path and is not modified.
      */
     private fun drawCadText(canvas: Canvas, entity: CadEntity) {
+        // SHX text uses byte-indexed stroke glyphs. Render known bundled fonts
+        // before the Unicode/StaticLayout fallback; geometry paths are untouched.
+        if (ShxFontRenderer.draw(context, canvas, entity, scale, ::worldToScreenX, ::worldToScreenY)) return
         val raw = entity.textContent ?: return
         val content = raw.replace("\\P", "\n").replace("\\~", " ")
         if (content.isBlank()) return
