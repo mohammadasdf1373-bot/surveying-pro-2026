@@ -47,7 +47,7 @@ target_link_libraries(qcad_core_import_probe PRIVATE
     qcadoperations
     qcadentity
     qcadcore
-    Qt::Core
-    Qt::Gui
-    Qt::Widgets
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
 )
