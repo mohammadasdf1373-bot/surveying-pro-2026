@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: qcad-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/qcad/**', 'qcad-core-lab/**', '.github/workflows/qcad-dxflib-lab.yml') }}
+          key: qcad-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/qcad/**') }}-${{ hashFiles('qcad-core-lab/**') }}-${{ hashFiles('.github/workflows/qcad-dxflib-lab.yml') }}
           restore-keys: |
             qcad-ccache-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Qt 6 build dependencies
