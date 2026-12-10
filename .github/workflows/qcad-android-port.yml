@@ -32,7 +32,7 @@ jobs:
           python3 -m pip install --user aqtinstall==3.3.0
           export PATH="$HOME/.local/bin:$PATH"
           aqt list-qt linux desktop --arch 6.8.3
-          aqt list-qt linux desktop --modules 6.8.3 gcc_64 || true
+          aqt list-qt linux desktop --modules 6.8.3 linux_gcc_64 || true
           aqt list-qt all_os android --arch 6.8.3 || true
       - name: Install host Qt tools
         uses: jurplel/install-qt-action@v4
@@ -40,7 +40,7 @@ jobs:
           version: '6.8.3'
           host: linux
           target: desktop
-          arch: gcc_64
+          arch: linux_gcc_64
           modules: qtsvg qtdeclarative
           dir: '${{ runner.temp }}/Qt'
       - name: Install Qt Android arm64
