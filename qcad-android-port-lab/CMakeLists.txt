@@ -11,7 +11,7 @@ if(ANDROID)
     if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
         message(FATAL_ERROR "QCAD Android port currently supports arm64-v8a only; got: ${ANDROID_ABI}")
     endif()
-    set(ANDROID_PLATFORM android-35 CACHE STRING "Minimum Android API" FORCE)
+    set(ANDROID_PLATFORM android-23 CACHE STRING "Minimum Android API" FORCE)
     set(CMAKE_ANDROID_STL_TYPE c++_shared CACHE STRING "Android C++ runtime" FORCE)
 endif()
 
@@ -45,4 +45,4 @@ target_link_libraries(surveying_qcad PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets
 )
 
-# Trigger the dedicated Android 15 / arm64 QCAD cross-compilation workflow.
+# Trigger the Android arm64 QCAD cross-compilation workflow.
