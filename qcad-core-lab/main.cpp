@@ -2,6 +2,10 @@
 #include <QTextStream>
 #include <QVariantMap>
 #include <QString>
+#include <QFileInfo>
+#include <QElapsedTimer>
+
+#include <sys/resource.h>
 
 #include "RDocument.h"
 #include "RMemoryStorage.h"
@@ -29,20 +33,29 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    const QString fileName = QString::fromLocal8Bit(argv[1]);
+    const QFileInfo fileInfo(fileName);
+    if (!fileInfo.exists() || !fileInfo.isFile()) {
+        err << "DXF_file_not_found: " << fileName << "\n";
+        RSettings::uninit();
+        return 2;
+    }
+
     int result = 0;
     {
-        // Keep every QCAD object in this scope. In particular, the document
-        // must be destroyed before RSettings::uninit() tears down global
-        // QCAD settings that its owned objects may consult during teardown.
+        // Keep every QCAD object in this scope. The document and importer
+        // must be destroyed before global QCAD settings are uninitialized.
         RMemoryStorage storage;
         RSpatialIndexSimple spatialIndex;
         RDocument document(storage, spatialIndex);
-
-        // This is QCAD's own importer. It creates QCAD REntity objects and
-        // stores them in QCAD's RDocument/RMemoryStorage model.
         RDxfImporter importer(document);
-        const QString fileName = QString::fromLocal8Bit(argv[1]);
-        if (!importer.importFile(fileName, QString(), QVariantMap())) {
+
+        QElapsedTimer importTimer;
+        importTimer.start();
+        const bool imported = importer.importFile(fileName, QString(), QVariantMap());
+        const qint64 importMs = importTimer.elapsed();
+
+        if (!imported) {
             err << "QCAD_RDxfImporter_failed: " << fileName << "\n";
             result = 3;
         } else {
@@ -50,17 +63,38 @@ int main(int argc, char** argv) {
                 return storage.queryAllEntities(false, true, type).size();
             };
 
+            const int lineCount = count(RS::EntityLine);
+            const int polylineCount = count(RS::EntityPolyline);
+            const int circleCount = count(RS::EntityCircle);
+            const int arcCount = count(RS::EntityArc);
+            const int splineCount = count(RS::EntitySpline);
+            const int textCount = count(RS::EntityText);
+            const int hatchCount = count(RS::EntityHatch);
+            const int insertCount = count(RS::EntityBlockRef);
+            const int totalEntities = storage.queryAllEntities(false, true).size();
+
+            struct rusage usage {};
+            long peakRssKb = -1;
+            if (getrusage(RUSAGE_SELF, &usage) == 0) {
+                // Linux reports ru_maxrss in KiB.
+                peakRssKb = usage.ru_maxrss;
+            }
+
             out << "{"
                 << "\"ok\":true,"
                 << "\"engine\":\"QCAD_RDxfImporter\","
-                << "\"LINE\":" << count(RS::EntityLine) << ","
-                << "\"POLYLINE\":" << count(RS::EntityPolyline) << ","
-                << "\"CIRCLE\":" << count(RS::EntityCircle) << ","
-                << "\"ARC\":" << count(RS::EntityArc) << ","
-                << "\"SPLINE\":" << count(RS::EntitySpline) << ","
-                << "\"TEXT\":" << count(RS::EntityText) << ","
-                << "\"HATCH\":" << count(RS::EntityHatch) << ","
-                << "\"INSERT\":" << count(RS::EntityBlockRef) << ","
+                << "\"file_bytes\":" << fileInfo.size() << ","
+                << "\"import_ms\":" << importMs << ","
+                << "\"peak_rss_kb\":" << peakRssKb << ","
+                << "\"total_entities\":" << totalEntities << ","
+                << "\"LINE\":" << lineCount << ","
+                << "\"POLYLINE\":" << polylineCount << ","
+                << "\"CIRCLE\":" << circleCount << ","
+                << "\"ARC\":" << arcCount << ","
+                << "\"SPLINE\":" << splineCount << ","
+                << "\"TEXT\":" << textCount << ","
+                << "\"HATCH\":" << hatchCount << ","
+                << "\"INSERT\":" << insertCount << ","
                 << "\"layers\":" << storage.queryAllLayers().size() << ","
                 << "\"blocks\":" << storage.queryAllBlocks().size()
                 << "}" << Qt::endl;
