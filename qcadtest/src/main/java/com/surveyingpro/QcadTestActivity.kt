@@ -11,6 +11,7 @@ import java.io.File
 
 class QcadTestActivity : Activity() {
     private lateinit var report: TextView
+    private var initialized = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,16 +55,18 @@ class QcadTestActivity : Activity() {
         val lib = File(nativeDir, "libsurveying_qcad.so")
         report.text = buildString {
             appendLine("معماری گوشی: $abi")
-            appendLine("مسیر کتابخانه‌ها: $nativeDir")
-            appendLine("libsurveying_qcad.so موجود: ${lib.exists()} (${lib.length()} bytes)")
-            appendLine("بارگذاری توسط Android linker: ${QcadNative.loaded}")
+            appendLine("مسیر کتابخانه‌های استخراج‌شده: $nativeDir")
+            appendLine("فایل در مسیر استخراج‌شده: ${lib.exists()} (${lib.length()} bytes)")
+            appendLine("بارگذاری واقعی توسط Android linker: ${QcadNative.loaded}")
             appendLine()
             if (QcadNative.loaded) {
                 appendLine("نتیجه: کتابخانه اصلی و وابستگی‌های مستقیم آن بارگذاری شدند.")
+                appendLine("نکته: در حالت بارگذاری مستقیم از APK، نبود فایل در مسیر استخراج‌شده طبیعی است.")
             } else {
                 appendLine("خطای دقیق بارگذاری:")
                 appendLine(QcadNative.loadError ?: "نامشخص")
             }
+            if (initialized) appendLine("وضعیت Qt/QCAD: راه‌اندازی موفق")
         }
     }
 
@@ -72,22 +75,32 @@ class QcadTestActivity : Activity() {
             showLoadReport()
             return
         }
-        report.text = "در حال راه‌اندازی QCoreApplication و هسته QCAD..."
-        Thread {
-            try {
-                val ok = QcadNative.initializeNative()
-                runOnUiThread {
-                    report.text = if (ok) "موفق: هسته Qt/QCAD راه‌اندازی شد." else "ناموفق: initializeNative مقدار false برگرداند."
-                }
-            } catch (t: Throwable) {
-                runOnUiThread { report.text = "خطای راه‌اندازی:\\n" + android.util.Log.getStackTraceString(t) }
+        if (initialized) {
+            report.text = "Qt/QCAD قبلاً راه‌اندازی شده است. اکنون می‌توانی فایل DXF را آزمایش کنی."
+            return
+        }
+        report.text = "در حال راه‌اندازی Qt و هسته QCAD روی نخ اصلی Android..."
+        // QCoreApplication must be created on Android's main/UI thread.
+        // Calling it from the previous worker Thread caused the app to terminate.
+        try {
+            initialized = QcadNative.initializeNative()
+            report.text = if (initialized) {
+                "موفق: QCoreApplication و هسته QCAD راه‌اندازی شدند."
+            } else {
+                "ناموفق: initializeNative مقدار false برگرداند."
             }
-        }.start()
+        } catch (t: Throwable) {
+            report.text = "خطای راه‌اندازی:\\n" + android.util.Log.getStackTraceString(t)
+        }
     }
 
     private fun chooseDxf() {
         if (!QcadNative.loaded) {
             showLoadReport()
+            return
+        }
+        if (!initialized) {
+            report.text = "ابتدا گزینه ۲ را اجرا کن تا Qt/QCAD راه‌اندازی شود."
             return
         }
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
