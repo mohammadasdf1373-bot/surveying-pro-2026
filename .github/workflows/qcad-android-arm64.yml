@@ -139,7 +139,7 @@ jobs:
           mkdir -p "$JNI_DIR"
           # QCAD is split into several shared libraries. Package every QCAD/OpenNURBS
           # shared object, not only libsurveying_qcad.so, or Android's linker rejects it.
-          find build/qcad-android-arm64 -type f -name '*.so' -exec cp -f {} "$JNI_DIR/" \;
+          find build/qcad-android-arm64 third_party/qcad/release third_party/qcad/plugins -type f -name '*.so' -exec cp -f {} "$JNI_DIR/" \;
           # Bundle the Qt 6 Android runtime libraries with their original SONAMEs.
           find "$QT_ROOT/lib" -maxdepth 1 -type f -name '*.so' -exec cp -f {} "$JNI_DIR/" \;
           # Ensure the Android C++ shared runtime is present.
