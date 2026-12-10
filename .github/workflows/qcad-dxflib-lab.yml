@@ -106,3 +106,72 @@ jobs:
             qcad-complex-result.json
           if-no-files-found: warn
           retention-days: 14
+
+  qcad-android-arm64:
+    if: github.ref == 'refs/heads/qcad-real-core-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout pinned QCAD source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install Qt 6.10.2 for Android ARM64
+        id: qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.2"
+          host: linux
+          target: android
+          arch: android_arm64_v8a
+          modules: qtsvg qtdeclarative
+          cache: true
+      - name: Configure upstream QCAD modules for Android
+        shell: bash
+        env:
+          QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
+          QT_HOST: ${{ steps.qt.outputs.qt-host-path }}
+        run: |
+          set -euo pipefail
+          chmod +x "$QT_ROOT/bin/qt-cmake"
+          "$QT_ROOT/bin/qt-cmake" \
+            -S qcad-android-port-lab \
+            -B build/qcad-android-arm64 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT" \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DANDROID_SDK_ROOT="$ANDROID_HOME" \
+            -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" \
+            -DANDROID_PLATFORM=android-23
+      - name: Compile QCAD core, entities, operations and RDxfImporter JNI
+        run: cmake --build build/qcad-android-arm64 --parallel 2
+      - name: Verify Android ARM64 native library
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIB="build/qcad-android-arm64/libsurveying_qcad.so"
+          test -s "$LIB"
+          file "$LIB"
+          readelf -h "$LIB" | grep -E "Class:|Machine:"
+      - name: Upload QCAD Android ARM64 native library
+        uses: actions/upload-artifact@v4
+        with:
+          name: QCAD-Android-ARM64-native
+          path: build/qcad-android-arm64/libsurveying_qcad.so
+          if-no-files-found: error
+          retention-days: 30
