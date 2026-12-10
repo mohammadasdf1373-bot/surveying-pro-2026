@@ -17,6 +17,7 @@ import android.webkit.JavascriptInterface
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import java.io.File
 import android.view.*
 import android.widget.*
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -1058,6 +1059,32 @@ class MainActivity : Activity() {
      * as a reason to silently switch the whole drawing to the legacy importer.
      */
     private fun importDxf(uri: Uri) {
+        // First pass through the embedded native QCAD importer on ARM64.
+        // The current PlotView consumes CadEntity, so the existing bounded
+        // streaming decoder remains the geometry adapter until native entity
+        // serialization is completed. QCAD failures never block legacy import.
+        var qcadEntityCount: Int? = null
+        var qcadDiagnostic: String? = null
+        if (QcadNative.isAvailable()) {
+            val nativeInput = File.createTempFile("survey-qcad-", ".dxf", cacheDir)
+            try {
+                runOnUiThread { status.text = "در حال آماده‌سازی فایل برای موتور QCAD…" }
+                contentResolver.openInputStream(uri)?.use { source ->
+                    nativeInput.outputStream().buffered().use { target -> source.copyTo(target) }
+                } ?: throw Exception("فایل DXF خوانده نشد.")
+                if (!QcadNative.initializeNative()) throw Exception("راه‌اندازی Qt/QCAD ناموفق بود.")
+                val probe = JSONObject(QcadNative.importProbe(nativeInput.absolutePath))
+                if (probe.optBoolean("ok")) {
+                    qcadEntityCount = probe.optInt("entities")
+                } else {
+                    qcadDiagnostic = probe.optString("error", "خطای نامشخص موتور QCAD")
+                }
+            } catch (error: Throwable) {
+                qcadDiagnostic = error.message ?: error.javaClass.simpleName
+            } finally {
+                nativeInput.delete()
+            }
+        }
         val staging = GeometryStore()
         // Keep only a small bounded batch in memory; index each batch under one
         // GeometryStore lock instead of synchronizing once per imported entity.
@@ -1095,13 +1122,19 @@ class MainActivity : Activity() {
                 // Only New Map calls clearDrawingState() and starts with an empty CAD store.
                 plot.appendCadGeometry(staging)
                 plot.resetView()
-                status.text = if (summary.unsupportedEntities > 0) {
+                val qcadStatus = when {
+                    qcadEntityCount != null -> " | بررسی QCAD موفق: $qcadEntityCount عارضه"
+                    qcadDiagnostic != null -> " | QCAD در دسترس نبود؛ موتور سریع ادامه داد"
+                    QcadNative.isAvailable() -> " | بررسی QCAD انجام نشد"
+                    else -> " | دستگاه/ABI فاقد کتابخانه QCAD؛ موتور سریع ادامه داد"
+                }
+                status.text = (if (summary.unsupportedEntities > 0) {
                     "ورود با موتور CAD سریع انجام شد | عوارض: ${summary.importedEntities} | " +
                     "موارد پشتیبانی‌نشده و ردشده: ${summary.unsupportedEntities} " +
                     "(${summary.unsupportedTypes.take(5).joinToString()})"
                 } else {
                     "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
-                }
+                }) + qcadStatus
             }
         } catch (error: Exception) {
             throw Exception("ورود با موتور CAD سریع ناموفق بود: ${error.message}")
