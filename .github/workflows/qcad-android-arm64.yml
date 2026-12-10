@@ -49,12 +49,24 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
 
+      # Qt for Android packages are published under the all_os host.
+      # Qt's Android SDK also requires matching desktop host tools.
+      - name: Install Qt 6.8.3 desktop host tools
+        id: qt_host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: linux
+          target: desktop
+          arch: gcc_64
+          cache: true
+
       - name: Install Qt 6.8.3 for Android ARM64
         id: qt
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.8.3"
-          host: linux
+          host: all_os
           target: android
           arch: android_arm64_v8a
           cache: true
@@ -63,7 +75,7 @@ jobs:
         shell: bash
         env:
           QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
-          QT_HOST: ${{ steps.qt.outputs.qt-host-path }}
+          QT_HOST: ${{ steps.qt_host.outputs.qt-root-dir }}
         run: |
           set -euo pipefail
           echo "Qt target: $QT_ROOT"
@@ -77,7 +89,7 @@ jobs:
         shell: bash
         env:
           QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
-          QT_HOST: ${{ steps.qt.outputs.qt-host-path }}
+          QT_HOST: ${{ steps.qt_host.outputs.qt-root-dir }}
         run: |
           set -euo pipefail
           chmod +x "$QT_ROOT/bin/qt-cmake"
