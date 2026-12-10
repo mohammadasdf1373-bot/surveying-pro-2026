@@ -27,6 +27,31 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Apply Android platform guard for desktop X11 code in upstream QCAD
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("third_party/qcad/src/core/RSPlatform.cpp")
+          s = p.read_text()
+          replacements = [
+              ("#if defined(Q_OS_LINUX)\n#include <X11/Xlib.h>",
+               "#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\n#include <X11/Xlib.h>"),
+              ('QString RS::getWindowManagerId() {\n    static QString wm = "";\n\n#if defined(Q_OS_LINUX)',
+               'QString RS::getWindowManagerId() {\n    static QString wm = "";\n\n#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)'),
+              ('#elif defined(Q_OS_LINUX)\n\n    dpy = NULL;',
+               '#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\n\n    dpy = NULL;')
+          ]
+          for old, new in replacements:
+              count = s.count(old)
+              if count != 1:
+                  raise SystemExit(f"Expected exactly one QCAD patch target, got {count}: {old[:80]!r}")
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          print("Patched RSPlatform.cpp: Android no longer compiles or calls desktop X11 window-manager code.")
+          PY
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
