@@ -24,7 +24,7 @@ endif()
 set(BUILD_QT6 ON CACHE BOOL "Build QCAD against Qt 6" FORCE)
 include("${QCAD_SOURCE_DIR}/CMakeInclude.txt")
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network OpenGL Sql Svg Xml PrintSupport Qml)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network OpenGL Sql Xml PrintSupport)
 
 add_subdirectory("${QCAD_SOURCE_DIR}/src/3rdparty/opennurbs" "${CMAKE_BINARY_DIR}/qcad-opennurbs")
 add_subdirectory("${QCAD_SOURCE_DIR}/src/3rdparty/dxflib" "${CMAKE_BINARY_DIR}/qcad-dxflib")
