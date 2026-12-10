@@ -22,6 +22,17 @@
 static QCoreApplication* g_qtApplication = nullptr;
 static std::mutex g_qcadMutex;
 
+// Qt's Android QtCore library also exports JNI_OnLoad. When this bridge does
+// not define the symbol, ART may resolve JNI_OnLoad through DT_NEEDED and call
+// Qt's loader hook before the Qt Android Java bootstrap (QtActivity/QtLoader)
+// exists. That makes System.loadLibrary("surveying_qcad") fail with JNI_ERR.
+// This bridge is a headless QCAD importer, so deliberately provide its own
+// minimal JNI entry point and initialize QCoreApplication explicitly later.
+extern "C" JNIEXPORT jint JNICALL
+JNI_OnLoad(JavaVM*, void*) {
+    return JNI_VERSION_1_6;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_surveyingpro_QcadNative_initializeNative(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(g_qcadMutex);
