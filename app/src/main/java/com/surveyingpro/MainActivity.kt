@@ -3752,7 +3752,11 @@ class PlotView(context: Context) : View(context) {
     fun appendCadGeometry(store: GeometryStore) {
         if (store.size() == 0) return
         cadGeometry.addAll(store.all())
+        // Imported QCAD entities change the world-space geometry cache as well
+        // as the visible spatial query. Invalidate both before rebuilding paths.
+        invalidateCadRenderCache()
         invalidateVisibleCadQuery()
+        scheduleLinePathBuild()
         invalidate()
     }
 
