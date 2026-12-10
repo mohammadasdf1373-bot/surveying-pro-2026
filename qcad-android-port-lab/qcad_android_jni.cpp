@@ -41,8 +41,8 @@ Java_com_surveyingpro_QcadNative_importProbe(JNIEnv* env, jobject, jstring path)
     const bool ok = importer.importFile(fileName, QString(), QVariantMap());
     const int count = ok ? storage->queryAllEntities(false, true).size() : 0;
     const QString result = ok
-        ? QStringLiteral("{\\"ok\\":true,\\"engine\\":\\"QCAD_RDxfImporter\\",\\"entities\\":%1}").arg(count)
-        : QStringLiteral("{\\"ok\\":false,\\"engine\\":\\"QCAD_RDxfImporter\\",\\"error\\":\\"import failed\\"}");
+        ? QStringLiteral("{\"ok\":true,\"engine\":\"QCAD_RDxfImporter\",\"entities\":%1}").arg(count)
+        : QStringLiteral("{\"ok\":false,\"engine\":\"QCAD_RDxfImporter\",\"error\":\"import failed\"}");
     delete document;
     delete spatialIndex;
     delete storage;
