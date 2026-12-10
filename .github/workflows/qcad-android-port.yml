@@ -76,6 +76,8 @@ jobs:
           block = s[start:end]
           if "__ANDROID_API__ < 29" not in block:
               brace = block.index("{")
+              close = block.rfind("}")
+              body = block[brace+1:close]
               block = block[:brace+1] + """
           #if defined(__ANDROID_API__) && __ANDROID_API__ < 29
             // Android 6-9: skip system-font lookup; keep the CAD geometry engine enabled.
@@ -83,8 +85,9 @@ jobs:
             (void)font;
             return nullptr;
           #else
-          """ + block[brace+1:] + """
+          """ + body + """
           #endif
+          }
           """
               s = s[:start] + block + s[end:]
               p.write_text(s)
