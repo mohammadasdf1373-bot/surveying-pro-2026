@@ -49,15 +49,14 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
 
-      - name: Install Qt 6.10.2 for Android ARM64
+      - name: Install Qt 6.8.3 for Android ARM64
         id: qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.10.2"
+          version: "6.8.3"
           host: linux
           target: android
           arch: android_arm64_v8a
-          modules: qtsvg qtdeclarative
           cache: true
 
       - name: Verify Qt and Android toolchains
