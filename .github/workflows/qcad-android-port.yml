@@ -92,6 +92,44 @@ jobs:
               s = s[:start] + block + s[end:]
               p.write_text(s)
           PY
+      - name: Remove desktop-only X11 and file-manager hooks on Android
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("third_party/qcad/src/core/RSPlatform.cpp")
+          s = p.read_text()
+          # X11 is used only to identify a Linux desktop window manager.
+          # Android reports the neutral "unknown" value; CAD geometry is unaffected.
+          s = s.replace("#if defined(Q_OS_LINUX)\\n#include <X11/Xlib.h>", "#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\\n#include <X11/Xlib.h>")
+          s = s.replace("#if defined(Q_OS_LINUX)\\n    Display *dpy;", "#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\\n    Display *dpy;")
+          s = s.replace("#elif defined(Q_OS_LINUX)\\n\\n    dpy = NULL;", "#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\\n\\n    dpy = NULL;")
+          old = '''#else
+              // start default file browser:
+              QProcess p;
+              QString cmd = QString("xdg-open %1").arg(fileInfo.canonicalPath());
+              p.startDetached(cmd);
+          #endif'''
+          new = '''#elif defined(Q_OS_ANDROID)
+              // Android has no xdg-open desktop service. File-manager launching
+              // is optional and is deliberately excluded from the CAD core.
+          #else
+              // start default file browser on desktop Unix:
+              QProcess p;
+              QString cmd = QString("xdg-open %1").arg(fileInfo.canonicalPath());
+              p.startDetached(cmd);
+          #endif'''
+          if old not in s:
+              # Preserve source if formatting differs; the X11 isolation remains valid.
+              print("Android file-manager branch pattern not found; X11 guards still applied")
+          else:
+              s = s.replace(old, new, 1)
+          if "#include <X11/Xlib.h>" in s and "#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\\n#include <X11/Xlib.h>" not in s:
+              raise SystemExit("X11 include guard patch did not apply")
+          p.write_text(s)
+          print("Applied Android-only RSPlatform desktop dependency guards")
+          PY
       - name: Cross-compile QCAD core and RDxfImporter for Android
         run: cmake --build build-qcad-android --target surveying_qcad --parallel 2 --verbose
       - name: Verify Android shared library ABI
