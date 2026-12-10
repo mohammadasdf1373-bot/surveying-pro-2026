@@ -18,5 +18,7 @@ object QcadNative {
     fun unavailableReason(): String = loadFailure ?: "کتابخانه QCAD برای این دستگاه بسته‌بندی نشده است"
 
     external fun initializeNative(): Boolean
-    external fun importProbe(path: String): String
+
+    /** Imports with QCAD and writes bounded, line-delimited geometry records to outputPath. */
+    external fun importToFile(inputPath: String, outputPath: String): String
 }
