@@ -1087,6 +1087,12 @@ class MainActivity : Activity() {
                 }
                 qcadEntityCount = result.optInt("entities")
                 qcadGeometryCount = result.optInt("geometry")
+                val nativeBatch = ArrayList<CadEntity>(DXF_IMPORT_BATCH_SIZE)
+                fun flushNativeBatch() {
+                    if (nativeBatch.isEmpty()) return
+                    staging.addAll(nativeBatch)
+                    nativeBatch.clear()
+                }
                 nativeGeometry.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
                         if (line.isBlank()) return@forEach
@@ -1102,7 +1108,7 @@ class MainActivity : Activity() {
                                 DoubleArray(loop.length()) { pointIndex -> loop.getDouble(pointIndex) }
                             }
                         } else emptyList()
-                        staging.add(
+                        nativeBatch.add(
                             CadEntity(
                                 xy = xy,
                                 closed = item.optBoolean("closed", false),
@@ -1112,8 +1118,10 @@ class MainActivity : Activity() {
                                 hatchPatternName = item.optString("hatchPatternName", "")
                             )
                         )
+                        if (nativeBatch.size >= DXF_IMPORT_BATCH_SIZE) flushNativeBatch()
                     }
                 }
+                flushNativeBatch()
                 qcadGeometryLoaded = staging.size() > 0
                 if (qcadGeometryLoaded) {
                     // Preserve the mature DXF text and HATCH pattern readers. QCAD supplies
