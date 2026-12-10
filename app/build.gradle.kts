@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.surveyingpro"
-        minSdk = 23
+        minSdk = 35
         targetSdk = 28
         versionCode = 19
         versionName = "0.19-dxflib-lab"
