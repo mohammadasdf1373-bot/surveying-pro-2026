@@ -5,6 +5,17 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# This target is built only with Qt's Android toolchain. Keep the ABI and
+# Android API level explicit so the resulting JNI library is compatible with
+# Surveying Pro's minSdk and the Android NDK used by the app.
+if(ANDROID)
+    if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "QCAD Android port currently supports arm64-v8a only; got: ${ANDROID_ABI}")
+    endif()
+    set(ANDROID_PLATFORM android-23 CACHE STRING "Minimum Android API" FORCE)
+    set(CMAKE_ANDROID_STL_TYPE c++_shared CACHE STRING "Android C++ runtime" FORCE)
+endif()
+
 get_filename_component(QCAD_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../third_party/qcad" ABSOLUTE)
 if(NOT EXISTS "${QCAD_SOURCE_DIR}/src/io/dxf/RDxfImporter.cpp")
     message(FATAL_ERROR "Pinned QCAD RDxfImporter source is missing")
