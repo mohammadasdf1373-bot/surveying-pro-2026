@@ -31,7 +31,7 @@ jobs:
         run: |
           python3 -m pip install --user aqtinstall==3.3.0
           export PATH="$HOME/.local/bin:$PATH"
-          aqt list-qt linux desktop --arch
+          aqt list-qt linux desktop --arch 6.8.3
           aqt list-qt linux desktop --modules 6.8.3 gcc_64 || true
           aqt list-qt all_os android --arch 6.8.3 || true
       - name: Install host Qt tools
