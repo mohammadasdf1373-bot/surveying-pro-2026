@@ -1110,6 +1110,33 @@ class MainActivity : Activity() {
                     }
                 }
                 qcadGeometryLoaded = staging.size() > 0
+                if (qcadGeometryLoaded) {
+                    // Preserve the mature DXF text and HATCH pattern readers. QCAD supplies
+                    // the main vector geometry; this bounded pass contributes only these
+                    // compatibility entities, so lines and polylines are never duplicated.
+                    try {
+                        val compatibilityBatch = ArrayList<CadEntity>(128)
+                        fun flushCompatibilityBatch() {
+                            if (compatibilityBatch.isEmpty()) return
+                            staging.addAll(compatibilityBatch)
+                            compatibilityBatch.clear()
+                        }
+                        val compatibilityInput = contentResolver.openInputStream(uri)
+                            ?: throw Exception("فایل DXF برای حفظ متن و هاشور دوباره خوانده نشد.")
+                        compatibilityInput.use { stream ->
+                            DxfStreamReader.read(stream, onEntity = { entity ->
+                                if (entity.hatchLoops.isNotEmpty() || entity.textContent != null) {
+                                    compatibilityBatch.add(entity)
+                                    if (compatibilityBatch.size >= 128) flushCompatibilityBatch()
+                                }
+                            })
+                        }
+                        flushCompatibilityBatch()
+                    } catch (compatibilityError: Throwable) {
+                        qcadDiagnostic = "هندسه QCAD وارد شد؛ بازیابی متن/هاشور کامل نشد: " +
+                            (compatibilityError.message ?: compatibilityError.javaClass.simpleName)
+                    }
+                }
                 if (!qcadGeometryLoaded) {
                     qcadDiagnostic = "QCAD فایل را باز کرد اما هندسه قابل‌نمایش تولید نکرد"
                 }
