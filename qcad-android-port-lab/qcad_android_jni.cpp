@@ -97,7 +97,7 @@ Java_com_surveyingpro_QcadNative_importToFile(JNIEnv* env, jobject, jstring inpu
                     record.insert(QStringLiteral("hatchLoops"), loops);
                     record.insert(QStringLiteral("hatchPatternName"), hatch->getPatternName());
                     record.insert(QStringLiteral("hatchSolid"), hatch->getPatternName().compare(QStringLiteral("SOLID"), Qt::CaseInsensitive) == 0);
-                    const QByteArray line = QJsonDocument(record).toJson(QJsonDocument::Compact) + '\\n';
+                    const QByteArray line = QJsonDocument(record).toJson(QJsonDocument::Compact) + '\n';
                     if (outputFile.write(line) != line.size()) { outputFile.close(); delete document; delete spatialIndex; delete storage; return env->NewStringUTF("{\"ok\":false,\"error\":\"geometry stream write failed\"}"); }
                     ++geometryCount;
                 }
@@ -112,7 +112,7 @@ Java_com_surveyingpro_QcadNative_importToFile(JNIEnv* env, jobject, jstring inpu
                 QJsonObject item = record;
                 item.insert(QStringLiteral("xy"), coords);
                 item.insert(QStringLiteral("closed"), polyline.isClosed());
-                const QByteArray line = QJsonDocument(item).toJson(QJsonDocument::Compact) + '\\n';
+                const QByteArray line = QJsonDocument(item).toJson(QJsonDocument::Compact) + '\n';
                 if (outputFile.write(line) != line.size()) {
                     outputFile.close(); delete document; delete spatialIndex; delete storage;
                     return env->NewStringUTF("{\"ok\":false,\"error\":\"geometry stream write failed\"}");
