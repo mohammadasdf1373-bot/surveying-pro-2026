@@ -4,6 +4,9 @@ on:
     branches: [qcad-real-core-android]
     paths:
       - 'qcad-android-port-lab/**'
+      - 'app/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
       - 'third_party/qcad'
       - '.github/workflows/qcad-android-port.yml'
   workflow_dispatch:
@@ -126,6 +129,39 @@ jobs:
           mkdir -p qcad-android-artifacts
           cp "$LIB" qcad-android-artifacts/
           printf '{"ok":true,"target":"android-arm64-v8a","engine":"QCAD_RDxfImporter","artifact":"libsurveying_qcad.so"}\n' > qcad-android-artifacts/build-result.json
+      - name: Package QCAD and Qt runtime into Surveying Pro
+        shell: bash
+        run: |
+          set -euxo pipefail
+          QT_ROOT="${{ runner.temp }}/Qt/Qt/6.8.3"
+          ABI_DIR="app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$ABI_DIR"
+          QCAD_LIB="$(find build-qcad-android -name 'libsurveying_qcad.so' -type f | head -n 1)"
+          test -n "$QCAD_LIB"
+          cp "$QCAD_LIB" "$ABI_DIR/"
+          # QCAD is linked against Qt 6.8.3. Package the matching Android
+          # shared libraries beside it; the existing app's other ABIs remain unchanged.
+          cp "$QT_ROOT/android_arm64_v8a/lib/"*.so "$ABI_DIR/"
+          NDK_CXX="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          test -f "$NDK_CXX"
+          cp "$NDK_CXX" "$ABI_DIR/"
+          echo "Packaged QCAD + Qt Android arm64 runtime libraries:"
+          ls -lh "$ABI_DIR"
+
+      - name: Setup Gradle for QCAD-enabled APK
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Surveying Pro APK with embedded QCAD native importer
+        run: gradle --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SurveyingPro-QCAD-Android-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 90
+
       - uses: actions/upload-artifact@v4
         with:
           name: qcad-real-engine-android-arm64
