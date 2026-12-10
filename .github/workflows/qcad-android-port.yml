@@ -50,7 +50,6 @@ jobs:
           host: all_os
           target: android
           arch: android_arm64_v8a
-          modules: qtsvg qtdeclarative
           dir: '${{ runner.temp }}/Qt'
       - name: Configure QCAD importer for Android arm64
         shell: bash
