@@ -104,6 +104,58 @@ jobs:
       - name: Compile QCAD core, entity, operations and RDxfImporter JNI
         run: cmake --build build/qcad-android-arm64 --parallel 2
 
+      - name: Package complete QCAD and Qt runtime for Android
+        shell: bash
+        env:
+          QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
+        run: |
+          set -euo pipefail
+          JNI_DIR="app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$JNI_DIR"
+          # QCAD is split into several shared libraries. Package every QCAD/OpenNURBS
+          # shared object, not only libsurveying_qcad.so, or Android's linker rejects it.
+          find build/qcad-android-arm64 -type f -name '*.so' -exec cp -f {} "$JNI_DIR/" \;
+          # Bundle the Qt 6 Android runtime libraries with their original SONAMEs.
+          find "$QT_ROOT/lib" -maxdepth 1 -type f -name '*.so' -exec cp -f {} "$JNI_DIR/" \;
+          # Ensure the Android C++ shared runtime is present.
+          if [ ! -s "$JNI_DIR/libc++_shared.so" ]; then
+            CXX_RUNTIME="$(find "$ANDROID_HOME/ndk/27.2.12479018" -type f -path '*/aarch64-linux-android/libc++_shared.so' | head -n 1)"
+            test -n "$CXX_RUNTIME"
+            cp "$CXX_RUNTIME" "$JNI_DIR/libc++_shared.so"
+          fi
+          for required in libsurveying_qcad.so libqcaddxf.so libqcadoperations.so libqcadentity.so libqcadcore.so libopennurbs.so libQt6Core_arm64-v8a.so libQt6Gui_arm64-v8a.so libQt6Widgets_arm64-v8a.so libc++_shared.so; do
+            test -s "$JNI_DIR/$required" || { echo "Missing required runtime library: $required"; exit 1; }
+          done
+          echo "Packaged native runtime libraries:"
+          ls -lh "$JNI_DIR"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build QCAD-enabled Surveying Pro APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Verify QCAD dependencies are inside the APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          for required in libsurveying_qcad.so libqcaddxf.so libqcadoperations.so libqcadentity.so libqcadcore.so libopennurbs.so libQt6Core_arm64-v8a.so libQt6Gui_arm64-v8a.so libQt6Widgets_arm64-v8a.so libc++_shared.so; do
+            unzip -l "$APK" | grep -F "lib/arm64-v8a/$required" >/dev/null || { echo "APK is missing $required"; exit 1; }
+          done
+          echo "APK contains the complete direct QCAD runtime dependency set."
+
+      - name: Upload QCAD-enabled Surveying Pro APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SurveyingPro-QCAD-Android-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Verify native QCAD library and ABI
         shell: bash
         run: |
