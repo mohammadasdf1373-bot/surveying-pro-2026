@@ -110,23 +110,9 @@ Java_com_surveyingpro_QcadNative_importToFile(JNIEnv* env, jobject, jstring inpu
             const QString layer = document->getLayerName(entity->getLayerId());
             QJsonObject record;
             record.insert(QStringLiteral("layer"), layer);
-            if (RHatchEntity* hatch = dynamic_cast<RHatchEntity*>(entity.data())) {
-                QJsonArray loops;
-                const QList<RPolyline> boundaries = hatch->getBoundaryAsPolylines();
-                for (const RPolyline& boundary : boundaries) {
-                    QJsonArray coords = polylineCoordinates(boundary);
-                    if (coords.size() >= 6) loops.append(coords);
-                }
-                if (!loops.isEmpty()) {
-                    record.insert(QStringLiteral("xy"), loops.first());
-                    record.insert(QStringLiteral("closed"), true);
-                    record.insert(QStringLiteral("hatchLoops"), loops);
-                    record.insert(QStringLiteral("hatchPatternName"), hatch->getPatternName());
-                    record.insert(QStringLiteral("hatchSolid"), hatch->getPatternName().compare(QStringLiteral("SOLID"), Qt::CaseInsensitive) == 0);
-                    const QByteArray line = QJsonDocument(record).toJson(QJsonDocument::Compact) + '\n';
-                    if (outputFile.write(line) != line.size()) { outputFile.close(); delete document; delete spatialIndex; delete storage; return env->NewStringUTF("{\"ok\":false,\"error\":\"geometry stream write failed\"}"); }
-                    ++geometryCount;
-                }
+            // HATCH is intentionally left to the existing, proven pattern engine.
+            // Its parser preserves exact DXF pattern definitions and nested loops.
+            if (dynamic_cast<RHatchEntity*>(entity.data()) != nullptr) {
                 ++entityCount;
                 continue;
             }
