@@ -42,7 +42,6 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: qtsvg qtdeclarative
           dir: '${{ runner.temp }}/Qt'
       - name: Install Qt Android arm64
         uses: jurplel/install-qt-action@v4
