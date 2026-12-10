@@ -10,6 +10,8 @@ on:
       - ".github/workflows/qcad-android-arm64.yml"
   workflow_dispatch:
 
+# QCAD Android packaging: include module outputs from the upstream release/plugins directories.
+
 permissions:
   contents: read
 
