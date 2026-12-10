@@ -27,6 +27,13 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           "$SDKMANAGER" --licenses </dev/null || true
           "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Diagnose available Qt packages
+        run: |
+          python3 -m pip install --user aqtinstall==3.3.0
+          export PATH="$HOME/.local/bin:$PATH"
+          aqt list-qt linux desktop --arch
+          aqt list-qt linux desktop --modules 6.8.3 gcc_64 || true
+          aqt list-qt all_os android --arch 6.8.3 || true
       - name: Install host Qt tools
         uses: jurplel/install-qt-action@v4
         with:
