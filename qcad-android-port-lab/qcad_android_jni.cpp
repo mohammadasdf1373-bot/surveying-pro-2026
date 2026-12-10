@@ -98,7 +98,7 @@ Java_com_surveyingpro_QcadNative_importToFile(JNIEnv* env, jobject, jstring inpu
                     record.insert(QStringLiteral("hatchPatternName"), hatch->getPatternName());
                     record.insert(QStringLiteral("hatchSolid"), hatch->getPatternName().compare(QStringLiteral("SOLID"), Qt::CaseInsensitive) == 0);
                     const QByteArray line = QJsonDocument(record).toJson(QJsonDocument::Compact) + '\\n';
-                    if (outputFile.write(line) != line.size()) { imported ? outputFile.close() : void(); delete document; delete spatialIndex; delete storage; return env->NewStringUTF("{\"ok\":false,\"error\":\"geometry stream write failed\"}"); }
+                    if (outputFile.write(line) != line.size()) { outputFile.close(); delete document; delete spatialIndex; delete storage; return env->NewStringUTF("{\"ok\":false,\"error\":\"geometry stream write failed\"}"); }
                     ++geometryCount;
                 }
                 ++entityCount;
