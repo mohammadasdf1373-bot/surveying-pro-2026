@@ -82,11 +82,25 @@ jobs:
           grep -q '"POLYLINE":1' qcad-core-result.json
           grep -q '"CIRCLE":1' qcad-core-result.json
           grep -q '"TEXT":1' qcad-core-result.json
+      - name: Import complex entities with QCAD RDxfImporter
+        shell: bash
+        run: |
+          set -o pipefail
+          ./build-qcad-core/qcad_core_import_probe qcad-dxflib-lab/fixtures/complex-entities.dxf | tee qcad-complex-result.json
+          grep -q '"ok":true' qcad-complex-result.json
+          grep -q '"engine":"QCAD_RDxfImporter"' qcad-complex-result.json
+          grep -Eq '"LINE":[1-9][0-9]*' qcad-complex-result.json
+          grep -Eq '"POLYLINE":[1-9][0-9]*' qcad-complex-result.json
+          grep -Eq '"ARC":[1-9][0-9]*' qcad-complex-result.json
+          grep -Eq '"SPLINE":[1-9][0-9]*' qcad-complex-result.json
+          grep -Eq '"HATCH":[1-9][0-9]*' qcad-complex-result.json
+          grep -Eq '"INSERT":[1-9][0-9]*' qcad-complex-result.json
+          grep -Eq '"layers":[2-9][0-9]*' qcad-complex-result.json
       - name: Save QCAD import metrics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: qcad-import-metrics
-          path: qcad-core-result.json
+          path: qcad-core-result.json\n            qcad-complex-result.json
           if-no-files-found: ignore
           retention-days: 14
