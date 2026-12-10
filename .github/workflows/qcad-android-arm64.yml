@@ -1,0 +1,228 @@
+name: QCAD real core Android ARM64 cross-compile
+
+on:
+  push:
+    branches: ["qcad-real-core-android"]
+    paths:
+      - "qcad-android-port-lab/**"
+      - "qcadtest/**"
+      - "settings.gradle.kts"
+      - "third_party/qcad"
+      - ".gitmodules"
+      - ".github/workflows/qcad-android-arm64.yml"
+  workflow_dispatch:
+
+# QCAD Android packaging: include module outputs from the upstream release/plugins directories.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qcad-android-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qcad-android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout QCAD port branch and pinned submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apply Android platform guard for desktop X11 code in upstream QCAD
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("third_party/qcad/src/core/RSPlatform.cpp")
+          s = p.read_text()
+          replacements = [
+              ("#if defined(Q_OS_LINUX)\n#include <X11/Xlib.h>",
+               "#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\n#include <X11/Xlib.h>"),
+              ('QString RS::getWindowManagerId() {\n    static QString wm = "";\n\n#if defined(Q_OS_LINUX)',
+               'QString RS::getWindowManagerId() {\n    static QString wm = "";\n\n#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)'),
+              ('#elif defined(Q_OS_LINUX)\n\n    dpy = NULL;',
+               '#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)\n\n    dpy = NULL;')
+          ]
+          for old, new in replacements:
+              count = s.count(old)
+              if count != 1:
+                  raise SystemExit(f"Expected exactly one QCAD patch target, got {count}: {old[:80]!r}")
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          print("Patched RSPlatform.cpp: Android no longer compiles or calls desktop X11 window-manager code.")
+          PY
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Install Qt 6.8.3 desktop host tools
+        id: qt_host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+
+      - name: Install Qt 6.8.3 for Android ARM64
+        id: qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: all_os
+          target: android
+          arch: android_arm64_v8a
+          cache: true
+
+      - name: Verify Qt and Android toolchains
+        shell: bash
+        env:
+          QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
+          QT_HOST: ${{ steps.qt_host.outputs.qt-root-dir }}
+        run: |
+          set -euo pipefail
+          echo "Qt target: $QT_ROOT"
+          echo "Qt host tools: $QT_HOST"
+          test -x "$QT_ROOT/bin/qt-cmake"
+          test -d "$QT_HOST"
+          test -f "$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake"
+          "$QT_ROOT/bin/qt-cmake" --version
+
+      - name: Configure the real upstream QCAD modules for Android 15
+        shell: bash
+        env:
+          QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
+          QT_HOST: ${{ steps.qt_host.outputs.qt-root-dir }}
+        run: |
+          set -euo pipefail
+          chmod +x "$QT_ROOT/bin/qt-cmake"
+          "$QT_ROOT/bin/qt-cmake" \
+            -S qcad-android-port-lab \
+            -B build/qcad-android-arm64 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT" \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DANDROID_SDK_ROOT="$ANDROID_HOME" \
+            -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" \
+            -DANDROID_PLATFORM=android-35
+
+      - name: Compile QCAD core, entity, operations and RDxfImporter JNI
+        run: cmake --build build/qcad-android-arm64 --parallel 2
+
+      - name: Package complete QCAD and Qt runtime for Android
+        shell: bash
+        env:
+          QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
+        run: |
+          set -euo pipefail
+          JNI_DIR="app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$JNI_DIR"
+          # QCAD is split into several shared libraries. Package every QCAD/OpenNURBS
+          # shared object, not only libsurveying_qcad.so, or Android's linker rejects it.
+          find build/qcad-android-arm64 third_party/qcad/release third_party/qcad/plugins -type f -name '*.so' -exec cp -f {} "$JNI_DIR/" \;
+          # Bundle the Qt 6 Android runtime libraries with their original SONAMEs.
+          find "$QT_ROOT/lib" -maxdepth 1 -type f -name '*.so' -exec cp -f {} "$JNI_DIR/" \;
+          # Ensure the Android C++ shared runtime is present.
+          if [ ! -s "$JNI_DIR/libc++_shared.so" ]; then
+            CXX_RUNTIME="$(find "$ANDROID_HOME/ndk/27.2.12479018" -type f -path '*/aarch64-linux-android/libc++_shared.so' | head -n 1)"
+            test -n "$CXX_RUNTIME"
+            cp "$CXX_RUNTIME" "$JNI_DIR/libc++_shared.so"
+          fi
+          for required in libsurveying_qcad.so libqcaddxf.so libqcadoperations.so libqcadentity.so libqcadcore.so libopennurbs.so libQt6Core_arm64-v8a.so libQt6Gui_arm64-v8a.so libQt6Widgets_arm64-v8a.so libc++_shared.so; do
+            test -s "$JNI_DIR/$required" || { echo "Missing required runtime library: $required"; exit 1; }
+          done
+          echo "Packaged native runtime libraries:"
+          ls -lh "$JNI_DIR"
+
+      - name: Copy native QCAD and Qt runtime into standalone test app
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_JNI="qcadtest/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$TEST_JNI"
+          cp -f app/src/main/jniLibs/arm64-v8a/*.so "$TEST_JNI/"
+          test -s "$TEST_JNI/libsurveying_qcad.so"
+          echo "Standalone test app native libraries:"
+          ls -lh "$TEST_JNI"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build QCAD-enabled Surveying Pro and standalone QCAD test APKs
+        run: gradle --no-daemon :app:assembleDebug :qcadtest:assembleDebug
+
+      - name: Verify QCAD dependencies are inside both APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          TEST_APK="qcadtest/build/outputs/apk/debug/qcadtest-debug.apk"
+          test -s "$APK"
+          test -s "$TEST_APK"
+          for required in libsurveying_qcad.so libqcaddxf.so libqcadoperations.so libqcadentity.so libqcadcore.so libopennurbs.so libQt6Core_arm64-v8a.so libQt6Gui_arm64-v8a.so libQt6Widgets_arm64-v8a.so libc++_shared.so; do
+            unzip -l "$APK" | grep -F "lib/arm64-v8a/$required" >/dev/null || { echo "APK is missing $required"; exit 1; }
+          done
+          for required in libsurveying_qcad.so libqcaddxf.so libqcadoperations.so libqcadentity.so libqcadcore.so libopennurbs.so libQt6Core_arm64-v8a.so libQt6Gui_arm64-v8a.so libQt6Widgets_arm64-v8a.so libc++_shared.so; do
+            unzip -l "$TEST_APK" | grep -F "lib/arm64-v8a/$required" >/dev/null || { echo "Standalone test APK is missing $required"; exit 1; }
+          done
+          echo "Both APKs contain the QCAD runtime dependency set."
+
+      - name: Upload QCAD-enabled Surveying Pro APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SurveyingPro-QCAD-Android-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload standalone QCAD engine test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: QCAD-Engine-Test-APK
+          path: qcadtest/build/outputs/apk/debug/qcadtest-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Verify native QCAD library and ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIB="build/qcad-android-arm64/libsurveying_qcad.so"
+          test -s "$LIB"
+          file "$LIB"
+          readelf -h "$LIB" | grep -E "Class:|Machine:"
+          readelf -d "$LIB" | grep NEEDED || true
+
+      - name: Upload QCAD Android ARM64 native library
+        uses: actions/upload-artifact@v4
+        with:
+          name: QCAD-Android-ARM64-native
+          path: build/qcad-android-arm64/libsurveying_qcad.so
+          if-no-files-found: error
+          retention-days: 30

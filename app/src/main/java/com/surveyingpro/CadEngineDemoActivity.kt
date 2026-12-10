@@ -11,6 +11,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import com.surveyingpro.cad.CadView
 import com.surveyingpro.cad.DxfStreamReader
 
@@ -77,6 +78,7 @@ class CadEngineDemoActivity : Activity() {
         }
 
         tool("باز کردن DXF") { openDxf() }
+        tool("آزمایش واردکننده QCAD") { pickQcadFile() }
         tool("لایه‌ها") { showLayers() }
         tool("نمایش کامل") {
             cadView.fitDrawing()
@@ -103,6 +105,11 @@ class CadEngineDemoActivity : Activity() {
     @Deprecated("Deprecated in Android API, retained for compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_QCAD_PROBE && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runQcadProbe(uri)
+            return
+        }
         if (requestCode != REQUEST_OPEN_DXF || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         info.text = "در حال خواندن DXF به‌صورت جریانی..."
@@ -137,6 +144,51 @@ class CadEngineDemoActivity : Activity() {
                 }
             }
         }, "surveying-dxf-stream-import").start()
+    }
+
+
+    private fun pickQcadFile() {
+        if (!QcadNative.isAvailable()) {
+            info.text = "موتور QCAD در این نسخه در دسترس نیست: " + QcadNative.unavailableReason()
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/dxf", "application/octet-stream", "text/plain"))
+        }
+        startActivityForResult(intent, REQUEST_QCAD_PROBE)
+    }
+
+    private fun runQcadProbe(uri: android.net.Uri) {
+        info.text = "در حال راه‌اندازی هسته QCAD..."
+        try {
+            // QCoreApplication must be created on Android's main/UI thread.
+            if (!QcadNative.initializeNative()) {
+                info.text = "راه‌اندازی هسته Qt/QCAD ناموفق بود."
+                return
+            }
+        } catch (error: Throwable) {
+            info.text = "خطای راه‌اندازی QCAD: " + (error.message ?: error.javaClass.simpleName)
+            return
+        }
+
+        Thread({
+            try {
+                val file = File(cacheDir, "qcad_probe_input.dxf")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("امکان خواندن فایل انتخاب‌شده وجود ندارد")
+                val report = QcadNative.importProbe(file.absolutePath)
+                runOnUiThread {
+                    info.text = "نتیجه هسته واقعی QCAD: " + report
+                }
+            } catch (error: Throwable) {
+                runOnUiThread {
+                    info.text = "خطای اجرای QCAD: " + (error.message ?: error.javaClass.simpleName)
+                }
+            }
+        }, "surveying-qcad-import-probe").start()
     }
 
     private fun showLayers() {
@@ -174,5 +226,6 @@ class CadEngineDemoActivity : Activity() {
 
     companion object {
         private const val REQUEST_OPEN_DXF = 4107
+        private const val REQUEST_QCAD_PROBE = 4108
     }
 }
