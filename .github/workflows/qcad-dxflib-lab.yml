@@ -60,12 +60,24 @@ jobs:
         run: |
           cmake --build build-qcad-core --target qcad_core_import_probe --parallel 2 --verbose
           ccache --show-stats
-      - name: Import fixture using QCAD RDxfImporter
+      - name: Import fixture using QCAD RDxfImporter and collect metrics
         run: |
           ./build-qcad-core/qcad_core_import_probe qcad-dxflib-lab/fixtures/smoke.dxf | tee qcad-core-result.json
           grep -q '"ok":true' qcad-core-result.json
           grep -q '"engine":"QCAD_RDxfImporter"' qcad-core-result.json
+          grep -q '"file_bytes":' qcad-core-result.json
+          grep -q '"import_ms":' qcad-core-result.json
+          grep -q '"peak_rss_kb":' qcad-core-result.json
+          grep -q '"total_entities":' qcad-core-result.json
           grep -q '"LINE":1' qcad-core-result.json
           grep -q '"POLYLINE":1' qcad-core-result.json
           grep -q '"CIRCLE":1' qcad-core-result.json
           grep -q '"TEXT":1' qcad-core-result.json
+      - name: Save QCAD import metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qcad-import-metrics
+          path: qcad-core-result.json
+          if-no-files-found: ignore
+          retention-days: 14
