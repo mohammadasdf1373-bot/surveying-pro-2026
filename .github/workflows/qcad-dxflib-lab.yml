@@ -61,7 +61,9 @@ jobs:
           cmake --build build-qcad-core --target qcad_core_import_probe --parallel 2 --verbose
           ccache --show-stats
       - name: Import fixture using QCAD RDxfImporter and collect metrics
+        shell: bash
         run: |
+          set -o pipefail
           ./build-qcad-core/qcad_core_import_probe qcad-dxflib-lab/fixtures/smoke.dxf | tee qcad-core-result.json
           grep -q '"ok":true' qcad-core-result.json
           grep -q '"engine":"QCAD_RDxfImporter"' qcad-core-result.json
