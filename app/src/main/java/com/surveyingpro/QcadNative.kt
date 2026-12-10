@@ -19,6 +19,9 @@ object QcadNative {
 
     external fun initializeNative(): Boolean
 
+    /** Lightweight diagnostic retained for the CAD engine demo screen. */
+    external fun importProbe(path: String): String
+
     /** Imports with QCAD and writes bounded, line-delimited geometry records to outputPath. */
     external fun importToFile(inputPath: String, outputPath: String): String
 }
