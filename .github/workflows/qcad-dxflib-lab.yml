@@ -101,6 +101,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qcad-import-metrics
-          path: qcad-core-result.json\n            qcad-complex-result.json
-          if-no-files-found: ignore
+          path: |
+            qcad-core-result.json
+            qcad-complex-result.json
+          if-no-files-found: warn
           retention-days: 14
