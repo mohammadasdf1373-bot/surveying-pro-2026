@@ -34,3 +34,5 @@ target_link_libraries(surveying_qcad PRIVATE
     qcaddxf qcadoperations qcadentity qcadcore
     Qt6::Core Qt6::Gui Qt6::Widgets
 )
+
+# Trigger the dedicated Android arm64 QCAD cross-compilation workflow.
