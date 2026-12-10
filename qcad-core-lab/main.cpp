@@ -45,9 +45,12 @@ int main(int argc, char** argv) {
     {
         // Keep every QCAD object in this scope. The document and importer
         // must be destroyed before global QCAD settings are uninitialized.
-        RMemoryStorage storage;
-        RSpatialIndexSimple spatialIndex;
-        RDocument document(storage, spatialIndex);
+        // RDocument takes ownership of both back-end objects and calls
+        // RRequireHeap::doDelete() on them in its destructor. QCAD therefore
+        // requires heap-allocated storage and spatial index (not stack objects).
+        auto* storage = new RMemoryStorage();
+        auto* spatialIndex = new RSpatialIndexSimple();
+        RDocument document(*storage, *spatialIndex);
         RDxfImporter importer(document);
 
         QElapsedTimer importTimer;
@@ -59,8 +62,8 @@ int main(int argc, char** argv) {
             err << "QCAD_RDxfImporter_failed: " << fileName << "\n";
             result = 3;
         } else {
-            const auto count = [&storage](RS::EntityType type) -> int {
-                return storage.queryAllEntities(false, true, type).size();
+            const auto count = [storage](RS::EntityType type) -> int {
+                return storage->queryAllEntities(false, true, type).size();
             };
 
             const int lineCount = count(RS::EntityLine);
@@ -71,7 +74,7 @@ int main(int argc, char** argv) {
             const int textCount = count(RS::EntityText);
             const int hatchCount = count(RS::EntityHatch);
             const int insertCount = count(RS::EntityBlockRef);
-            const int totalEntities = storage.queryAllEntities(false, true).size();
+            const int totalEntities = storage->queryAllEntities(false, true).size();
 
             struct rusage usage {};
             long peakRssKb = -1;
@@ -95,8 +98,8 @@ int main(int argc, char** argv) {
                 << "\"TEXT\":" << textCount << ","
                 << "\"HATCH\":" << hatchCount << ","
                 << "\"INSERT\":" << insertCount << ","
-                << "\"layers\":" << storage.queryAllLayers().size() << ","
-                << "\"blocks\":" << storage.queryAllBlocks().size()
+                << "\"layers\":" << storage->queryAllLayers().size() << ","
+                << "\"blocks\":" << storage->queryAllBlocks().size()
                 << "}" << Qt::endl;
         }
     }
