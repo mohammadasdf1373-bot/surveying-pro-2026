@@ -45,4 +45,4 @@ target_link_libraries(surveying_qcad PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets
 )
 
-# Trigger the Android arm64 QCAD cross-compilation workflow.
+# Trigger the Android arm64 QCAD cross-compilation workflow after runtime packaging correction.
