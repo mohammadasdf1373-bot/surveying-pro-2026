@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          QT_ROOT="${{ runner.temp }}/Qt/6.8.3"
+          QT_ROOT="${{ runner.temp }}/Qt/Qt/6.8.3"
           chmod +x "$QT_ROOT/android_arm64_v8a/bin/qt-cmake"
           "$QT_ROOT/android_arm64_v8a/bin/qt-cmake" \
             -S qcad-android-port-lab -B build-qcad-android -GNinja \
