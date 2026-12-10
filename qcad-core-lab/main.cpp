@@ -25,41 +25,49 @@ int main(int argc, char** argv) {
 
     if (argc != 2) {
         err << "usage: qcad_core_import_probe <drawing.dxf>\n";
+        RSettings::uninit();
         return 2;
     }
 
-    RMemoryStorage storage;
-    RSpatialIndexSimple spatialIndex;
-    RDocument document(storage, spatialIndex);
+    int result = 0;
+    {
+        // Keep every QCAD object in this scope. In particular, the document
+        // must be destroyed before RSettings::uninit() tears down global
+        // QCAD settings that its owned objects may consult during teardown.
+        RMemoryStorage storage;
+        RSpatialIndexSimple spatialIndex;
+        RDocument document(storage, spatialIndex);
 
-    // This is QCAD's own importer. It creates QCAD REntity objects and
-    // stores them in QCAD's RDocument/RMemoryStorage model.
-    RDxfImporter importer(document);
-    const QString fileName = QString::fromLocal8Bit(argv[1]);
-    if (!importer.importFile(fileName, QString(), QVariantMap())) {
-        err << "QCAD_RDxfImporter_failed: " << fileName << "\n";
-        return 3;
+        // This is QCAD's own importer. It creates QCAD REntity objects and
+        // stores them in QCAD's RDocument/RMemoryStorage model.
+        RDxfImporter importer(document);
+        const QString fileName = QString::fromLocal8Bit(argv[1]);
+        if (!importer.importFile(fileName, QString(), QVariantMap())) {
+            err << "QCAD_RDxfImporter_failed: " << fileName << "\n";
+            result = 3;
+        } else {
+            const auto count = [&storage](RS::EntityType type) -> int {
+                return storage.queryAllEntities(false, true, type).size();
+            };
+
+            out << "{"
+                << "\"ok\":true,"
+                << "\"engine\":\"QCAD_RDxfImporter\","
+                << "\"LINE\":" << count(RS::EntityLine) << ","
+                << "\"POLYLINE\":" << count(RS::EntityPolyline) << ","
+                << "\"CIRCLE\":" << count(RS::EntityCircle) << ","
+                << "\"ARC\":" << count(RS::EntityArc) << ","
+                << "\"SPLINE\":" << count(RS::EntitySpline) << ","
+                << "\"TEXT\":" << count(RS::EntityText) << ","
+                << "\"HATCH\":" << count(RS::EntityHatch) << ","
+                << "\"INSERT\":" << count(RS::EntityBlockRef) << ","
+                << "\"layers\":" << storage.queryAllLayers().size() << ","
+                << "\"blocks\":" << storage.queryAllBlocks().size()
+                << "}" << Qt::endl;
+        }
     }
 
-    const auto count = [&storage](RS::EntityType type) -> int {
-        return storage.queryAllEntities(false, true, type).size();
-    };
-
-    out << "{"
-        << "\"ok\":true,"
-        << "\"engine\":\"QCAD_RDxfImporter\","
-        << "\"LINE\":" << count(RS::EntityLine) << ","
-        << "\"POLYLINE\":" << count(RS::EntityPolyline) << ","
-        << "\"CIRCLE\":" << count(RS::EntityCircle) << ","
-        << "\"ARC\":" << count(RS::EntityArc) << ","
-        << "\"SPLINE\":" << count(RS::EntitySpline) << ","
-        << "\"TEXT\":" << count(RS::EntityText) << ","
-        << "\"HATCH\":" << count(RS::EntityHatch) << ","
-        << "\"INSERT\":" << count(RS::EntityBlockRef) << ","
-        << "\"layers\":" << storage.queryAllLayers().size() << ","
-        << "\"blocks\":" << storage.queryAllBlocks().size()
-        << "}" << Qt::endl;
-
+    // All importer/document/storage instances have now been destroyed.
     RSettings::uninit();
-    return 0;
+    return result;
 }
