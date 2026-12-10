@@ -6,6 +6,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QVariantMap>
+#include <algorithm>
+#include <cmath>
 #include <mutex>
 #include "RDocument.h"
 #include "RMemoryStorage.h"
@@ -36,7 +38,7 @@ static QJsonArray polylineCoordinates(const RPolyline& polyline) {
     QJsonArray coordinates;
     const QList<RVector> vertices = polyline.getVertices();
     for (const RVector& point : vertices) {
-        if (!point.isValid() || !qIsFinite(point.x) || !qIsFinite(point.y)) continue;
+        if (!point.isValid() || !std::isfinite(point.x) || !std::isfinite(point.y)) continue;
         coordinates.append(point.x);
         coordinates.append(point.y);
     }
