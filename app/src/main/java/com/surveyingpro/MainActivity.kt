@@ -193,6 +193,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Qt requires QCoreApplication to be created on Android's main thread.
+        // DXF parsing itself remains on the background import worker.
+        if (QcadNative.isAvailable()) {
+            try { QcadNative.initializeNative() } catch (_: Throwable) { /* legacy importer remains available */ }
+        }
         usb = getSystemService(USB_SERVICE) as UsbManager
 
         val root = LinearLayout(this).apply {
