@@ -104,7 +104,7 @@ Java_com_surveyingpro_QcadNative_importToFile(JNIEnv* env, jobject, jstring inpu
                 ++entityCount;
                 continue;
             }
-            const QList<QSharedPointer<RShape>> shapes = entity->getShapes(RDEFAULT_RBOX, true, true);
+            const QList<QSharedPointer<RShape>> shapes = entity->getShapes(RDEFAULT_RBOX, false, true);
             const QList<RPolyline> polylines = RShape::getPolylines(shapes);
             for (const RPolyline& polyline : polylines) {
                 QJsonArray coords = polylineCoordinates(polyline);
