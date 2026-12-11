@@ -4022,7 +4022,7 @@ class PlotView(context: Context) : View(context) {
     private var cursorScreenX = 0f
     private var cursorScreenY = 0f
     private var cursorInitialized = false
-    private val coordinateCursorOffsetY get() = dpLocal(84f)
+    private val coordinateCursorOffsetY get() = dpLocal(58f)
 
     // Native Android loupe is retained only for polyline/ALIGN drafting.
     // Coordinate cursor mode intentionally has no magnifier; automatic snaps
@@ -5656,14 +5656,14 @@ class PlotView(context: Context) : View(context) {
             paint.strokeWidth = dpLocal(2.5f)
             paint.strokeCap = Paint.Cap.ROUND
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawLine(x + dpLocal(12f), y + dpLocal(13f), x + dpLocal(15f), y + dpLocal(50f), paint)
+            canvas.drawLine(x + dpLocal(12f), y + dpLocal(13f), x + dpLocal(15f), y + dpLocal(32f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(14f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(42f), dpLocal(14f), paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(14f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(42f), dpLocal(14f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
             canvas.drawPath(marker, paint)
