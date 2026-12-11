@@ -2557,7 +2557,7 @@ class MainActivity : Activity() {
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
         val minWidthInput = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = "حداقل عرض (متر)؛ صفر = بهینه"
+            hint = "حداقل عرض دلخواه (متر)؛ صفر = بدون محدودیت"
             setTextColor(Color.BLACK)
         }
         val areaInput = EditText(this).apply {
@@ -2615,7 +2615,7 @@ class MainActivity : Activity() {
         }
         if (pieces.isNullOrEmpty() || pieces.size < 2) {
             plot.mode = PlotView.Mode.POINTS
-            status.text = "تفکیک برای این هندسه یا محدودیت عرض/مساحت قابل محاسبه نبود؛ مرز اصلی حفظ شد."
+            status.text = "با این جهت یا مقادیر واردشده، تقسیم معتبر به دست نیامد؛ مرز اصلی بدون تغییر حفظ شد."
             return
         }
         val commitPieces: (List<SplitGeometry.Piece>) -> Unit = { result ->
