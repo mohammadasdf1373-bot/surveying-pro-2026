@@ -2630,11 +2630,9 @@ class MainActivity : Activity() {
                 val measures = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
                 if (measures != null) {
                     val areaText = String.format(Locale.US, "%.2f", piece.area)
-                    val lengthText = String.format(Locale.US, "%.2f", measures.length)
-                    val widthText = String.format(Locale.US, "%.2f", measures.width)
-                    val labelHeight = (minOf(measures.length, measures.width) * 0.10).coerceIn(0.35, 3.0)
+                    val labelHeight = (minOf(measures.length, measures.width) * 0.05).coerceIn(0.15, 1.8)
                     dxfTexts.add(DxfText(
-                        text = "مساحت $areaText m²  طول $lengthText m  عرض $widthText m",
+                        text = "مساحت $areaText m²",
                         e = measures.labelPoint.e,
                         n = measures.labelPoint.n,
                         z = measures.labelPoint.h,
