@@ -5755,7 +5755,20 @@ class PlotView(context: Context) : View(context) {
                     if (wasSplitSelection) {
                         mode = Mode.POINTS
                         val line = selectedLines.firstOrNull()?.let { finishedLines.getOrNull(it) } ?: if (includeActive) currentLine else null
-                        if (line != null) onSplitBoundarySelected?.invoke(line)
+                        val cadLine = if (line == null) selectedCad.firstOrNull()?.let { index ->
+                            cadGeometry.all().getOrNull(index)?.let { entity ->
+                                val coords = entity.xy
+                                val vertices = ArrayList<Vertex>(coords.size / 2)
+                                var k = 0
+                                while (k + 1 < coords.size) {
+                                    vertices.add(Vertex(coords[k], coords[k + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                                    k += 2
+                                }
+                                vertices
+                            }
+                        } else null
+                        val chosen = line ?: cadLine
+                        if (chosen != null) onSplitBoundarySelected?.invoke(chosen)
                     } else if (wasLongPressSelection) {
                         mode = Mode.POINTS
                         onQuickSelection?.invoke(selection)
