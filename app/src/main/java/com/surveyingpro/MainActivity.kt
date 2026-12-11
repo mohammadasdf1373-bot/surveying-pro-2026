@@ -2488,7 +2488,7 @@ class MainActivity : Activity() {
             plot.setCruiseOverlay(
                 Vertex(start.point.x, start.point.y, template.h, template.color, template.layer),
                 preview,
-                "طول حرکت: \${fmt(travelled)} متر"
+                "طول حرکت: ${fmt(travelled)} متر"
             )
         }
     }
