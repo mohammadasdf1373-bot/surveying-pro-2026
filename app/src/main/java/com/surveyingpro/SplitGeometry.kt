@@ -1,5 +1,9 @@
 package com.surveyingpro
 
+import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.Geometry
+import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.Polygon
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
@@ -7,20 +11,40 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Geometry helpers for parcel splitting.
- * Coordinates are drawing units (metres in SurveyingPro).
+ * Isolated parcel-splitting geometry. All boolean operations are performed by
+ * JTS in a local orthogonal coordinate system; the production CAD engine and
+ * source drawing entities are never modified here.
  *
- * A band is returned only when its clipping boundaries produce one
- * connected cross-section. Ambiguous/disconnected concave cases are rejected
- * rather than silently producing a false parcel.
+ * Concave boundaries may produce disconnected components in one strip. They
+ * remain one parcel result with multiple boundary rings, rather than being
+ * joined with a false connecting edge.
  */
 internal object SplitGeometry {
     data class Piece(
         val vertices: List<Vertex>,
         val area: Double,
         val length: Double,
-        val isRemainder: Boolean = false
+        val isRemainder: Boolean = false,
+        val components: List<List<Vertex>> = listOf(vertices)
     )
+
+    private data class Context(
+        val source: List<Vertex>,
+        val geometry: Polygon,
+        val ux: Double,
+        val uy: Double,
+        val nx: Double,
+        val ny: Double,
+        val minU: Double,
+        val maxU: Double,
+        val minV: Double,
+        val maxV: Double,
+        val template: Vertex
+    )
+
+    private val factory = GeometryFactory()
+    private const val EPS = 1e-8
+    private const val MAX_PIECES = 500
 
     fun area(poly: List<Vertex>): Double {
         if (poly.size < 3) return 0.0
@@ -36,178 +60,161 @@ internal object SplitGeometry {
     fun perimeter(poly: List<Vertex>): Double {
         if (poly.size < 2) return 0.0
         return poly.indices.sumOf { i ->
-            val a = poly[i]; val b = poly[(i + 1) % poly.size]
+            val a = poly[i]
+            val b = poly[(i + 1) % poly.size]
             hypot(b.e - a.e, b.n - a.n)
         }
     }
 
     private fun clean(poly: List<Vertex>): List<Vertex> {
         val out = ArrayList<Vertex>()
-        poly.forEach { p ->
-            if (p.e.isFinite() && p.n.isFinite() &&
-                (out.isEmpty() || hypot(p.e - out.last().e, p.n - out.last().n) > 1e-8)) out.add(p)
+        for (p in poly) {
+            if (!p.e.isFinite() || !p.n.isFinite()) return emptyList()
+            if (out.isEmpty() || hypot(p.e - out.last().e, p.n - out.last().n) > EPS) out.add(p)
         }
-        if (out.size > 1 && hypot(out.first().e - out.last().e, out.first().n - out.last().n) < 1e-8) out.removeAt(out.lastIndex)
+        if (out.size > 1 && hypot(out.first().e - out.last().e, out.first().n - out.last().n) <= EPS) {
+            out.removeAt(out.lastIndex)
+        }
         return out
     }
 
-    private fun orient(a: Vertex, b: Vertex, c: Vertex): Double =
-        (b.e - a.e) * (c.n - a.n) - (b.n - a.n) * (c.e - a.e)
-
-    private fun onSegment(a: Vertex, b: Vertex, p: Vertex): Boolean =
-        p.e >= min(a.e, b.e) - EPS && p.e <= max(a.e, b.e) + EPS &&
-        p.n >= min(a.n, b.n) - EPS && p.n <= max(a.n, b.n) + EPS
-
-    private fun segmentsIntersect(a: Vertex, b: Vertex, c: Vertex, d: Vertex): Boolean {
-        val o1 = orient(a, b, c); val o2 = orient(a, b, d)
-        val o3 = orient(c, d, a); val o4 = orient(c, d, b)
-        if (((o1 > EPS && o2 < -EPS) || (o1 < -EPS && o2 > EPS)) &&
-            ((o3 > EPS && o4 < -EPS) || (o3 < -EPS && o4 > EPS))) return true
-        return (abs(o1) <= EPS && onSegment(a, b, c)) ||
-            (abs(o2) <= EPS && onSegment(a, b, d)) ||
-            (abs(o3) <= EPS && onSegment(c, d, a)) ||
-            (abs(o4) <= EPS && onSegment(c, d, b))
+    private fun prepare(polyInput: List<Vertex>, axisE: Double, axisN: Double): Context? {
+        val poly = clean(polyInput)
+        if (poly.size < 3 || area(poly) <= EPS) return null
+        val axisLength = hypot(axisE, axisN)
+        if (!axisLength.isFinite() || axisLength <= EPS) return null
+        val ux = axisE / axisLength
+        val uy = axisN / axisLength
+        val nx = -uy
+        val ny = ux
+        val coordinates = poly.map { p ->
+            Coordinate(p.e * ux + p.n * uy, p.e * nx + p.n * ny)
+        }.toMutableList()
+        coordinates.add(Coordinate(coordinates.first()))
+        return try {
+            val polygon = factory.createPolygon(factory.createLinearRing(coordinates.toTypedArray()))
+            if (!polygon.isValid || polygon.area <= EPS) return null
+            val env = polygon.envelopeInternal
+            Context(poly, polygon, ux, uy, nx, ny,
+                env.minX, env.maxX, env.minY, env.maxY, poly.first())
+        } catch (_: Exception) {
+            null
+        }
     }
 
-    /** Reject self-crossing or degenerate boundaries before any parcel is created. */
-    private fun isSimple(poly: List<Vertex>): Boolean {
-        if (poly.size < 3 || area(poly) <= EPS) return false
-        for (i in poly.indices) {
-            val a = poly[i]; val b = poly[(i + 1) % poly.size]
-            if (hypot(b.e - a.e, b.n - a.n) <= EPS) return false
-            for (j in i + 1 until poly.size) {
-                if (j == i || j == (i + 1) % poly.size || (j + 1) % poly.size == i) continue
-                val c = poly[j]; val d = poly[(j + 1) % poly.size]
-                if (segmentsIntersect(a, b, c, d)) return false
+    private fun clipBand(context: Context, low: Double, high: Double): Geometry? {
+        if (!low.isFinite() || !high.isFinite() || high - low <= EPS) return null
+        val spanU = max(1.0, context.maxU - context.minU)
+        val margin = spanU * 2.0 + 1.0
+        val coords = arrayOf(
+            Coordinate(context.minU - margin, low),
+            Coordinate(context.maxU + margin, low),
+            Coordinate(context.maxU + margin, high),
+            Coordinate(context.minU - margin, high),
+            Coordinate(context.minU - margin, low)
+        )
+        return try {
+            context.geometry.intersection(factory.createPolygon(coords))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun makePiece(context: Context, clipped: Geometry, remainder: Boolean = false): Piece? {
+        if (clipped.isEmpty || clipped.area <= EPS) return null
+        val rings = ArrayList<List<Vertex>>()
+        fun addRing(coords: Array<Coordinate>) {
+            if (coords.size < 4) return
+            val ring = coords.dropLast(1).map { c ->
+                Vertex(
+                    c.x * context.ux + c.y * context.nx,
+                    c.x * context.uy + c.y * context.ny,
+                    context.template.h,
+                    context.template.color,
+                    context.template.layer
+                )
             }
+            val compact = clean(ring)
+            if (compact.size >= 3 && area(compact) > EPS) rings.add(compact)
         }
-        return true
-    }
-
-    private fun crossingCount(poly: List<Vertex>, nx: Double, ny: Double, limit: Double): Int {
-        var count = 0
-        for (i in poly.indices) {
-            val a = poly[i]; val b = poly[(i + 1) % poly.size]
-            val va = a.e * nx + a.n * ny
-            val vb = b.e * nx + b.n * ny
-            // Half-open rule counts a vertex on the scanline exactly once.
-            if ((va <= limit && vb > limit) || (vb <= limit && va > limit)) count++
-        }
-        return count
-    }
-
-    private fun safeCut(poly: List<Vertex>, nx: Double, ny: Double, limit: Double): Boolean =
-        crossingCount(poly, nx, ny, limit) <= 2
-
-    private fun clip(poly: List<Vertex>, nx: Double, ny: Double, limit: Double, keepGreater: Boolean): List<Vertex> {
-        if (poly.isEmpty()) return emptyList()
-        fun value(p: Vertex) = p.e * nx + p.n * ny - limit
-        fun inside(v: Double) = if (keepGreater) v >= -EPS else v <= EPS
-        val out = ArrayList<Vertex>()
-        var a = poly.last()
-        var va = value(a)
-        for (b in poly) {
-            val vb = value(b)
-            val ia = inside(va); val ib = inside(vb)
-            if (ia != ib) {
-                val den = va - vb
-                if (abs(den) > 1e-14) {
-                    val t = (va / den).coerceIn(0.0, 1.0)
-                    out.add(Vertex(a.e + (b.e - a.e) * t, a.n + (b.n - a.n) * t,
-                        a.h + (b.h - a.h) * t, a.color, a.layer))
+        fun collect(g: Geometry) {
+            when (g) {
+                is Polygon -> {
+                    addRing(g.exteriorRing.coordinates)
+                    for (i in 0 until g.numInteriorRing) addRing(g.getInteriorRingN(i).coordinates)
+                }
+                else -> for (i in 0 until g.numGeometries) {
+                    val child = g.getGeometryN(i)
+                    if (child !== g) collect(child)
                 }
             }
-            if (ib) out.add(b)
-            a = b; va = vb
         }
-        return clean(out)
+        collect(clipped)
+        if (rings.isEmpty()) return null
+        return Piece(rings.first(), clipped.area, clipped.length, remainder, rings)
     }
 
-    private fun projectionRange(poly: List<Vertex>, nx: Double, ny: Double): Pair<Double, Double> {
-        val values = poly.map { it.e * nx + it.n * ny }
-        return values.minOrNull()!! to values.maxOrNull()!!
+    private fun verify(context: Context, pieces: List<Piece>): Boolean {
+        if (pieces.size < 2 || pieces.any { it.components.isEmpty() || it.area <= EPS || !it.area.isFinite() }) return false
+        val total = pieces.sumOf { it.area }
+        return abs(total - context.geometry.area) <= max(1e-5, context.geometry.area * 1e-7)
     }
 
-    private fun band(poly: List<Vertex>, nx: Double, ny: Double, low: Double, high: Double): List<Vertex> =
-        clip(clip(poly, nx, ny, low, true), nx, ny, high, false)
-
-    private fun prepare(polyInput: List<Vertex>, axisE: Double, axisN: Double): Triple<List<Vertex>, Double, Double>? {
-        val poly = clean(polyInput)
-        if (!isSimple(poly)) return null
-        val axisLen = hypot(axisE, axisN)
-        if (!axisLen.isFinite() || axisLen <= EPS) return null
-        val nx = -axisN / axisLen
-        val ny = axisE / axisLen
-        return Triple(poly, nx, ny)
-    }
-
-    private fun verify(poly: List<Vertex>, pieces: List<Piece>): Boolean {
-        if (pieces.size < 2 || pieces.any { it.vertices.size < 3 || it.area <= EPS }) return false
-        val sum = pieces.sumOf { it.area }
-        return abs(sum - area(poly)) <= max(1e-5, area(poly) * 1e-6)
-    }
-
-    /** Equal-area parallel bands; only unambiguous single-component cuts are accepted. */
+    /** Divides the complete source parcel into N equal-area strips perpendicular to the picked axis. */
     fun equalArea(polyInput: List<Vertex>, count: Int, axisE: Double, axisN: Double): List<Piece>? {
-        if (count !in 2..500) return null
-        val prepared = prepare(polyInput, axisE, axisN) ?: return null
-        val poly = prepared.first; val nx = prepared.second; val ny = prepared.third
-        val (lo, hi) = projectionRange(poly, nx, ny)
-        if (hi - lo <= EPS) return null
-        val target = area(poly) / count
-        val cuts = ArrayList<Double>()
-        cuts.add(lo)
-        var previous = lo
+        if (count !in 2..MAX_PIECES) return null
+        val c = prepare(polyInput, axisE, axisN) ?: return null
+        val target = c.geometry.area / count
+        val cuts = ArrayList<Double>(count + 1)
+        cuts.add(c.minV)
+        var previous = c.minV
         for (i in 1 until count) {
             val wanted = target * i
             var left = previous
-            var right = hi
-            repeat(64) {
+            var right = c.maxV
+            repeat(72) {
                 val mid = (left + right) * 0.5
-                if (!safeCut(poly, nx, ny, mid)) return null
-                val part = band(poly, nx, ny, lo, mid)
-                if (area(part) < wanted) left = mid else right = mid
+                val clipped = clipBand(c, c.minV, mid) ?: return null
+                if (clipped.area < wanted) left = mid else right = mid
             }
             val cut = (left + right) * 0.5
-            if (cut - previous <= EPS || !safeCut(poly, nx, ny, cut)) return null
+            if (cut - previous <= EPS) return null
             cuts.add(cut)
             previous = cut
         }
-        cuts.add(hi)
-        val pieces = (0 until count).map { i ->
-            val p = band(poly, nx, ny, cuts[i], cuts[i + 1])
-            if (p.size < 3 || area(p) <= EPS) return null
-            Piece(p, area(p), perimeter(p))
+        cuts.add(c.maxV)
+        val pieces = ArrayList<Piece>(count)
+        for (i in 0 until count) {
+            val clipped = clipBand(c, cuts[i], cuts[i + 1]) ?: return null
+            pieces.add(makePiece(c, clipped) ?: return null)
         }
-        return if (verify(poly, pieces)) pieces else null
+        return if (verify(c, pieces)) pieces else null
     }
 
-    /** Fixed-width parallel strips. The final short strip is explicitly marked as remainder. */
+    /** Constant-width strips. The final shorter strip is reported as a remainder. */
     fun fixedWidth(polyInput: List<Vertex>, width: Double, axisE: Double, axisN: Double): List<Piece>? {
-        if (!width.isFinite() || width <= 0.0) return null
-        val prepared = prepare(polyInput, axisE, axisN) ?: return null
-        val poly = prepared.first; val nx = prepared.second; val ny = prepared.third
-        val (lo, hi) = projectionRange(poly, nx, ny)
-        if (hi - lo <= EPS) return null
-        val count = ceil((hi - lo) / width).toInt().coerceIn(1, 500)
-        if (count < 2) return null
-        val pieces = ArrayList<Piece>()
+        if (!width.isFinite() || width <= EPS) return null
+        val c = prepare(polyInput, axisE, axisN) ?: return null
+        val span = c.maxV - c.minV
+        if (span <= width + EPS) return null
+        val rawCount = ceil(span / width)
+        if (!rawCount.isFinite() || rawCount > MAX_PIECES || rawCount < 2.0) return null
+        val count = rawCount.toInt()
+        val pieces = ArrayList<Piece>(count)
         for (i in 0 until count) {
-            val low = lo + i * width
-            val high = min(hi, lo + (i + 1) * width)
-            if (i > 0 && !safeCut(poly, nx, ny, low)) return null
-            if (i < count - 1 && !safeCut(poly, nx, ny, high)) return null
-            val p = band(poly, nx, ny, low, high)
-            if (p.size >= 3 && area(p) > EPS) {
-                pieces.add(Piece(p, area(p), perimeter(p), isRemainder = (high - low) < width - 1e-7))
-            }
+            val low = c.minV + i * width
+            val high = min(c.maxV, c.minV + (i + 1) * width)
+            val clipped = clipBand(c, low, high) ?: return null
+            val remainder = i == count - 1 && high - low < width - 1e-7
+            pieces.add(makePiece(c, clipped, remainder) ?: return null)
         }
-        return if (verify(poly, pieces)) pieces else null
+        return if (verify(c, pieces)) pieces else null
     }
 
     /**
-     * Makes target-area parcels along the selected azimuth. Any final smaller
-     * parcel is flagged as a remainder so the UI can ask how to handle it.
+     * Repeatedly creates parcels of the requested area. A final smaller parcel
+     * is explicitly marked as the remainder. Minimum width is an optional
+     * user preference; zero disables it completely.
      */
     fun targetArea(
         polyInput: List<Vertex>,
@@ -216,43 +223,39 @@ internal object SplitGeometry {
         axisE: Double,
         axisN: Double
     ): List<Piece>? {
-        if (!targetArea.isFinite() || targetArea <= EPS || !minimumWidth.isFinite() || minimumWidth < 0.0) return null
-        val prepared = prepare(polyInput, axisE, axisN) ?: return null
-        val poly = prepared.first; val nx = prepared.second; val ny = prepared.third
-        val (lo, hi) = projectionRange(poly, nx, ny)
-        val total = area(poly)
-        if (hi - lo <= EPS || total <= targetArea + EPS) return null
+        if (!targetArea.isFinite() || targetArea <= EPS ||
+            !minimumWidth.isFinite() || minimumWidth < 0.0) return null
+        val c = prepare(polyInput, axisE, axisN) ?: return null
+        val totalArea = c.geometry.area
+        if (c.maxV - c.minV <= EPS || totalArea <= targetArea + EPS) return null
         val pieces = ArrayList<Piece>()
-        var previous = lo
-        var remaining = total
-        while (remaining > targetArea + max(1e-6, targetArea * 1e-7) && pieces.size < 499) {
+        var previous = c.minV
+        var remaining = totalArea
+        while (remaining > targetArea + max(1e-6, targetArea * 1e-7)) {
+            if (pieces.size >= MAX_PIECES - 1) return null
             var left = previous
-            var right = hi
-            repeat(64) {
+            var right = c.maxV
+            repeat(72) {
                 val mid = (left + right) * 0.5
-                if (!safeCut(poly, nx, ny, mid)) return null
-                val candidate = band(poly, nx, ny, previous, mid)
-                if (area(candidate) < targetArea) left = mid else right = mid
+                val clipped = clipBand(c, previous, mid) ?: return null
+                if (clipped.area < targetArea) left = mid else right = mid
             }
             val cut = (left + right) * 0.5
-            if (cut - previous <= EPS || (minimumWidth > 0.0 && cut - previous + 1e-7 < minimumWidth) ||
-                !safeCut(poly, nx, ny, cut)) return null
-            val p = band(poly, nx, ny, previous, cut)
-            val a = area(p)
-            if (p.size < 3 || a <= EPS) return null
-            pieces.add(Piece(p, a, perimeter(p)))
+            val stripWidth = cut - previous
+            if (stripWidth <= EPS || (minimumWidth > 0.0 && stripWidth + 1e-7 < minimumWidth)) return null
+            val clipped = clipBand(c, previous, cut) ?: return null
+            val piece = makePiece(c, clipped) ?: return null
+            pieces.add(piece)
             previous = cut
-            remaining = total - pieces.sumOf { it.area }
+            remaining = totalArea - pieces.sumOf { it.area }
         }
-        val tail = band(poly, nx, ny, previous, hi)
-        val tailArea = area(tail)
-        if (tail.size >= 3 && tailArea > EPS) {
-            val tailWidth = hi - previous
+        val tailWidth = c.maxV - previous
+        if (tailWidth > EPS) {
             if (minimumWidth > 0.0 && tailWidth + 1e-7 < minimumWidth) return null
-            pieces.add(Piece(tail, tailArea, perimeter(tail), isRemainder = tailArea < targetArea - max(1e-5, targetArea * 1e-5)))
+            val tail = clipBand(c, previous, c.maxV) ?: return null
+            val tailPiece = makePiece(c, tail, tail.area < targetArea - max(1e-5, targetArea * 1e-5)) ?: return null
+            pieces.add(tailPiece)
         }
-        return if (verify(poly, pieces)) pieces else null
+        return if (verify(c, pieces)) pieces else null
     }
-
-    private const val EPS = 1e-9
 }
