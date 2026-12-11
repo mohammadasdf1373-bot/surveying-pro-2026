@@ -129,6 +129,64 @@ internal object CruiseOffsetGeometry {
         return result
     }
 
+
+    internal data class Projection(val point: Point, val segmentIndex: Int, val fraction: Double, val distanceSquared: Double)
+
+    /** Closest point on a polyline, measured in drawing/world coordinates. */
+    fun project(point: Point, line: List<Point>): Projection? {
+        if (line.size < 2 || !point.x.isFinite() || !point.y.isFinite()) return null
+        var best: Projection? = null
+        for (i in 0 until line.lastIndex) {
+            val a = line[i]; val b = line[i + 1]
+            val dx = b.x - a.x; val dy = b.y - a.y
+            val length2 = dx * dx + dy * dy
+            if (length2 <= EPS) continue
+            val t = (((point.x - a.x) * dx + (point.y - a.y) * dy) / length2).coerceIn(0.0, 1.0)
+            val projected = Point(a.x + t * dx, a.y + t * dy)
+            val ex = point.x - projected.x; val ey = point.y - projected.y
+            val d2 = ex * ex + ey * ey
+            if (best == null || d2 < best.distanceSquared) best = Projection(projected, i, t, d2)
+        }
+        return best
+    }
+
+    /**
+     * Extracts the portion of a polyline between two projected positions.
+     * Intermediate source vertices are retained in their original order.
+     */
+    fun sliceBetween(
+        source: List<Point>,
+        start: Projection,
+        end: Projection
+    ): List<Point> {
+        if (source.size < 2) return emptyList()
+        fun measure(p: Projection): Double {
+            var total = 0.0
+            for (i in 0 until p.segmentIndex) {
+                total += hypot(source[i + 1].x - source[i].x, source[i + 1].y - source[i].y)
+            }
+            val a = source[p.segmentIndex]; val b = source[p.segmentIndex + 1]
+            total + hypot(b.x - a.x, b.y - a.y) * p.fraction
+            return total
+        }
+        val startM = measure(start)
+        val endM = measure(end)
+        if (abs(startM - endM) <= EPS) return emptyList()
+        val forward = startM < endM
+        val first = if (forward) start else end
+        val last = if (forward) end else start
+        val result = ArrayList<Point>()
+        result.add(first.point)
+        val vertexRange = if (forward) (first.segmentIndex + 1)..last.segmentIndex
+            else (first.segmentIndex downTo last.segmentIndex + 1)
+        for (index in vertexRange) {
+            if (index in source.indices) result.add(source[index])
+        }
+        result.add(last.point)
+        if (!forward) result.reverse()
+        return result
+    }
+
     private const val EPS = 1e-10
     private const val MITER_LIMIT = 8.0
 }
