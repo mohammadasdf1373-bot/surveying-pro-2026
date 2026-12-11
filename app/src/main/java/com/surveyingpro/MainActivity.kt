@@ -4129,7 +4129,7 @@ class PlotView(context: Context) : View(context) {
     private var currentLine: List<Vertex> = emptyList()
     private var designSurface: DesignSurface? = null
     // Temporary review-only geometry; never inserted into the drawing model.
-    var splitReviewPiece: SplitGeometry.Piece? = null
+    internal var splitReviewPiece: SplitGeometry.Piece? = null
     private var dxfTexts: List<DxfText> = emptyList()
     private var dxfHatches: List<HatchRegion> = emptyList()
 
