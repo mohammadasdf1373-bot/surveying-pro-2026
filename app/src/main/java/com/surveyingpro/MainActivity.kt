@@ -4097,6 +4097,14 @@ class PlotView(context: Context) : View(context) {
     // every frame. Path generation runs off the UI thread; rendering only applies
     // the current pan/zoom matrix and draws a small number of cached paths.
     private val pathCacheLock = Any()
+    // Isolated paint state for cached geometry: hatch/text/selection drawing
+    // must not leak alpha, dash effects, caps, or fill style into map lines.
+    private val lineCachePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        alpha = 255
+    }
     // One bounded worker owns CAD path-cache construction. New requests replace
     // queued stale work instead of spawning an unbounded number of threads.
     private val pathCacheExecutor = java.util.concurrent.ThreadPoolExecutor(
@@ -4152,20 +4160,19 @@ class PlotView(context: Context) : View(context) {
         setDocument(surveyPoints, finishedLines, currentLine, designSurface, texts, hatches)
     }
 
-    private fun lineGeometrySignature(): Long {
+    private fun lineGeometrySignature(lines: List<List<Vertex>>): Long {
+        // Hash every immutable vertex in the cache snapshot. Sampling only the
+        // first/middle/last vertices missed edits in long polylines.
         var signature = 1125899906842597L
-        signature = signature * 31L + System.identityHashCode(finishedLines).toLong()
-        signature = signature * 31L + finishedLines.size.toLong()
-        finishedLines.forEach { line ->
-            signature = signature * 31L + System.identityHashCode(line).toLong()
+        signature = signature * 31L + lines.size.toLong()
+        lines.forEach { line ->
             signature = signature * 31L + line.size.toLong()
-            val first = line.firstOrNull()
-            val middle = line.getOrNull(line.size / 2)
-            val last = line.lastOrNull()
-            signature = signature * 31L + (first?.color ?: 0).toLong()
-            signature = signature * 31L + (first?.layer?.hashCode() ?: 0).toLong()
-            signature = signature * 31L + (middle?.hashCode() ?: 0).toLong()
-            signature = signature * 31L + (last?.hashCode() ?: 0).toLong()
+            line.forEach { vertex ->
+                signature = signature * 31L + java.lang.Double.doubleToLongBits(vertex.e)
+                signature = signature * 31L + java.lang.Double.doubleToLongBits(vertex.n)
+                signature = signature * 31L + vertex.color.toLong()
+                signature = signature * 31L + vertex.layer.hashCode().toLong()
+            }
         }
         return signature
     }
@@ -4174,7 +4181,9 @@ class PlotView(context: Context) : View(context) {
         val selection = highlightedLineIndices.toSet()
         val originE = centerE
         val originN = centerN
-        val snapshot = finishedLines
+        // Detach the worker from mutable document lists. Vertex is immutable,
+        // so copying each line's references is sufficient and avoids copying geometry.
+        val snapshot: List<List<Vertex>> = finishedLines.map { it.toList() }
         val version = synchronized(pathCacheLock) {
             pathBuildVersion += 1
             pathBuildVersion
@@ -4185,7 +4194,7 @@ class PlotView(context: Context) : View(context) {
         pathCacheExecutor.queue.clear()
         pathCacheExecutor.execute {
             try {
-                val signature = lineGeometrySignature()
+                val signature = lineGeometrySignature(snapshot)
                 val alreadyBuilt = synchronized(pathCacheLock) {
                     signature == lastScheduledLineSignature &&
                         selection == lastScheduledSelection &&
@@ -4224,7 +4233,12 @@ class PlotView(context: Context) : View(context) {
                     }
                     var started = false
                     line.forEach { vertex ->
-                        if (!vertex.e.isFinite() || !vertex.n.isFinite()) return@forEach
+                        if (!vertex.e.isFinite() || !vertex.n.isFinite()) {
+                            // Never bridge across invalid coordinates: that can
+                            // create apparent exploded/stray segments.
+                            started = false
+                            return@forEach
+                        }
                         val x = (vertex.e - originE).toFloat()
                         val y = (vertex.n - originN).toFloat()
                         if (!started) {
@@ -4263,24 +4277,29 @@ class PlotView(context: Context) : View(context) {
             height / 2f - ((cachedOriginN - centerN) * scale).toFloat() + panY
         )
         canvas.scale(scale, -scale)
-        paint.style = Paint.Style.STROKE
-        paint.pathEffect = null
-        paint.strokeWidth = 3f / scale
+        lineCachePaint.alpha = 255
+        lineCachePaint.style = Paint.Style.STROKE
+        lineCachePaint.pathEffect = null
+        lineCachePaint.strokeCap = Paint.Cap.ROUND
+        lineCachePaint.strokeJoin = Paint.Join.ROUND
+        lineCachePaint.strokeWidth = 3f / scale
         cachedLinePaths.forEach { (key, path) ->
             if (!isLayerVisible(key.first)) return@forEach
-            paint.color = key.second
-            canvas.drawPath(path, paint)
+            lineCachePaint.color = key.second
+            canvas.drawPath(path, lineCachePaint)
         }
         cachedSelectedPaths.forEach { (layer, path) ->
             if (!isLayerVisible(layer)) return@forEach
-            paint.color = Color.WHITE
-            paint.strokeWidth = 5f / scale
-            paint.pathEffect = DashPathEffect(
+            lineCachePaint.color = Color.WHITE
+            lineCachePaint.strokeWidth = 5f / scale
+            lineCachePaint.pathEffect = DashPathEffect(
                 floatArrayOf(dpLocal(9f) / scale, dpLocal(7f) / scale), 0f
             )
-            canvas.drawPath(path, paint)
-            paint.pathEffect = null
+            canvas.drawPath(path, lineCachePaint)
+            lineCachePaint.pathEffect = null
         }
+        lineCachePaint.alpha = 255
+        lineCachePaint.strokeWidth = 3f / scale
         canvas.restore()
 
         // Preserve the optional segment-length labels without burdening every frame
