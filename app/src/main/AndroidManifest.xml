@@ -15,6 +15,7 @@
         android:allowBackup="true"
         android:largeHeap="true"
         android:hardwareAccelerated="true"
+        android:icon="@drawable/ic_launcher"
         android:label="Surveying Pro"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
