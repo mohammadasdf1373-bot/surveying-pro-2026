@@ -3528,8 +3528,13 @@ class PlotView(context: Context) : View(context) {
         val surveyCandidates = (finishedLines + listOf(currentLine)).filter { line ->
             line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() }
         }
-        val cadCandidates = cadGeometry.all().asSequence()
-            .filter { it.textContent == null && it.xy.size >= 4 && isLayerVisible(it.layer) }
+        val pickRadiusWorld = (dpLocal(48f) / (baseScale * zoom).coerceAtLeast(1e-9f)).toDouble()
+        val nearbyCad = cadGeometry.query(WorldRect(
+            point.e - pickRadiusWorld, point.n - pickRadiusWorld,
+            point.e + pickRadiusWorld, point.n + pickRadiusWorld
+        ))
+        val cadCandidates = nearbyCad.asSequence()
+            .filter { it.textContent == null && it.hatchLoops.isEmpty() && it.xy.size >= 4 && isLayerVisible(it.layer) }
             .map { entity ->
                 val vertices = ArrayList<Vertex>(entity.xy.size / 2)
                 var i = 0
