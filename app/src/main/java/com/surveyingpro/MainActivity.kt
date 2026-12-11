@@ -2480,6 +2480,10 @@ class MainActivity : Activity() {
     private var splitCount = 0
     private var splitManual = false
     private var splitRequestedWidth = 0.0
+    private var splitMinimumWidth = 0.0
+    private var splitTargetArea = 0.0
+    private var splitAxisE = 0.0
+    private var splitAxisN = 0.0
 
     private fun startSplitCommand() {
         splitBoundary = null
@@ -2503,7 +2507,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("روش تفکیک")
             .setItems(arrayOf("تفکیک بصورت اتوماتیک", "تفکیک بصورت دستی")) { _, which ->
                 splitManual = which == 1
-                if (splitManual) askManualWidth() else askSplitCount()
+                if (splitManual) beginSplitAxisPick() else askSplitCount()
             }.setNegativeButton("لغو") { _, _ -> plot.mode = PlotView.Mode.POINTS }.show()
     }
 
@@ -2531,7 +2535,41 @@ class MainActivity : Activity() {
             .setPositiveButton("ادامه") { _, _ ->
                 val w = input.text.toString().toDoubleOrNull()
                 if (w == null || w <= 0.0) status.text = "عرض باید بزرگ‌تر از صفر باشد."
-                else { splitRequestedWidth = w; beginSplitAxisPick() }
+                else { splitRequestedWidth = w; calculateSplit(false) }
+            }.setNegativeButton("لغو", null).show()
+    }
+
+    private fun askManualAzimuthChoice() {
+        AlertDialog.Builder(this).setTitle("تقسیم بر اساس آزیموت؟")
+            .setItems(arrayOf("بله", "خیر")) { _, which ->
+                if (which == 0) askManualAzimuthParameters() else askManualWidth()
+            }.setNegativeButton("لغو") { _, _ -> plot.mode = PlotView.Mode.POINTS }.show()
+    }
+
+    private fun askManualAzimuthParameters() {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
+        val minWidthInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "حداقل عرض (متر)؛ صفر = بهینه"
+            setTextColor(Color.BLACK)
+        }
+        val areaInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "مساحت هدف هر قطعه (مترمربع)"
+            setTextColor(Color.BLACK)
+        }
+        panel.addView(minWidthInput); panel.addView(areaInput)
+        AlertDialog.Builder(this).setTitle("پارامترهای تفکیک آزیموتی").setView(panel)
+            .setPositiveButton("محاسبه") { _, _ ->
+                val minW = minWidthInput.text.toString().toDoubleOrNull()
+                val target = areaInput.text.toString().toDoubleOrNull()
+                if (minW == null || minW < 0.0 || target == null || target <= 0.0) {
+                    status.text = "حداقل عرض باید صفر یا بیشتر و مساحت هدف باید بزرگ‌تر از صفر باشد."
+                } else {
+                    splitMinimumWidth = minW
+                    splitTargetArea = target
+                    calculateSplit(true)
+                }
             }.setNegativeButton("لغو", null).show()
     }
 
@@ -2553,32 +2591,62 @@ class MainActivity : Activity() {
         val dx = point.e - start.e
         val dy = point.n - start.n
         if (hypot(dx, dy) <= 1e-8) { status.text = "نقطه شروع و پایان باید متفاوت باشند."; return }
+        splitAxisE = dx
+        splitAxisN = dy
+        if (splitManual) askManualAzimuthChoice() else calculateSplit(false)
+    }
+
+
+    private fun calculateSplit(useAzimuthArea: Boolean) {
         val polygon = splitBoundary ?: return
-        val pieces = if (splitManual) SplitGeometry.fixedWidth(polygon, splitRequestedWidth, dx, dy)
-            else SplitGeometry.equalArea(polygon, splitCount, dx, dy)
+        val pieces = if (!splitManual) {
+            SplitGeometry.equalArea(polygon, splitCount, splitAxisE, splitAxisN)
+        } else if (useAzimuthArea) {
+            val totalArea = SplitGeometry.area(polygon)
+            val count = kotlin.math.round(totalArea / splitTargetArea).toInt().coerceAtLeast(2)
+            val projectedWidth = polygon.maxOf { it.e * -splitAxisN / hypot(splitAxisE, splitAxisN) + it.n * splitAxisE / hypot(splitAxisE, splitAxisN) } -
+                polygon.minOf { it.e * -splitAxisN / hypot(splitAxisE, splitAxisN) + it.n * splitAxisE / hypot(splitAxisE, splitAxisN) }
+            if (splitMinimumWidth > 0.0 && projectedWidth / count < splitMinimumWidth) null
+            else SplitGeometry.equalArea(polygon, count, splitAxisE, splitAxisN)
+        } else {
+            SplitGeometry.fixedWidth(polygon, splitRequestedWidth, splitAxisE, splitAxisN)
+        }
         if (pieces.isNullOrEmpty()) {
             plot.mode = PlotView.Mode.POINTS
-            status.text = "تفکیک برای این هندسه قابل محاسبه نبود؛ مرز اصلی دست‌نخورده ماند."
+            status.text = "تفکیک برای این هندسه یا محدودیت عرض/مساحت قابل محاسبه نبود؛ مرز اصلی حفظ شد."
             return
         }
-        pieces.forEach { piece ->
-            val template = polygon.first()
-            val created = piece.vertices.map { Vertex(it.e, it.n, it.h, template.color, template.layer) }.toMutableList()
-            if (created.size >= 3) { created.add(created.first()); lines.add(created) }
+        val commitPieces: (List<SplitGeometry.Piece>) -> Unit = { result ->
+            result.forEach { piece ->
+                val template = polygon.first()
+                val created = piece.vertices.map { Vertex(it.e, it.n, it.h, template.color, template.layer) }.toMutableList()
+                if (created.size >= 3) { created.add(created.first()); lines.add(created) }
+            }
+            plot.setData(points, lines, activeLine, designSurface)
+            persistDrawings()
+            plot.mode = PlotView.Mode.POINTS
+            val rows = result.mapIndexed { i, piece ->
+                "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
+                    " مترمربع، طول مرز " + String.format(Locale.US, "%.2f", piece.length) + " متر"
+            }.joinToString("\n")
+            AlertDialog.Builder(this).setTitle("گزارش تفکیک")
+                .setMessage(rows + "\n\nمساحت کل: " + String.format(Locale.US, "%.2f", result.sumOf { it.area }) + " مترمربع")
+                .setPositiveButton("تأیید", null).show()
+            status.text = result.size.toString() + " قطعه ساخته شد؛ مرز اصلی حفظ شد."
+            splitBoundary = null
+            splitPointStart = null
         }
-        plot.setData(points, lines, activeLine, designSurface)
-        persistDrawings()
-        plot.mode = PlotView.Mode.POINTS
-        val rows = pieces.mapIndexed { i, piece ->
-            "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
-                " مترمربع، طول مرز " + String.format(Locale.US, "%.2f", piece.length) + " متر"
-        }.joinToString("\n")
-        AlertDialog.Builder(this).setTitle("گزارش تفکیک")
-            .setMessage(rows + "\n\nمساحت کل: " + String.format(Locale.US, "%.2f", pieces.sumOf { it.area }) + " مترمربع")
-            .setPositiveButton("تأیید", null).show()
-        status.text = pieces.size.toString() + " قطعه ساخته شد؛ مرز اصلی حفظ شد."
-        splitBoundary = null
-        splitPointStart = null
+        if (splitManual && !useAzimuthArea && pieces.size > 1) {
+            AlertDialog.Builder(this).setTitle("قسمت اضافه")
+                .setMessage("با باقیمانده انتهای تفکیک چه کار کنیم؟")
+                .setItems(arrayOf("تقسیم بین قطعات", "تبدیل به قطعه مستقل")) { _, which ->
+                    if (which == 0) {
+                        val equalized = SplitGeometry.equalArea(polygon, pieces.size, splitAxisE, splitAxisN)
+                        if (equalized == null) status.text = "توزیع باقیمانده ممکن نشد؛ قطعات با عرض ثابت حفظ شدند."
+                        else commitPieces(equalized)
+                    } else commitPieces(pieces)
+                }.setNegativeButton("لغو", null).show()
+        } else commitPieces(pieces)
     }
 
     private fun startCruiseSelectedOffset() {
