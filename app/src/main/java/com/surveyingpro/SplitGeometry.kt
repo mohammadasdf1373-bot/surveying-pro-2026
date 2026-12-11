@@ -82,10 +82,20 @@ internal object SplitGeometry {
             cx += (a.e + b.e) * cross
             cy += (a.n + b.n) * cross
         }
-        val label = if (abs(crossSum) > EPS) {
+        val centroid = if (abs(crossSum) > EPS) {
             Vertex(cx / (3.0 * crossSum), cy / (3.0 * crossSum), ring.first().h, ring.first().color, ring.first().layer)
         } else {
             Vertex(ring.map { it.e }.average(), ring.map { it.n }.average(), ring.first().h, ring.first().color, ring.first().layer)
+        }
+        // A concave polygon centroid may lie outside its boundary. Prefer a
+        // guaranteed interior point for the annotation anchor.
+        val label = try {
+            val coords = ring.map { Coordinate(it.e, it.n) }.toMutableList()
+            coords.add(Coordinate(coords.first()))
+            val interior = factory.createPolygon(factory.createLinearRing(coords.toTypedArray())).interiorPoint.coordinate
+            Vertex(interior.x, interior.y, ring.first().h, ring.first().color, ring.first().layer)
+        } catch (_: Exception) {
+            centroid
         }
         return Measurements(label, length, width)
     }
