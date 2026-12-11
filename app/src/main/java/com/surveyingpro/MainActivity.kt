@@ -3896,6 +3896,8 @@ class PlotView(context: Context) : View(context) {
         return best
     }
     var onCruiseMove: ((Vertex) -> Unit)? = null
+    // Cruise cursor is anchored exactly 180 physical screen pixels above the finger.
+    private fun cruiseCursorY(fingerY: Float): Float = (fingerY - 180f).coerceIn(0f, height.toFloat())
     private var cruiseCircleCenter: Vertex? = null
     private var cruisePreviewLine: List<Vertex> = emptyList()
 
@@ -5438,8 +5440,8 @@ class PlotView(context: Context) : View(context) {
         // to the document model, DXF entities, or persistence snapshots.
         cruiseCircleCenter?.let { center ->
             val p = screen(center)
-            // First-point offset cursor radius: 45 cm (3x the previous 15 cm radius).
-            val radius = (0.45 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
+            // First-point offset cursor radius: doubled from 45 cm to 90 cm.
+            val radius = (0.90 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.style = Paint.Style.STROKE
             paint.color = Color.rgb(255, 205, 55)
             paint.strokeWidth = dpLocal(2f)
@@ -5856,7 +5858,7 @@ class PlotView(context: Context) : View(context) {
                     return true
                 }
                 if (mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END) {
-                    onCruiseMove?.invoke(world(event.x, event.y))
+                    onCruiseMove?.invoke(world(event.x, cruiseCursorY(event.y)))
                 }
                 pointerY = event.y
                 lastX = event.x
@@ -6168,7 +6170,7 @@ class PlotView(context: Context) : View(context) {
                     handleTap(releaseX, releaseY)
                 } else if ((!moved || mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END ||
                     mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_SIDE) && !scaleDetector.isInProgress) {
-                    handleTap(event.x, event.y)
+                    handleTap(event.x, if (mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END || mode == Mode.CRUISE_SIDE) cruiseCursorY(event.y) else event.y)
                 }
                 snapPreview = null
                 snapKind = ""
