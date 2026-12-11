@@ -2620,38 +2620,62 @@ class MainActivity : Activity() {
             return
         }
         val commitPieces: (List<SplitGeometry.Piece>) -> Unit = { result ->
+            val template = polygon.first()
             result.forEach { piece ->
-                val template = polygon.first()
                 val rings = piece.components.ifEmpty { listOf(piece.vertices) }
                 rings.forEach { ring ->
                     val created = ring.map { Vertex(it.e, it.n, it.h, template.color, template.layer) }.toMutableList()
                     if (created.size >= 3) { created.add(created.first()); lines.add(created) }
+                }
+                val measures = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
+                if (measures != null) {
+                    val areaText = String.format(Locale.US, "%.2f", piece.area)
+                    val lengthText = String.format(Locale.US, "%.2f", measures.length)
+                    val widthText = String.format(Locale.US, "%.2f", measures.width)
+                    val labelHeight = (minOf(measures.length, measures.width) * 0.10).coerceIn(0.35, 3.0)
+                    dxfTexts.add(DxfText(
+                        text = "مساحت $areaText m²  طول $lengthText m  عرض $widthText m",
+                        e = measures.labelPoint.e,
+                        n = measures.labelPoint.n,
+                        z = measures.labelPoint.h,
+                        height = labelHeight,
+                        horizontalAlign = 1,
+                        verticalAlign = 2,
+                        color = Color.YELLOW,
+                        layer = template.layer
+                    ))
                 }
             }
             plot.setData(points, lines, activeLine, designSurface)
             persistDrawings()
             plot.mode = PlotView.Mode.POINTS
             val rows = result.mapIndexed { i, piece ->
+                val m = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
                 "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
-                    " مترمربع، محیط قطعه " + String.format(Locale.US, "%.2f", piece.length) + " متر"
+                    " مترمربع، طول " + String.format(Locale.US, "%.2f", m?.length ?: 0.0) +
+                    " متر، عرض " + String.format(Locale.US, "%.2f", m?.width ?: 0.0) +
+                    " متر، محیط " + String.format(Locale.US, "%.2f", piece.length) + " متر"
             }.joinToString("\n")
-            AlertDialog.Builder(this).setTitle("گزارش تفکیک")
+            AlertDialog.Builder(this).setTitle("گزارش نهایی تفکیک")
                 .setMessage(rows + "\n\nمساحت کل: " + String.format(Locale.US, "%.2f", result.sumOf { it.area }) + " مترمربع")
                 .setPositiveButton("تأیید", null).show()
-            status.text = result.size.toString() + " قطعه ساخته شد؛ مرز اصلی حفظ شد."
+            status.text = result.size.toString() + " قطعه ساخته شد؛ مساحت، طول و عرض روی نقشه ثبت شد."
             splitBoundary = null
             splitPointStart = null
+            plot.setSplitPickBoundary(null)
         }
         if (splitManual && pieces.any { it.isRemainder }) {
-            AlertDialog.Builder(this).setTitle("قسمت اضافه")
-                .setMessage("با باقیمانده انتهای تفکیک چه کار کنیم؟")
-                .setItems(arrayOf("تقسیم بین قطعات", "تبدیل به قطعه مستقل")) { _, which ->
-                    if (which == 0) {
-                        val equalized = SplitGeometry.equalArea(polygon, pieces.size, splitAxisE, splitAxisN)
-                        if (equalized == null) status.text = "توزیع باقیمانده ممکن نشد؛ قطعات با عرض ثابت حفظ شدند."
-                        else commitPieces(equalized)
-                    } else commitPieces(pieces)
-                }.setNegativeButton("لغو", null).show()
+            AlertDialog.Builder(this).setTitle("باقی‌ماندهٔ انتهای تفکیک")
+                .setMessage("باقی‌مانده را چگونه محاسبه کنم؟")
+                .setPositiveButton("سرشکن بین قطعات") { _, _ ->
+                    val equalized = SplitGeometry.equalArea(polygon, pieces.size, splitAxisE, splitAxisN)
+                    if (equalized == null) {
+                        status.text = "سرشکن‌کردن ممکن نشد؛ هیچ تغییری در نقشه اعمال نشد."
+                    } else commitPieces(equalized)
+                }
+                .setNeutralButton("ایجاد قطعه") { _, _ -> commitPieces(pieces) }
+                .setNegativeButton("لغو", null)
+                .show()
         } else commitPieces(pieces)
     }
 
@@ -5526,7 +5550,8 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
         }
 
-        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION) || snapPreview == null || snapKind.isBlank()) return
+        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END) ||
+            snapPreview == null || snapKind.isBlank()) return
         val p = screen(snapPreview!!)
         val r = dpLocal(5.0f)
         paint.style = Paint.Style.STROKE
@@ -5761,13 +5786,17 @@ class PlotView(context: Context) : View(context) {
                     Mode.ALIGN_PICK -> event.y - dpLocal(48f)
                     else -> event.y
                 }
-                if (mode == Mode.SPLIT_START || mode == Mode.SPLIT_END) {
-                    splitSnapPreview = resolveSplitPick(cx, cy)
-                    postInvalidateOnAnimation()
-                }
+                val splitPicking = mode == Mode.SPLIT_START || mode == Mode.SPLIT_END
                 val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
-                val autoObjectSnap = mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK
-                snapPreview = if (autoObjectSnap && needsSnapPreview) findSnapVertex(cx, cy) else null
+                val autoObjectSnap = mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK || splitPicking
+                val resolvedObjectSnap = if (autoObjectSnap && needsSnapPreview) findSnapVertex(cx, cy) else null
+                if (splitPicking) {
+                    splitSnapPreview = resolvedObjectSnap ?: resolveSplitPick(cx, cy)
+                    snapPreview = splitSnapPreview
+                    if (resolvedObjectSnap == null && splitSnapPreview != null) snapKind = "NEAR"
+                } else {
+                    snapPreview = resolvedObjectSnap
+                }
                 if (!autoObjectSnap || !needsSnapPreview) snapKind = ""
                 if (mode == Mode.POLYLINE) {
                     // Fixed finger-to-cursor offset: cursor follows every finger movement
@@ -5831,8 +5860,15 @@ class PlotView(context: Context) : View(context) {
                 val releaseX = cursorX(event.x)
                 val splitPicking = mode == Mode.SPLIT_START || mode == Mode.SPLIT_END
                 val releaseY = if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y) else event.y
-                splitSnapPreview = if (splitPicking) resolveSplitPick(releaseX, releaseY) else null
-                snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK) findSnapVertex(releaseX, releaseY) else null
+                if (splitPicking) {
+                    val objectSnap = findSnapVertex(releaseX, releaseY)
+                    splitSnapPreview = objectSnap ?: resolveSplitPick(releaseX, releaseY)
+                    snapPreview = splitSnapPreview
+                    if (objectSnap == null && splitSnapPreview != null) snapKind = "NEAR"
+                } else {
+                    splitSnapPreview = null
+                    snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK) findSnapVertex(releaseX, releaseY) else null
+                }
                 if (mode != Mode.POLYLINE &&
                     ((longPressTriggered && mode != Mode.ALIGN_PICK) ||
                         mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT || mode == Mode.SPLIT_SELECT)) {
