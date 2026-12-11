@@ -478,6 +478,7 @@ class MainActivity : Activity() {
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
         plot.onCruiseTap = { vertex -> handleCruiseTap(vertex) }
+        plot.onCruiseMove = { vertex -> updateCruisePreview(vertex) }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         // Keep the live snap glyph in a sibling overlay. Android Magnifier
@@ -2448,6 +2449,27 @@ class MainActivity : Activity() {
     private var cruiseStartProjection: CruiseOffsetGeometry.Projection? = null
     private var cruiseRoute: List<Vertex>? = null
 
+    private fun updateCruisePreview(cursor: Vertex) {
+        if (plot.mode == PlotView.Mode.CRUISE_TRACE_START) {
+            plot.setCruiseOverlay(cursor, emptyList())
+            return
+        }
+        if (plot.mode == PlotView.Mode.CRUISE_TRACE_END) {
+            val source = cruiseSourceLine ?: return
+            val start = cruiseStartProjection ?: return
+            val end = CruiseOffsetGeometry.project(
+                CruiseOffsetGeometry.Point(cursor.e, cursor.n),
+                source.map { CruiseOffsetGeometry.Point(it.e, it.n) }
+            ) ?: return
+            val route = CruiseOffsetGeometry.sliceBetween(
+                source.map { CruiseOffsetGeometry.Point(it.e, it.n) }, start, end
+            )
+            val template = source.first()
+            val preview = route.map { Vertex(it.x, it.y, template.h, template.color, template.layer) }
+            plot.setCruiseOverlay(Vertex(start.point.x, start.point.y, template.h, template.color, template.layer), preview)
+        }
+    }
+
     private fun startCruiseSelectedOffset() {
         cruiseSourceLine = null
         cruiseStartProjection = null
@@ -2460,6 +2482,7 @@ class MainActivity : Activity() {
         cruiseSourceLine = null
         cruiseStartProjection = null
         cruiseRoute = null
+        plot.clearCruiseOverlay()
         plot.mode = PlotView.Mode.CRUISE_TRACE_START
         status.text = "آفست: نقطه شروع مسیر را روی LINE یا POLYLINE انتخاب کن."
     }
@@ -2498,6 +2521,8 @@ class MainActivity : Activity() {
                 }
                 cruiseSourceLine = source.toList()
                 cruiseStartProjection = projection
+                val center = Vertex(projection.point.x, projection.point.y, source.first().h, source.first().color, source.first().layer)
+                plot.setCruiseOverlay(center, listOf(center))
                 plot.mode = PlotView.Mode.CRUISE_TRACE_END
                 status.text = "حالا نقطه پایان را روی همان LINE یا POLYLINE انتخاب کن."
             }
@@ -2520,6 +2545,7 @@ class MainActivity : Activity() {
                     plot.mode = PlotView.Mode.POINTS
                     return
                 }
+                plot.clearCruiseOverlay()
                 cruiseRoute = routePoints.map { CruiseOffsetGeometry.Point(it.x, it.y) }.mapIndexed { index, p ->
                     val sourceVertex = source.getOrNull((start.segmentIndex + index).coerceIn(0, source.lastIndex))
                     Vertex(p.x, p.y, sourceVertex?.h ?: 0.0, sourceVertex?.color ?: Color.rgb(52,164,255), sourceVertex?.layer ?: "0")
@@ -2609,6 +2635,7 @@ class MainActivity : Activity() {
         cruiseStartProjection = null
         cruiseRoute = null
         cruiseDistancePending = 0.0
+        plot.clearCruiseOverlay()
     }
 
     private fun persistAlignmentGroup() {
@@ -3477,6 +3504,21 @@ class PlotView(context: Context) : View(context) {
     var onMoveGroup: ((Double, Double) -> Unit)? = null
     var onDimensionCreated: ((Double) -> Unit)? = null
     var onCruiseTap: ((Vertex) -> Unit)? = null
+    var onCruiseMove: ((Vertex) -> Unit)? = null
+    private var cruiseCircleCenter: Vertex? = null
+    private var cruisePreviewLine: List<Vertex> = emptyList()
+
+    fun setCruiseOverlay(center: Vertex?, preview: List<Vertex>) {
+        cruiseCircleCenter = center
+        cruisePreviewLine = preview.toList()
+        invalidate()
+    }
+
+    fun clearCruiseOverlay() {
+        cruiseCircleCenter = null
+        cruisePreviewLine = emptyList()
+        invalidate()
+    }
 
     /** Finds the nearest existing survey LINE/POLYLINE within the CAD pick aperture. */
     fun nearestCruiseLineAt(point: Vertex): List<Vertex>? {
@@ -4944,6 +4986,33 @@ class PlotView(context: Context) : View(context) {
         // Polyline preview and snap graphics are rendered by the transparent
         // sibling overlay, never into PlotView pixels sampled by Android Magnifier.
 
+        // CRUISE feedback is a temporary view overlay only; it is never added
+        // to the document model, DXF entities, or persistence snapshots.
+        cruiseCircleCenter?.let { center ->
+            val p = screen(center)
+            val radius = (0.25 * baseScale * zoom).toFloat().coerceIn(1f, dpLocal(220f))
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 205, 55)
+            paint.strokeWidth = dpLocal(2f)
+            canvas.drawCircle(p.x, p.y, radius, paint)
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(p.x, p.y, dpLocal(3f), paint)
+        }
+        if (cruisePreviewLine.size >= 2) {
+            val path = Path()
+            cruisePreviewLine.forEachIndexed { index, vertex ->
+                val p = screen(vertex)
+                if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.YELLOW
+            paint.strokeWidth = (0.30 * baseScale * zoom).toFloat().coerceIn(dpLocal(2f), dpLocal(80f))
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.pathEffect = null
+            canvas.drawPath(path, paint)
+        }
+
         // Snap marker is intentionally drawn in the final overlay pass below,
         // so survey points, CAD annotations, and the loupe cannot visually bury it.
         if (mode == Mode.PASTE && pasteAnchor != null) {
@@ -5290,6 +5359,9 @@ class PlotView(context: Context) : View(context) {
                     updateControlledCursor(event.x, event.y)
                     return true
                 }
+                if (mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END) {
+                    onCruiseMove?.invoke(world(event.x, event.y))
+                }
                 pointerY = event.y
                 lastX = event.x
                 lastY = event.y
@@ -5369,6 +5441,10 @@ class PlotView(context: Context) : View(context) {
                 if (mode == Mode.CURSOR && event.pointerCount == 1) {
                     updateControlledCursor(event.x, event.y)
                     return true
+                }
+                if ((mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END) && event.pointerCount == 1) {
+                    onCruiseMove?.invoke(world(event.x, event.y))
+                    postInvalidateOnAnimation()
                 }
                 // Exit multi-touch before object-snap search. Previously a pinch
                 // could trigger expensive candidate scans on every zoom frame.
@@ -5536,7 +5612,8 @@ class PlotView(context: Context) : View(context) {
                 } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
                     // Commit exactly at the offset CAD cursor, not at the fingertip.
                     handleTap(releaseX, releaseY)
-                } else if (!moved && !scaleDetector.isInProgress) {
+                } else if ((!moved || mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END ||
+                    mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_SIDE) && !scaleDetector.isInProgress) {
                     handleTap(event.x, event.y)
                 }
                 snapPreview = null
