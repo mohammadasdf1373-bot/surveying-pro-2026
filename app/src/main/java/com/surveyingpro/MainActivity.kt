@@ -2500,7 +2500,7 @@ class MainActivity : Activity() {
         val boundary = raw.toMutableList()
         if (boundary.size < 4 ||
             hypot(boundary.first().e - boundary.last().e, boundary.first().n - boundary.last().n) > 1e-6) {
-            status.text = "فقط مرز بسته قابل تفکیک است؛ پلی‌لاین باز یا خط معمولی انتخاب شده است."
+            status.text = "برای تفکیک، دقیقاً یک مرز بسته را انتخاب کن؛ اگر چند مرز داخل کادر است، کادر را کوچک‌تر کن."
             plot.mode = PlotView.Mode.POINTS
             return
         }
@@ -2621,8 +2621,11 @@ class MainActivity : Activity() {
         val commitPieces: (List<SplitGeometry.Piece>) -> Unit = { result ->
             result.forEach { piece ->
                 val template = polygon.first()
-                val created = piece.vertices.map { Vertex(it.e, it.n, it.h, template.color, template.layer) }.toMutableList()
-                if (created.size >= 3) { created.add(created.first()); lines.add(created) }
+                val rings = piece.components.ifEmpty { listOf(piece.vertices) }
+                rings.forEach { ring ->
+                    val created = ring.map { Vertex(it.e, it.n, it.h, template.color, template.layer) }.toMutableList()
+                    if (created.size >= 3) { created.add(created.first()); lines.add(created) }
+                }
             }
             plot.setData(points, lines, activeLine, designSurface)
             persistDrawings()
@@ -5824,12 +5827,16 @@ class PlotView(context: Context) : View(context) {
                     highlightedLineIndices = selectedLines
                     if (wasSplitSelection) {
                         mode = Mode.POINTS
-                        val line = selectedLines.asSequence().mapNotNull { finishedLines.getOrNull(it) }
-                            .firstOrNull { candidate -> candidate.size >= 4 &&
+                        val candidates = ArrayList<List<Vertex>>()
+                        selectedLines.mapNotNull { finishedLines.getOrNull(it) }
+                            .filter { candidate -> candidate.size >= 4 &&
                                 hypot(candidate.first().e - candidate.last().e, candidate.first().n - candidate.last().n) <= 1e-6 }
-                            ?: if (includeActive && currentLine.size >= 4 &&
-                                hypot(currentLine.first().e - currentLine.last().e, currentLine.first().n - currentLine.last().n) <= 1e-6) currentLine else null
-                        val cadLine = if (line == null) selectedCad.asSequence().mapNotNull { index ->
+                            .forEach { candidates.add(it) }
+                        if (includeActive && currentLine.size >= 4 &&
+                            hypot(currentLine.first().e - currentLine.last().e, currentLine.first().n - currentLine.last().n) <= 1e-6) {
+                            candidates.add(currentLine.toList())
+                        }
+                        selectedCad.forEach { index ->
                             cadGeometry.all().getOrNull(index)?.takeIf { it.closed && it.xy.size >= 6 }?.let { entity ->
                                 val coords = entity.xy
                                 val vertices = ArrayList<Vertex>(coords.size / 2 + 1)
@@ -5841,11 +5848,16 @@ class PlotView(context: Context) : View(context) {
                                 if (vertices.size >= 3 && hypot(vertices.first().e - vertices.last().e, vertices.first().n - vertices.last().n) > 1e-6) {
                                     vertices.add(vertices.first())
                                 }
-                                vertices
+                                if (vertices.size >= 4) candidates.add(vertices)
                             }
-                        }.firstOrNull() else null
-                        val chosen = line ?: cadLine
-                        if (chosen != null) onSplitBoundarySelected?.invoke(chosen)
+                        }
+                        // A selection rectangle must identify one boundary only. Never
+                        // silently split the first of several overlapping/selected parcels.
+                        val uniqueCandidates = candidates.distinctBy { ring ->
+                            ring.dropLast(1).map { "${(it.e * 1000.0).toLong()},${(it.n * 1000.0).toLong()}" }
+                                .sorted().joinToString(";")
+                        }
+                        if (uniqueCandidates.size == 1) onSplitBoundarySelected?.invoke(uniqueCandidates.first())
                         else onSplitBoundarySelected?.invoke(emptyList())
                     } else if (wasLongPressSelection) {
                         mode = Mode.POINTS
