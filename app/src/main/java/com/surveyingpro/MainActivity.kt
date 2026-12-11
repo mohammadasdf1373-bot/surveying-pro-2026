@@ -5943,7 +5943,7 @@ class PlotView(context: Context) : View(context) {
                     return true
                 }
                 if ((mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END) && event.pointerCount == 1) {
-                    onCruiseMove?.invoke(world(event.x, event.y))
+                    onCruiseMove?.invoke(world(event.x, cruiseCursorY(event.y)))
                     postInvalidateOnAnimation()
                 }
                 // Exit multi-touch before object-snap search. Previously a pinch
