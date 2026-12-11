@@ -2498,9 +2498,16 @@ class MainActivity : Activity() {
 
     private fun onSplitBoundaryChosen(raw: List<Vertex>) {
         val boundary = raw.toMutableList()
-        if (boundary.size > 2 && hypot(boundary.first().e - boundary.last().e, boundary.first().n - boundary.last().n) < 1e-6) boundary.removeAt(boundary.lastIndex)
+        if (boundary.size < 4 ||
+            hypot(boundary.first().e - boundary.last().e, boundary.first().n - boundary.last().n) > 1e-6) {
+            status.text = "فقط مرز بسته قابل تفکیک است؛ پلی‌لاین باز یا خط معمولی انتخاب شده است."
+            plot.mode = PlotView.Mode.POINTS
+            return
+        }
+        boundary.removeAt(boundary.lastIndex)
         if (boundary.size < 3 || SplitGeometry.area(boundary) <= 1e-8) {
-            status.text = "مرز انتخاب‌شده مساحت معتبر ندارد؛ یک پلی‌لاین بسته انتخاب کن."
+            status.text = "مرز بسته انتخاب‌شده مساحت معتبر ندارد."
+            plot.mode = PlotView.Mode.POINTS
             return
         }
         splitBoundary = boundary
@@ -2602,16 +2609,11 @@ class MainActivity : Activity() {
         val pieces = if (!splitManual) {
             SplitGeometry.equalArea(polygon, splitCount, splitAxisE, splitAxisN)
         } else if (useAzimuthArea) {
-            val totalArea = SplitGeometry.area(polygon)
-            val count = kotlin.math.round(totalArea / splitTargetArea).toInt().coerceAtLeast(2)
-            val projectedWidth = polygon.maxOf { it.e * -splitAxisN / hypot(splitAxisE, splitAxisN) + it.n * splitAxisE / hypot(splitAxisE, splitAxisN) } -
-                polygon.minOf { it.e * -splitAxisN / hypot(splitAxisE, splitAxisN) + it.n * splitAxisE / hypot(splitAxisE, splitAxisN) }
-            if (splitMinimumWidth > 0.0 && projectedWidth / count < splitMinimumWidth) null
-            else SplitGeometry.equalArea(polygon, count, splitAxisE, splitAxisN)
+            SplitGeometry.targetArea(polygon, splitTargetArea, splitMinimumWidth, splitAxisE, splitAxisN)
         } else {
             SplitGeometry.fixedWidth(polygon, splitRequestedWidth, splitAxisE, splitAxisN)
         }
-        if (pieces.isNullOrEmpty()) {
+        if (pieces.isNullOrEmpty() || pieces.size < 2) {
             plot.mode = PlotView.Mode.POINTS
             status.text = "تفکیک برای این هندسه یا محدودیت عرض/مساحت قابل محاسبه نبود؛ مرز اصلی حفظ شد."
             return
@@ -2627,7 +2629,7 @@ class MainActivity : Activity() {
             plot.mode = PlotView.Mode.POINTS
             val rows = result.mapIndexed { i, piece ->
                 "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
-                    " مترمربع، طول مرز " + String.format(Locale.US, "%.2f", piece.length) + " متر"
+                    " مترمربع، محیط قطعه " + String.format(Locale.US, "%.2f", piece.length) + " متر"
             }.joinToString("\n")
             AlertDialog.Builder(this).setTitle("گزارش تفکیک")
                 .setMessage(rows + "\n\nمساحت کل: " + String.format(Locale.US, "%.2f", result.sumOf { it.area }) + " مترمربع")
@@ -2636,7 +2638,7 @@ class MainActivity : Activity() {
             splitBoundary = null
             splitPointStart = null
         }
-        if (splitManual && !useAzimuthArea && pieces.size > 1) {
+        if (splitManual && pieces.any { it.isRemainder }) {
             AlertDialog.Builder(this).setTitle("قسمت اضافه")
                 .setMessage("با باقیمانده انتهای تفکیک چه کار کنیم؟")
                 .setItems(arrayOf("تقسیم بین قطعات", "تبدیل به قطعه مستقل")) { _, which ->
@@ -5822,21 +5824,29 @@ class PlotView(context: Context) : View(context) {
                     highlightedLineIndices = selectedLines
                     if (wasSplitSelection) {
                         mode = Mode.POINTS
-                        val line = selectedLines.firstOrNull()?.let { finishedLines.getOrNull(it) } ?: if (includeActive) currentLine else null
-                        val cadLine = if (line == null) selectedCad.firstOrNull()?.let { index ->
-                            cadGeometry.all().getOrNull(index)?.let { entity ->
+                        val line = selectedLines.asSequence().mapNotNull { finishedLines.getOrNull(it) }
+                            .firstOrNull { candidate -> candidate.size >= 4 &&
+                                hypot(candidate.first().e - candidate.last().e, candidate.first().n - candidate.last().n) <= 1e-6 }
+                            ?: if (includeActive && currentLine.size >= 4 &&
+                                hypot(currentLine.first().e - currentLine.last().e, currentLine.first().n - currentLine.last().n) <= 1e-6) currentLine else null
+                        val cadLine = if (line == null) selectedCad.asSequence().mapNotNull { index ->
+                            cadGeometry.all().getOrNull(index)?.takeIf { it.closed && it.xy.size >= 6 }?.let { entity ->
                                 val coords = entity.xy
-                                val vertices = ArrayList<Vertex>(coords.size / 2)
+                                val vertices = ArrayList<Vertex>(coords.size / 2 + 1)
                                 var k = 0
                                 while (k + 1 < coords.size) {
                                     vertices.add(Vertex(coords[k], coords[k + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
                                     k += 2
                                 }
+                                if (vertices.size >= 3 && hypot(vertices.first().e - vertices.last().e, vertices.first().n - vertices.last().n) > 1e-6) {
+                                    vertices.add(vertices.first())
+                                }
                                 vertices
                             }
-                        } else null
+                        }.firstOrNull() else null
                         val chosen = line ?: cadLine
                         if (chosen != null) onSplitBoundarySelected?.invoke(chosen)
+                        else onSplitBoundarySelected?.invoke(emptyList())
                     } else if (wasLongPressSelection) {
                         mode = Mode.POINTS
                         onQuickSelection?.invoke(selection)
