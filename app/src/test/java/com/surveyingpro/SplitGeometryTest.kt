@@ -52,6 +52,24 @@ class SplitGeometryTest {
         assertTrue(pieces.size >= 3)
     }
 
+    @Test fun rejectedSeventhTwentySquareMeterParcelBecomesOneThirtySquareMeterTail() {
+        val rectangle = listOf(v(0.0, 0.0), v(15.0, 0.0), v(15.0, 10.0), v(0.0, 10.0))
+        val acceptedArea = 6.0 * 20.0
+        val remainder = SplitGeometry.remainderAfterArea(rectangle, acceptedArea, 1.0, 0.0)
+        assertNotNull(remainder)
+        assertTrue(remainder!!.isRemainder)
+        assertEquals(30.0, remainder.area, 1e-4)
+        assertEquals(150.0, acceptedArea + remainder.area, 1e-4)
+    }
+
+    @Test fun rejectingFirstCandidateLeavesTheWholeParcelAsOneRemainder() {
+        val rectangle = listOf(v(0.0, 0.0), v(15.0, 0.0), v(15.0, 10.0), v(0.0, 10.0))
+        val remainder = SplitGeometry.remainderAfterArea(rectangle, 0.0, 1.0, 0.0)
+        assertNotNull(remainder)
+        assertTrue(remainder!!.isRemainder)
+        assertEquals(150.0, remainder.area, 1e-4)
+    }
+
     @Test fun rejectsSelfIntersectingBoundary() {
         val bowTie = listOf(v(0.0, 0.0), v(10.0, 10.0), v(0.0, 10.0), v(10.0, 0.0))
         assertNull(SplitGeometry.equalArea(bowTie, 2, 1.0, 0.0))
