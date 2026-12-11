@@ -2473,6 +2473,114 @@ class MainActivity : Activity() {
         }
     }
 
+
+    // Parcel split command: independent selection and picking modes; source geometry is never edited.
+    private var splitBoundary: List<Vertex>? = null
+    private var splitPointStart: Vertex? = null
+    private var splitCount = 0
+    private var splitManual = false
+    private var splitRequestedWidth = 0.0
+
+    private fun startSplitCommand() {
+        splitBoundary = null
+        splitPointStart = null
+        status.text = "آماده‌سازی ابزار تفکیک..."
+        plot.postDelayed({
+            plot.mode = PlotView.Mode.SPLIT_SELECT
+            status.text = "با کشیدن کادر، محدوده بسته مبنای تفکیک را انتخاب کن."
+            plot.invalidate()
+        }, 500L)
+    }
+
+    private fun onSplitBoundaryChosen(raw: List<Vertex>) {
+        val boundary = raw.toMutableList()
+        if (boundary.size > 2 && hypot(boundary.first().e - boundary.last().e, boundary.first().n - boundary.last().n) < 1e-6) boundary.removeAt(boundary.lastIndex)
+        if (boundary.size < 3 || SplitGeometry.area(boundary) <= 1e-8) {
+            status.text = "مرز انتخاب‌شده مساحت معتبر ندارد؛ یک پلی‌لاین بسته انتخاب کن."
+            return
+        }
+        splitBoundary = boundary
+        AlertDialog.Builder(this).setTitle("روش تفکیک")
+            .setItems(arrayOf("تفکیک بصورت اتوماتیک", "تفکیک بصورت دستی")) { _, which ->
+                splitManual = which == 1
+                if (splitManual) askManualWidth() else askSplitCount()
+            }.setNegativeButton("لغو") { _, _ -> plot.mode = PlotView.Mode.POINTS }.show()
+    }
+
+    private fun askSplitCount() {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "تعداد قطعات"
+            setTextColor(Color.BLACK)
+        }
+        AlertDialog.Builder(this).setTitle("تعداد تقسیم؟").setView(input)
+            .setPositiveButton("ادامه") { _, _ ->
+                val n = input.text.toString().toIntOrNull()
+                if (n == null || n < 2 || n > 500) status.text = "تعداد قطعات باید بین ۲ تا ۵۰۰ باشد."
+                else { splitCount = n; beginSplitAxisPick() }
+            }.setNegativeButton("لغو", null).show()
+    }
+
+    private fun askManualWidth() {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "عرض مبنا بر حسب متر"
+            setTextColor(Color.BLACK)
+        }
+        AlertDialog.Builder(this).setTitle("عرض تفکیک").setView(input)
+            .setPositiveButton("ادامه") { _, _ ->
+                val w = input.text.toString().toDoubleOrNull()
+                if (w == null || w <= 0.0) status.text = "عرض باید بزرگ‌تر از صفر باشد."
+                else { splitRequestedWidth = w; beginSplitAxisPick() }
+            }.setNegativeButton("لغو", null).show()
+    }
+
+    private fun beginSplitAxisPick() {
+        splitPointStart = null
+        plot.mode = PlotView.Mode.SPLIT_START
+        status.text = "نقطه شروع جهت تفکیک را انتخاب کن."
+    }
+
+    private fun onSplitPointChosen(point: Vertex) {
+        if (plot.mode == PlotView.Mode.SPLIT_START) {
+            splitPointStart = point
+            plot.mode = PlotView.Mode.SPLIT_END
+            status.text = "نقطه پایان جهت تفکیک را انتخاب کن."
+            return
+        }
+        if (plot.mode != PlotView.Mode.SPLIT_END) return
+        val start = splitPointStart ?: return
+        val dx = point.e - start.e
+        val dy = point.n - start.n
+        if (hypot(dx, dy) <= 1e-8) { status.text = "نقطه شروع و پایان باید متفاوت باشند."; return }
+        val polygon = splitBoundary ?: return
+        val pieces = if (splitManual) SplitGeometry.fixedWidth(polygon, splitRequestedWidth, dx, dy)
+            else SplitGeometry.equalArea(polygon, splitCount, dx, dy)
+        if (pieces.isNullOrEmpty()) {
+            plot.mode = PlotView.Mode.POINTS
+            status.text = "تفکیک برای این هندسه قابل محاسبه نبود؛ مرز اصلی دست‌نخورده ماند."
+            return
+        }
+        pieces.forEach { piece ->
+            val template = polygon.first()
+            val created = piece.vertices.map { Vertex(it.e, it.n, it.h, template.color, template.layer) }.toMutableList()
+            if (created.size >= 3) { created.add(created.first()); lines.add(created) }
+        }
+        plot.setData(points, lines, activeLine, designSurface)
+        persistDrawings()
+        plot.mode = PlotView.Mode.POINTS
+        val rows = pieces.mapIndexed { i, piece ->
+            "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
+                " مترمربع، طول مرز " + String.format(Locale.US, "%.2f", piece.length) + " متر"
+        }.joinToString("\n")
+        AlertDialog.Builder(this).setTitle("گزارش تفکیک")
+            .setMessage(rows + "\n\nمساحت کل: " + String.format(Locale.US, "%.2f", pieces.sumOf { it.area }) + " مترمربع")
+            .setPositiveButton("تأیید", null).show()
+        status.text = pieces.size.toString() + " قطعه ساخته شد؛ مرز اصلی حفظ شد."
+        splitBoundary = null
+        splitPointStart = null
+    }
+
     private fun startCruiseSelectedOffset() {
         plot.clearCruiseOverlay()
         cruiseSourceLine = null
