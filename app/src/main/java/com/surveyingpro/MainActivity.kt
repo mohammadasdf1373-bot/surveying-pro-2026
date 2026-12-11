@@ -5438,7 +5438,8 @@ class PlotView(context: Context) : View(context) {
         // to the document model, DXF entities, or persistence snapshots.
         cruiseCircleCenter?.let { center ->
             val p = screen(center)
-            val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
+            // First-point offset cursor radius: 45 cm (3x the previous 15 cm radius).
+            val radius = (0.45 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.style = Paint.Style.STROKE
             paint.color = Color.rgb(255, 205, 55)
             paint.strokeWidth = dpLocal(2f)
@@ -5454,6 +5455,7 @@ class PlotView(context: Context) : View(context) {
             }
             paint.style = Paint.Style.STROKE
             paint.color = Color.YELLOW
+            // Offset guide-line thickness: 30 cm in drawing units.
             paint.strokeWidth = (0.30 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.strokeCap = Paint.Cap.ROUND
             paint.strokeJoin = Paint.Join.ROUND
