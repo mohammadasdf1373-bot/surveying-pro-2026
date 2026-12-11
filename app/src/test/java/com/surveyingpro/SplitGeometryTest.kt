@@ -1,0 +1,48 @@
+package com.surveyingpro
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class SplitGeometryTest {
+    private fun v(e: Double, n: Double) = Vertex(e, n, 0.0, 0xff33aaff.toInt(), "TEST")
+
+    // A concave U-shaped parcel. A horizontal cut through its upper arms
+    // produces two disconnected components in the same parcel band.
+    private val uShape = listOf(
+        v(0.0, 0.0), v(10.0, 0.0), v(10.0, 10.0), v(7.0, 10.0),
+        v(7.0, 3.0), v(3.0, 3.0), v(3.0, 10.0), v(0.0, 10.0)
+    )
+
+    @Test fun equalAreaSupportsConcaveDisconnectedBandsAndConservesArea() {
+        val pieces = SplitGeometry.equalArea(uShape, 3, 1.0, 0.0)
+        assertNotNull(pieces)
+        assertEquals(3, pieces!!.size)
+        assertEquals(2, pieces[1].components.size)
+        assertEquals(SplitGeometry.area(uShape), pieces.sumOf { it.area }, 1e-5)
+        pieces.forEach { assertEquals(24.0, it.area, 1e-4) }
+    }
+
+    @Test fun fixedWidthSupportsConcaveDisconnectedBands() {
+        val pieces = SplitGeometry.fixedWidth(uShape, 4.0, 1.0, 0.0)
+        assertNotNull(pieces)
+        assertEquals(3, pieces!!.size)
+        assertTrue(pieces.any { it.components.size == 2 })
+        assertEquals(SplitGeometry.area(uShape), pieces.sumOf { it.area }, 1e-5)
+    }
+
+    @Test fun targetAreaZeroMinimumWidthMeansNoWidthRestriction() {
+        val pieces = SplitGeometry.targetArea(uShape, 24.0, 0.0, 1.0, 0.0)
+        assertNotNull(pieces)
+        assertEquals(SplitGeometry.area(uShape), pieces!!.sumOf { it.area }, 1e-5)
+        assertTrue(pieces.size >= 3)
+    }
+
+    @Test fun rejectsSelfIntersectingBoundary() {
+        val bowTie = listOf(v(0.0, 0.0), v(10.0, 10.0), v(0.0, 10.0), v(10.0, 0.0))
+        assertNull(SplitGeometry.equalArea(bowTie, 2, 1.0, 0.0))
+    }
+
+    @Test fun refusesMoreThanFiveHundredFixedWidthStripsInsteadOfClamping() {
+        assertNull(SplitGeometry.fixedWidth(uShape, 0.01, 1.0, 0.0))
+    }
+}
