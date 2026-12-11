@@ -6412,7 +6412,7 @@ class PlotView(context: Context) : View(context) {
 
     private fun handleTap(x: Float, y: Float) {
         // Snap to the nearest surveyed point within 36 screen pixels.
-        val snappingActive = mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK
+        val snappingActive = mode == Mode.CURSOR || mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK
         val snappedVertex = if (snappingActive) findSnapVertex(x, y) else null
         val snapped = if (snappingActive) {
             surveyPoints.mapNotNull { point ->
@@ -6452,7 +6452,13 @@ class PlotView(context: Context) : View(context) {
             Mode.CRUISE_PICK, Mode.CRUISE_TRACE_START, Mode.CRUISE_TRACE_END, Mode.CRUISE_SIDE ->
                 onCruiseTap?.invoke(world(x, y))
             Mode.SPLIT_START, Mode.SPLIT_END -> onSplitPointTap?.invoke(splitSnapPreview ?: world(x, y))
-            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR, Mode.SPLIT_SELECT -> Unit
+            Mode.CURSOR -> {
+                // Commit the resolved object-snap coordinate to the coordinate readout
+                // on touch release; do not leave CURSOR as preview-only snapping.
+                onCursorMoved?.invoke(snappedVertex ?: world(x, y))
+                invalidate()
+            }
+            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.SPLIT_SELECT -> Unit
             Mode.PASTE -> onPasteTap?.invoke(snappedVertex ?: world(x, y))
             Mode.DIMENSION -> {
                 val picked = snappedVertex ?: snapped?.let { Vertex(it.east(), it.north(), it.elev()) } ?: world(x, y)
