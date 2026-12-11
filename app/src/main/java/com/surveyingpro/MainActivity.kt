@@ -3586,6 +3586,7 @@ class PlotView(context: Context) : View(context) {
         pastePreviewPoints = emptyList()
         pastePreviewLines = emptyList()
         pasteAnchor = null
+        clearCruiseOverlay()
         highlightedLineIndices = emptySet()
         selectedVertex = null
         selectedPointId = null
