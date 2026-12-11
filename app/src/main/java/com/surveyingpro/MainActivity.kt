@@ -2619,20 +2619,29 @@ class MainActivity : Activity() {
             status.text = "با این جهت یا مقادیر واردشده، تقسیم معتبر به دست نیامد؛ مرز اصلی بدون تغییر حفظ شد."
             return
         }
+
+        // Nothing is written to the drawing until the user has reviewed every
+        // proposed parcel. A rejection converts the entire unaccepted tail into
+        // one final parcel, while previously accepted parcels remain unchanged.
+        val accepted = ArrayList<SplitGeometry.Piece>()
+
         val commitPieces: (List<SplitGeometry.Piece>) -> Unit = { result ->
             val template = polygon.first()
-            result.forEach { piece ->
+            result.forEachIndexed { index, piece ->
                 val rings = piece.components.ifEmpty { listOf(piece.vertices) }
                 rings.forEach { ring ->
                     val created = ring.map { Vertex(it.e, it.n, it.h, template.color, template.layer) }.toMutableList()
-                    if (created.size >= 3) { created.add(created.first()); lines.add(created) }
+                    if (created.size >= 3) {
+                        created.add(created.first())
+                        lines.add(created)
+                    }
                 }
                 val measures = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
                 if (measures != null) {
                     val areaText = String.format(Locale.US, "%.2f", piece.area)
                     val labelHeight = (minOf(measures.length, measures.width) * 0.05).coerceIn(0.15, 1.8)
                     dxfTexts.add(DxfText(
-                        text = "مساحت $areaText m²",
+                        text = "قطعه ${index + 1} | مساحت ${areaText} m²",
                         e = measures.labelPoint.e,
                         n = measures.labelPoint.n,
                         z = measures.labelPoint.h,
@@ -2652,29 +2661,67 @@ class MainActivity : Activity() {
                 "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
                     " مترمربع، طول " + String.format(Locale.US, "%.2f", m?.length ?: 0.0) +
                     " متر، عرض " + String.format(Locale.US, "%.2f", m?.width ?: 0.0) +
-                    " متر، محیط " + String.format(Locale.US, "%.2f", piece.length) + " متر"
+                    " متر، محیط " + String.format(Locale.US, "%.2f", piece.length) + " متر" +
+                    if (piece.isRemainder) " (باقی‌مانده)" else ""
             }.joinToString("\n")
             AlertDialog.Builder(this).setTitle("گزارش نهایی تفکیک")
                 .setMessage(rows + "\n\nمساحت کل: " + String.format(Locale.US, "%.2f", result.sumOf { it.area }) + " مترمربع")
                 .setPositiveButton("تأیید", null).show()
-            status.text = result.size.toString() + " قطعه ساخته شد؛ مساحت، طول و عرض روی نقشه ثبت شد."
+            status.text = result.size.toString() + " قطعه ساخته شد؛ قطعات تأییدشده و باقی‌مانده ثبت شدند."
             splitBoundary = null
             splitPointStart = null
             plot.setSplitPickBoundary(null)
         }
-        if (splitManual && pieces.any { it.isRemainder }) {
-            AlertDialog.Builder(this).setTitle("باقی‌ماندهٔ انتهای تفکیک")
-                .setMessage("باقی‌مانده را چگونه محاسبه کنم؟")
-                .setPositiveButton("سرشکن بین قطعات") { _, _ ->
-                    val equalized = SplitGeometry.equalArea(polygon, pieces.size, splitAxisE, splitAxisN)
-                    if (equalized == null) {
-                        status.text = "سرشکن‌کردن ممکن نشد؛ هیچ تغییری در نقشه اعمال نشد."
-                    } else commitPieces(equalized)
-                }
-                .setNeutralButton("ایجاد قطعه") { _, _ -> commitPieces(pieces) }
-                .setNegativeButton("لغو", null)
-                .show()
-        } else commitPieces(pieces)
+
+        lateinit var reviewNext: (Int) -> Unit
+        reviewNext = { index ->
+            if (index >= pieces.size) {
+                commitPieces(accepted)
+            } else {
+                val candidate = pieces[index]
+                val measures = SplitGeometry.measurements(candidate, splitAxisE, splitAxisN)
+                val areaText = String.format(Locale.US, "%.2f", candidate.area)
+                val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
+                val widthText = String.format(Locale.US, "%.2f", measures?.width ?: 0.0)
+                AlertDialog.Builder(this)
+                    .setTitle("قطعه پیشنهادی شماره ${accepted.size + 1}")
+                    .setMessage(
+                        "مساحت: $areaText مترمربع\n" +
+                            "طول: $lengthText متر\n" +
+                            "عرض: $widthText متر\n\n" +
+                            "این قطعه تفکیک را می‌پسندید؟\n" +
+                            "با انتخاب «خیر»، تمام محدوده تفکیک‌نشده به یک قطعه باقی‌مانده تبدیل می‌شود."
+                    )
+                    .setPositiveButton("بله") { _, _ ->
+                        accepted.add(candidate)
+                        if (index + 1 < pieces.size) reviewNext(index + 1) else commitPieces(accepted)
+                    }
+                    .setNegativeButton("خیر") { _, _ ->
+                        val remainder = SplitGeometry.remainderAfterArea(
+                            polygon,
+                            accepted.sumOf { it.area },
+                            splitAxisE,
+                            splitAxisN
+                        )
+                        if (remainder == null || remainder.area <= 1e-8) {
+                            status.text = "محاسبه هندسی باقی‌مانده ممکن نشد؛ نقشه بدون تغییر حفظ شد."
+                            plot.mode = PlotView.Mode.POINTS
+                        } else {
+                            accepted.add(remainder)
+                            commitPieces(accepted)
+                        }
+                    }
+                    .setNeutralButton("لغو") { _, _ ->
+                        status.text = "تفکیک لغو شد؛ هیچ قطعه‌ای ثبت نشد."
+                        plot.mode = PlotView.Mode.POINTS
+                        splitBoundary = null
+                        splitPointStart = null
+                        plot.setSplitPickBoundary(null)
+                    }
+                    .show()
+            }
+        }
+        reviewNext(0)
     }
 
     private fun startCruiseSelectedOffset() {
