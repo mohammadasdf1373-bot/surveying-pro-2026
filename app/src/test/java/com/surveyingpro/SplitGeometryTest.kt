@@ -14,12 +14,12 @@ class SplitGeometryTest {
     )
 
     @Test fun equalAreaSupportsConcaveDisconnectedBandsAndConservesArea() {
-        val pieces = SplitGeometry.equalArea(uShape, 4, 1.0, 0.0)
+        val pieces = SplitGeometry.equalArea(uShape, 2, 1.0, 0.0)
         assertNotNull(pieces)
-        assertEquals(4, pieces!!.size)
-        assertTrue(pieces.any { it.components.size >= 2 })
+        assertEquals(2, pieces!!.size)
+        assertEquals(2, pieces[1].components.size)
         assertEquals(SplitGeometry.area(uShape), pieces.sumOf { it.area }, 1e-5)
-        pieces.forEach { assertEquals(18.0, it.area, 1e-4) }
+        pieces.forEach { assertEquals(36.0, it.area, 1e-4) }
     }
 
     @Test fun fixedWidthSupportsConcaveDisconnectedBands() {
