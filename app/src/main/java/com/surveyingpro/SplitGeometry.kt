@@ -46,6 +46,50 @@ internal object SplitGeometry {
     private const val EPS = 1e-8
     private const val MAX_PIECES = 500
 
+    data class Measurements(
+        val labelPoint: Vertex,
+        val length: Double,
+        val width: Double
+    )
+
+    /** Oriented dimensions follow the picked split axis and its perpendicular. */
+    fun measurements(piece: Piece, axisE: Double, axisN: Double): Measurements? {
+        val axisLength = hypot(axisE, axisN)
+        if (!axisLength.isFinite() || axisLength <= EPS) return null
+        val ux = axisE / axisLength
+        val uy = axisN / axisLength
+        val nx = -uy
+        val ny = ux
+        val all = piece.components.flatten().ifEmpty { piece.vertices }
+        if (all.size < 3) return null
+        val uValues = all.map { it.e * ux + it.n * uy }
+        val vValues = all.map { it.e * nx + it.n * ny }
+        val length = (uValues.maxOrNull() ?: return null) - (uValues.minOrNull() ?: return null)
+        val width = (vValues.maxOrNull() ?: return null) - (vValues.minOrNull() ?: return null)
+        if (!length.isFinite() || !width.isFinite() || length <= EPS || width <= EPS) return null
+
+        // Put the label at the centroid of the largest ring, which is the safest
+        // interior candidate when a concave cut produces multiple components.
+        val ring = (piece.components.ifEmpty { listOf(piece.vertices) }).maxByOrNull { area(it) } ?: return null
+        var crossSum = 0.0
+        var cx = 0.0
+        var cy = 0.0
+        for (i in ring.indices) {
+            val a = ring[i]
+            val b = ring[(i + 1) % ring.size]
+            val cross = a.e * b.n - b.e * a.n
+            crossSum += cross
+            cx += (a.e + b.e) * cross
+            cy += (a.n + b.n) * cross
+        }
+        val label = if (abs(crossSum) > EPS) {
+            Vertex(cx / (3.0 * crossSum), cy / (3.0 * crossSum), ring.first().h, ring.first().color, ring.first().layer)
+        } else {
+            Vertex(ring.map { it.e }.average(), ring.map { it.n }.average(), ring.first().h, ring.first().color, ring.first().layer)
+        }
+        return Measurements(label, length, width)
+    }
+
     fun area(poly: List<Vertex>): Double {
         if (poly.size < 3) return 0.0
         var sum = 0.0
