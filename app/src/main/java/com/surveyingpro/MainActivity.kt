@@ -4022,7 +4022,7 @@ class PlotView(context: Context) : View(context) {
     private var cursorScreenX = 0f
     private var cursorScreenY = 0f
     private var cursorInitialized = false
-    private val coordinateCursorOffsetY get() = dpLocal(58f)
+    private val coordinateCursorOffsetY get() = dpLocal(90f)
 
     // Native Android loupe is retained only for polyline/ALIGN drafting.
     // Coordinate cursor mode intentionally has no magnifier; automatic snaps
