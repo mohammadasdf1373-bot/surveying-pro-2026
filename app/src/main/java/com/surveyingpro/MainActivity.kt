@@ -332,6 +332,7 @@ class MainActivity : Activity() {
             "آفست اختیاری" to { startCruiseSelectedOffset() },
             "آفست" to { startCruiseRouteOffset() }
         ))
+        category("تفکیک", Color.rgb(24, 132, 92), listOf("تفکیک زمین" to { startSplitCommand() }))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "انتخاب گروه با کادر" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
@@ -436,6 +437,8 @@ class MainActivity : Activity() {
         plot.onPasteTap = { target -> pasteClipboardAt(target) }
         plot.onAlignPointTap = { vertex -> handleAlignPointPicked(vertex) }
         plot.onMovePointTap = { vertex -> handleMovePointPicked(vertex) }
+        plot.onSplitBoundarySelected = { boundary -> onSplitBoundaryChosen(boundary) }
+        plot.onSplitPointTap = { vertex -> onSplitPointChosen(vertex) }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
                 confirmDeletePoint(point)
@@ -3478,7 +3481,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE, SPLIT_SELECT, SPLIT_START, SPLIT_END }
     var mode = Mode.POINTS
     var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
@@ -3507,6 +3510,8 @@ class PlotView(context: Context) : View(context) {
     var onMoveGroup: ((Double, Double) -> Unit)? = null
     var onDimensionCreated: ((Double) -> Unit)? = null
     var onCruiseTap: ((Vertex) -> Unit)? = null
+    var onSplitBoundarySelected: ((List<Vertex>) -> Unit)? = null
+    var onSplitPointTap: ((Vertex) -> Unit)? = null
     var onCruiseMove: ((Vertex) -> Unit)? = null
     private var cruiseCircleCenter: Vertex? = null
     private var cruisePreviewLine: List<Vertex> = emptyList()
@@ -5541,7 +5546,7 @@ class PlotView(context: Context) : View(context) {
                         boxEndY = event.y
                         boxSelecting = true
                         postInvalidateOnAnimation()
-                    } else if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT) {
+                    } else if (mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT || mode == Mode.SPLIT_SELECT) {
                         boxEndX = event.x; boxEndY = event.y
                         boxSelecting = true
                         invalidate()
@@ -5580,7 +5585,7 @@ class PlotView(context: Context) : View(context) {
                 snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK) findSnapVertex(releaseX, releaseY) else null
                 if (mode != Mode.POLYLINE &&
                     ((longPressTriggered && mode != Mode.ALIGN_PICK) ||
-                        mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT)) {
+                        mode == Mode.SELECT_GROUP || mode == Mode.COLOR_SELECT || mode == Mode.COPY_SELECT || mode == Mode.SPLIT_SELECT)) {
                     boxEndX = event.x
                     boxEndY = event.y
                     val left = min(boxStartX, boxEndX)
@@ -5620,6 +5625,7 @@ class PlotView(context: Context) : View(context) {
                     }
                     boxSelecting = false
                     val wasColorSelection = mode == Mode.COLOR_SELECT
+                    val wasSplitSelection = mode == Mode.SPLIT_SELECT
                     val wasLongPressSelection = longPressTriggered
                     longPressTriggered = false
                     postInvalidateOnAnimation()
@@ -5638,7 +5644,11 @@ class PlotView(context: Context) : View(context) {
                     }.toSet()
                     val selection = AlignGroupSelection(selectedPoints, selectedLines, includeActive, selectedCad)
                     highlightedLineIndices = selectedLines
-                    if (wasLongPressSelection) {
+                    if (wasSplitSelection) {
+                        mode = Mode.POINTS
+                        val line = selectedLines.firstOrNull()?.let { finishedLines.getOrNull(it) } ?: if (includeActive) currentLine else null
+                        if (line != null) onSplitBoundarySelected?.invoke(line)
+                    } else if (wasLongPressSelection) {
                         mode = Mode.POINTS
                         onQuickSelection?.invoke(selection)
                     }
@@ -5929,6 +5939,7 @@ class PlotView(context: Context) : View(context) {
             }
             Mode.CRUISE_PICK, Mode.CRUISE_TRACE_START, Mode.CRUISE_TRACE_END, Mode.CRUISE_SIDE ->
                 onCruiseTap?.invoke(world(x, y))
+            Mode.SPLIT_START, Mode.SPLIT_END -> onSplitPointTap?.invoke(world(x, y))
             Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR -> Unit
             Mode.PASTE -> onPasteTap?.invoke(snappedVertex ?: world(x, y))
             Mode.DIMENSION -> {
