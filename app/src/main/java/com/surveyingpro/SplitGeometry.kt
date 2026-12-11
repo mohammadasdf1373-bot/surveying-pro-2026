@@ -214,6 +214,39 @@ internal object SplitGeometry {
         return abs(total - context.geometry.area) <= max(1e-5, context.geometry.area * 1e-7)
     }
 
+    /**
+     * Returns the complete unaccepted tail after a contiguous sequence of
+     * accepted strips. The cut is solved by area against the original valid
+     * polygon, so the tail is a real clipped geometry, not an arithmetic area
+     * remainder or a separately regenerated subdivision.
+     */
+    fun remainderAfterArea(
+        polyInput: List<Vertex>,
+        consumedArea: Double,
+        axisE: Double,
+        axisN: Double
+    ): Piece? {
+        if (!consumedArea.isFinite() || consumedArea < -EPS) return null
+        val c = prepare(polyInput, axisE, axisN) ?: return null
+        val total = c.geometry.area
+        val tolerance = max(1e-5, total * 1e-7)
+        if (consumedArea > total + tolerance) return null
+        if (consumedArea <= tolerance) return makePiece(c, c.geometry, true)
+        if (total - consumedArea <= tolerance) return null
+
+        var low = c.minV
+        var high = c.maxV
+        repeat(72) {
+            val mid = (low + high) * 0.5
+            val consumed = clipBand(c, c.minV, mid) ?: return null
+            if (consumed.area < consumedArea) low = mid else high = mid
+        }
+        val tail = clipBand(c, (low + high) * 0.5, c.maxV) ?: return null
+        val result = makePiece(c, tail, true) ?: return null
+        if (abs(consumedArea + result.area - total) > tolerance) return null
+        return result
+    }
+
     /** Divides the complete source parcel into N equal-area strips perpendicular to the picked axis. */
     fun equalArea(polyInput: List<Vertex>, count: Int, axisE: Double, axisN: Double): List<Piece>? {
         if (count !in 2..MAX_PIECES) return null
