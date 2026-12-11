@@ -2483,7 +2483,13 @@ class MainActivity : Activity() {
             )
             val template = source.first()
             val preview = route.map { Vertex(it.x, it.y, template.h, template.color, template.layer) }
-            plot.setCruiseOverlay(Vertex(start.point.x, start.point.y, template.h, template.color, template.layer), preview)
+            // Live travelled length follows every intermediate source vertex.
+            val travelled = route.zipWithNext().sumOf { (a, b) -> hypot(b.x - a.x, b.y - a.y) }
+            plot.setCruiseOverlay(
+                Vertex(start.point.x, start.point.y, template.h, template.color, template.layer),
+                preview,
+                "طول حرکت: \${fmt(travelled)} متر"
+            )
         }
     }
 
@@ -3900,16 +3906,19 @@ class PlotView(context: Context) : View(context) {
     private fun cruiseCursorY(fingerY: Float): Float = (fingerY - 180f).coerceIn(0f, height.toFloat())
     private var cruiseCircleCenter: Vertex? = null
     private var cruisePreviewLine: List<Vertex> = emptyList()
+    private var cruiseDistanceLabel: String? = null
 
-    fun setCruiseOverlay(center: Vertex?, preview: List<Vertex>) {
+    fun setCruiseOverlay(center: Vertex?, preview: List<Vertex>, distanceLabel: String? = null) {
         cruiseCircleCenter = center
         cruisePreviewLine = preview.toList()
+        cruiseDistanceLabel = distanceLabel
         invalidate()
     }
 
     fun clearCruiseOverlay() {
         cruiseCircleCenter = null
         cruisePreviewLine = emptyList()
+        cruiseDistanceLabel = null
         invalidate()
     }
 
@@ -5465,6 +5474,13 @@ class PlotView(context: Context) : View(context) {
             canvas.drawPath(path, paint)
             paint.strokeCap = Paint.Cap.BUTT
             paint.strokeJoin = Paint.Join.MITER
+            // Compact live readout follows the moving endpoint; visual only.
+            cruiseDistanceLabel?.let { label ->
+                val endpoint = screen(cruisePreviewLine.last())
+                drawMapLabel(canvas, label,
+                    (endpoint.x + dpLocal(18f)).coerceIn(dpLocal(8f), width.toFloat() - dpLocal(8f)),
+                    (endpoint.y - dpLocal(22f)).coerceIn(dpLocal(24f), height.toFloat() - dpLocal(8f)))
+            }
         }
 
         // Snap marker is intentionally drawn in the final overlay pass below,
