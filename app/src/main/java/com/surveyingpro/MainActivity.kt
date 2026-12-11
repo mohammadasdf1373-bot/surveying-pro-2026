@@ -5438,7 +5438,7 @@ class PlotView(context: Context) : View(context) {
         // to the document model, DXF entities, or persistence snapshots.
         cruiseCircleCenter?.let { center ->
             val p = screen(center)
-            val radius = (0.25 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
+            val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.style = Paint.Style.STROKE
             paint.color = Color.rgb(255, 205, 55)
             paint.strokeWidth = dpLocal(2f)
