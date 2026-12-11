@@ -4022,6 +4022,7 @@ class PlotView(context: Context) : View(context) {
     private var cursorScreenX = 0f
     private var cursorScreenY = 0f
     private var cursorInitialized = false
+    private val coordinateCursorOffsetY get() = dpLocal(84f)
 
     // Native Android loupe is retained only for polyline/ALIGN drafting.
     // Coordinate cursor mode intentionally has no magnifier; automatic snaps
@@ -4062,16 +4063,29 @@ class PlotView(context: Context) : View(context) {
 
     private fun updateControlledCursor(fingerX: Float, fingerY: Float) {
         cursorScreenX = fingerX
-        cursorScreenY = (fingerY - dpLocal(48f)).coerceIn(dpLocal(8f), height - dpLocal(8f))
+        // Keep the complete cursor glyph above the finger. Its start circle
+        // must never sit underneath the user's fingertip.
+        cursorScreenY = (fingerY - coordinateCursorOffsetY).coerceIn(dpLocal(8f), height - dpLocal(8f))
         cursorInitialized = true
 
-        // Resolve object snaps continuously at the visible arrow tip.
-        // Keep the cursor graphic fixed to the finger offset; report the exact
-        // snapped world coordinate and render the snap marker separately.
+        // Resolve every supported object snap continuously at the visible arrow tip.
+        // Keep the previous snap briefly while the pointer crosses the capture edge,
+        // preventing the coordinate readout from flickering on/off between frames.
         val snapActive = mode == Mode.CURSOR || mode == Mode.POLYLINE || mode == Mode.DIMENSION
-        snapPreview = if (snapActive) findSnapVertex(cursorScreenX, cursorScreenY) else null
-        if (!snapActive) snapKind = ""
-        onCursorMoved?.invoke(snapPreview ?: world(cursorScreenX, cursorScreenY))
+        val previousSnap = snapPreview
+        val previousKind = snapKind
+        val resolvedSnap = if (snapActive) findSnapVertex(cursorScreenX, cursorScreenY) else null
+        val retainedSnap = if (snapActive && resolvedSnap == null && previousSnap != null) {
+            val previousScreen = screen(previousSnap)
+            if (hypot(previousScreen.x - cursorScreenX, previousScreen.y - cursorScreenY) <= dpLocal(58f)) previousSnap else null
+        } else resolvedSnap
+        snapPreview = retainedSnap
+        if (!snapActive || retainedSnap == null) {
+            snapKind = ""
+        } else if (resolvedSnap == null) {
+            snapKind = previousKind
+        }
+        onCursorMoved?.invoke(retainedSnap ?: world(cursorScreenX, cursorScreenY))
         invalidate()
     }
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
@@ -5645,11 +5659,11 @@ class PlotView(context: Context) : View(context) {
             canvas.drawLine(x + dpLocal(12f), y + dpLocal(13f), x + dpLocal(15f), y + dpLocal(50f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(14f), paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(2f)
             paint.color = Color.WHITE
-            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(10f), paint)
+            canvas.drawCircle(x + dpLocal(15f), y + dpLocal(60f), dpLocal(14f), paint)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(0, 225, 190)
             canvas.drawPath(marker, paint)
