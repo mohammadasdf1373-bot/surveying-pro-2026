@@ -2673,8 +2673,7 @@ class MainActivity : Activity() {
             plot.setSplitPickBoundary(null)
         }
 
-        lateinit var reviewNext: (Int) -> Unit
-        reviewNext = { index ->
+        fun reviewNext(index: Int) {
             if (index >= pieces.size) {
                 commitPieces(accepted)
             } else {
