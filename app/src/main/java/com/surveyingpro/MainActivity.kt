@@ -2582,6 +2582,7 @@ class MainActivity : Activity() {
 
     private fun beginSplitAxisPick() {
         splitPointStart = null
+        plot.setSplitPickBoundary(splitBoundary)
         plot.mode = PlotView.Mode.SPLIT_START
         status.text = "نقطه شروع جهت تفکیک را انتخاب کن."
     }
@@ -3693,6 +3694,45 @@ class PlotView(context: Context) : View(context) {
     var onCruiseTap: ((Vertex) -> Unit)? = null
     var onSplitBoundarySelected: ((List<Vertex>) -> Unit)? = null
     var onSplitPointTap: ((Vertex) -> Unit)? = null
+    private var splitPickBoundary: List<Vertex>? = null
+    private var splitSnapPreview: Vertex? = null
+
+    fun setSplitPickBoundary(boundary: List<Vertex>?) {
+        splitPickBoundary = boundary
+        splitSnapPreview = null
+        invalidate()
+    }
+
+    private fun resolveSplitPick(x: Float, y: Float): Vertex? {
+        val boundary = splitPickBoundary ?: return null
+        if (boundary.size < 3) return null
+        val radius = dpLocal(18f)
+        var bestDistance = radius * radius
+        var best: Vertex? = null
+        for (i in boundary.indices) {
+            val a = boundary[i]
+            val b = boundary[(i + 1) % boundary.size]
+            val sa = screen(a)
+            val sb = screen(b)
+            val dx = sb.x - sa.x
+            val dy = sb.y - sa.y
+            val length2 = dx * dx + dy * dy
+            if (length2 <= 1e-8f) continue
+            val t = (((x - sa.x) * dx + (y - sa.y) * dy) / length2).coerceIn(0f, 1f)
+            val px = sa.x + t * dx
+            val py = sa.y + t * dy
+            val ddx = x - px
+            val ddy = y - py
+            val distance2 = ddx * ddx + ddy * ddy
+            if (distance2 <= bestDistance) {
+                bestDistance = distance2
+                val td = t.toDouble()
+                best = Vertex(a.e + (b.e - a.e) * td, a.n + (b.n - a.n) * td,
+                    a.h + (b.h - a.h) * td, a.color, a.layer)
+            }
+        }
+        return best
+    }
     var onCruiseMove: ((Vertex) -> Unit)? = null
     private var cruiseCircleCenter: Vertex? = null
     private var cruisePreviewLine: List<Vertex> = emptyList()
@@ -5437,6 +5477,24 @@ class PlotView(context: Context) : View(context) {
     fun drawSnapOverlay(canvas: Canvas) {
         if (multiTouchGesture) return
 
+        if (mode == Mode.SPLIT_START || mode == Mode.SPLIT_END) {
+            val cx = cursorX(pointerX)
+            val cy = cursorY(pointerY)
+            val snapped = splitSnapPreview
+            val target = snapped?.let { screen(it) } ?: PointF(cx, cy)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpLocal(1.8f)
+            paint.color = Color.rgb(0, 220, 190)
+            canvas.drawCircle(target.x, target.y, dpLocal(18f), paint)
+            canvas.drawLine(target.x - dpLocal(23f), target.y, target.x + dpLocal(23f), target.y, paint)
+            canvas.drawLine(target.x, target.y - dpLocal(23f), target.x, target.y + dpLocal(23f), paint)
+            if (snapped != null) {
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(target.x, target.y, dpLocal(4f), paint)
+            }
+            paint.style = Paint.Style.STROKE
+        }
+
         // Polyline rubber-band stays separate from the native magnifier source.
         if (mode == Mode.POLYLINE && polylinePreview != null) {
             val polylineStart = currentLine.lastOrNull()
@@ -5606,7 +5664,8 @@ class PlotView(context: Context) : View(context) {
                 // ALIGN touch input belongs exclusively to its four-point picker; a
                 // stationary finger must never switch the active command to selection.
                 if (mode != Mode.CURSOR && mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK &&
-                    mode != Mode.CRUISE_PICK && mode != Mode.CRUISE_TRACE_START && mode != Mode.CRUISE_TRACE_END && mode != Mode.CRUISE_SIDE) {
+                    mode != Mode.CRUISE_PICK && mode != Mode.CRUISE_TRACE_START && mode != Mode.CRUISE_TRACE_END &&
+                    mode != Mode.CRUISE_SIDE && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END) {
                     val startX = event.x
                     val startY = event.y
                     val startMode = mode
@@ -5697,7 +5756,15 @@ class PlotView(context: Context) : View(context) {
                     return true
                 }
                 val cx = cursorX(event.x)
-                val cy = when (mode) { Mode.POLYLINE -> cursorY(event.y); Mode.ALIGN_PICK -> event.y - dpLocal(48f); else -> event.y }
+                val cy = when (mode) {
+                    Mode.POLYLINE, Mode.SPLIT_START, Mode.SPLIT_END -> cursorY(event.y)
+                    Mode.ALIGN_PICK -> event.y - dpLocal(48f)
+                    else -> event.y
+                }
+                if (mode == Mode.SPLIT_START || mode == Mode.SPLIT_END) {
+                    splitSnapPreview = resolveSplitPick(cx, cy)
+                    postInvalidateOnAnimation()
+                }
                 val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
                 val autoObjectSnap = mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK
                 snapPreview = if (autoObjectSnap && needsSnapPreview) findSnapVertex(cx, cy) else null
@@ -5762,7 +5829,9 @@ class PlotView(context: Context) : View(context) {
                 }
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
-                val releaseY = if (mode == Mode.POLYLINE) cursorY(event.y) else event.y
+                val splitPicking = mode == Mode.SPLIT_START || mode == Mode.SPLIT_END
+                val releaseY = if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y) else event.y
+                splitSnapPreview = if (splitPicking) resolveSplitPick(releaseX, releaseY) else null
                 snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK) findSnapVertex(releaseX, releaseY) else null
                 if (mode != Mode.POLYLINE &&
                     ((longPressTriggered && mode != Mode.ALIGN_PICK) ||
@@ -5873,8 +5942,8 @@ class PlotView(context: Context) : View(context) {
                     } else {
                         handleTap(event.x, event.y - dpLocal(48f))
                     }
-                } else if (mode == Mode.POLYLINE && !scaleDetector.isInProgress) {
-                    // Commit exactly at the offset CAD cursor, not at the fingertip.
+                } else if ((mode == Mode.POLYLINE || splitPicking) && !scaleDetector.isInProgress) {
+                    // Split-axis picks use the same offset cursor anchor as CAD drafting.
                     handleTap(releaseX, releaseY)
                 } else if ((!moved || mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END ||
                     mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_SIDE) && !scaleDetector.isInProgress) {
@@ -6150,7 +6219,7 @@ class PlotView(context: Context) : View(context) {
             }
             Mode.CRUISE_PICK, Mode.CRUISE_TRACE_START, Mode.CRUISE_TRACE_END, Mode.CRUISE_SIDE ->
                 onCruiseTap?.invoke(world(x, y))
-            Mode.SPLIT_START, Mode.SPLIT_END -> onSplitPointTap?.invoke(world(x, y))
+            Mode.SPLIT_START, Mode.SPLIT_END -> onSplitPointTap?.invoke(splitSnapPreview ?: world(x, y))
             Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR, Mode.SPLIT_SELECT -> Unit
             Mode.PASTE -> onPasteTap?.invoke(snappedVertex ?: world(x, y))
             Mode.DIMENSION -> {
