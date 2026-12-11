@@ -833,9 +833,13 @@ class MainActivity : Activity() {
     }
 
     private fun clearSplitReviewPanel() {
-        val panel = splitReviewPanel ?: return
-        if (::mapContainer.isInitialized) mapContainer.removeView(panel)
+        val panel = splitReviewPanel
+        if (panel != null && ::mapContainer.isInitialized) mapContainer.removeView(panel)
         splitReviewPanel = null
+        if (::plot.isInitialized) {
+            plot.splitReviewPiece = null
+            plot.invalidate()
+        }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -2698,6 +2702,30 @@ class MainActivity : Activity() {
             val areaText = String.format(Locale.US, "%.2f", candidate.area)
             val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
             val widthText = String.format(Locale.US, "%.2f", measures?.width ?: 0.0)
+
+            // Cardinal side report is derived from each actual edge in survey
+            // East/North coordinates. Each edge length is retained separately.
+            val reportRing = candidate.components.maxByOrNull { SplitGeometry.area(it) }
+                ?: candidate.vertices
+            val centerE = reportRing.map { it.e }.average()
+            val centerN = reportRing.map { it.n }.average()
+            val cardinal = linkedMapOf("شمال" to mutableListOf<String>(), "شرق" to mutableListOf<String>(),
+                "جنوب" to mutableListOf<String>(), "غرب" to mutableListOf<String>())
+            reportRing.indices.forEach { edgeIndex ->
+                val a = reportRing[edgeIndex]
+                val b = reportRing[(edgeIndex + 1) % reportRing.size]
+                val midE = (a.e + b.e) * 0.5
+                val midN = (a.n + b.n) * 0.5
+                val side = if (abs(midN - centerN) >= abs(midE - centerE)) {
+                    if (midN >= centerN) "شمال" else "جنوب"
+                } else {
+                    if (midE >= centerE) "شرق" else "غرب"
+                }
+                cardinal[side]?.add(String.format(Locale.US, "%.2f", hypot(b.e - a.e, b.n - a.n)))
+            }
+            status.text = cardinal.entries.joinToString(" | ") { (side, lengths) ->
+                "$side: " + if (lengths.isEmpty()) "—" else lengths.joinToString(" + ") + " m"
+            }
 
             // Keep the map visible: review controls are overlaid at the top of the map.
             val panel = LinearLayout(this).apply {
