@@ -2665,6 +2665,7 @@ class MainActivity : Activity() {
             plot.setData(points, lines, activeLine, designSurface)
             persistDrawings()
             clearSplitReviewPanel()
+            plot.splitReviewPiece = null
             plot.mode = PlotView.Mode.POINTS
             val rows = result.mapIndexed { i, piece ->
                 val m = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
@@ -2685,11 +2686,14 @@ class MainActivity : Activity() {
 
         fun reviewNext(index: Int) {
             clearSplitReviewPanel()
+            plot.splitReviewPiece = null
             if (index >= pieces.size) {
                 commitPieces(accepted)
                 return
             }
             val candidate = pieces[index]
+            plot.splitReviewPiece = candidate
+            plot.invalidate()
             val measures = SplitGeometry.measurements(candidate, splitAxisE, splitAxisN)
             val areaText = String.format(Locale.US, "%.2f", candidate.area)
             val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
@@ -4000,23 +4004,23 @@ class PlotView(context: Context) : View(context) {
         if (android.os.Build.VERSION.SDK_INT < 28) return
         runCatching {
             val areaLoupe = cursorAreaMagnifier ?: Magnifier.Builder(this)
-                .setSize(dpLocal(136f).toInt(), dpLocal(136f).toInt())
-                .setCornerRadius(dpLocal(68f).toFloat())
+                .setSize(dpLocal(104f).toInt(), dpLocal(104f).toInt())
+                .setCornerRadius(dpLocal(52f).toFloat())
                 .setElevation(dpLocal(12f).toFloat())
                 .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(2.6f) }
                 .build().also { cursorAreaMagnifier = it }
             val tipLoupe = cursorTipMagnifier ?: Magnifier.Builder(this)
-                .setSize(dpLocal(88f).toInt(), dpLocal(88f).toInt())
-                .setCornerRadius(dpLocal(44f).toFloat())
+                .setSize(dpLocal(64f).toInt(), dpLocal(64f).toInt())
+                .setCornerRadius(dpLocal(32f).toFloat())
                 .setElevation(dpLocal(14f).toFloat())
                 .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(3.0f) }
                 .build().also { cursorTipMagnifier = it }
             val sx = sourceX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat())
             val sy = sourceY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
             areaLoupe.show(sx, sy)
-            val tipX = (sourceX + dpLocal(25f)).coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat())
-            val tipY = (sourceY + dpLocal(17f)).coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
-            tipLoupe.show(tipX, tipY)
+            // The coordinate arrow tip is exactly (sourceX, sourceY); both
+            // loupe captures are centered on that same world-pick pixel.
+            tipLoupe.show(sx, sy)
         }
     }
 
@@ -4096,6 +4100,8 @@ class PlotView(context: Context) : View(context) {
     private var finishedLines: List<List<Vertex>> = emptyList()
     private var currentLine: List<Vertex> = emptyList()
     private var designSurface: DesignSurface? = null
+    // Temporary review-only geometry; never inserted into the drawing model.
+    var splitReviewPiece: SplitGeometry.Piece? = null
     private var dxfTexts: List<DxfText> = emptyList()
     private var dxfHatches: List<HatchRegion> = emptyList()
 
@@ -5506,6 +5512,31 @@ class PlotView(context: Context) : View(context) {
             canvas.drawRect(left, top, right, bottom, paint)
         }
 
+        // Proposed parcel is a temporary translucent overlay. Its geometry is
+        // never committed until the user accepts it in the compact review bar.
+        splitReviewPiece?.let { proposed ->
+            val rings = proposed.components.ifEmpty { listOf(proposed.vertices) }
+            rings.forEach { ring ->
+                if (ring.size >= 3) {
+                    val path = Path()
+                    ring.forEachIndexed { index, vertex ->
+                        val p = screen(vertex)
+                        if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                    }
+                    path.close()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(62, 0, 220, 165)
+                    canvas.drawPath(path, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.color = Color.rgb(0, 245, 190)
+                    paint.strokeWidth = dpLocal(3f)
+                    paint.strokeJoin = Paint.Join.ROUND
+                    canvas.drawPath(path, paint)
+                }
+            }
+            paint.style = Paint.Style.FILL
+        }
+
         // Red point markers with original point numbers
         paint.style = Paint.Style.FILL
         surveyPoints.forEach { point ->
@@ -5687,7 +5718,7 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
         }
 
-        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END) ||
+        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END && mode != Mode.CURSOR) ||
             snapPreview == null || snapKind.isBlank()) return
         val p = screen(snapPreview!!)
         val r = dpLocal(5.0f)
@@ -5924,8 +5955,8 @@ class PlotView(context: Context) : View(context) {
                     else -> event.y
                 }
                 val splitPicking = mode == Mode.SPLIT_START || mode == Mode.SPLIT_END
-                val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT && mode != Mode.CURSOR
-                val autoObjectSnap = mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK || splitPicking
+                val needsSnapPreview = mode != Mode.SELECT_GROUP && mode != Mode.COLOR_SELECT && mode != Mode.COPY_SELECT
+                val autoObjectSnap = mode == Mode.CURSOR || mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK || splitPicking
                 val resolvedObjectSnap = if (autoObjectSnap && needsSnapPreview) findSnapVertex(cx, cy) else null
                 if (splitPicking) {
                     splitSnapPreview = resolvedObjectSnap ?: resolveSplitPick(cx, cy)
