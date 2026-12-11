@@ -328,6 +328,10 @@ class MainActivity : Activity() {
                 status.text = "نمای کامل نقشه مشترک نمایش داده شد."
             }
         ))
+        category("آفست", Color.rgb(18, 132, 122), listOf(
+            "آفست اختیاری" to { startCruiseSelectedOffset() },
+            "آفست" to { startCruiseRouteOffset() }
+        ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "انتخاب گروه با کادر" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
@@ -473,6 +477,7 @@ class MainActivity : Activity() {
             chooseGroupColor()
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
+        plot.onCruiseTap = { vertex -> handleCruiseTap(vertex) }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         // Keep the live snap glyph in a sibling overlay. Android Magnifier
@@ -2439,6 +2444,173 @@ class MainActivity : Activity() {
         status.text = "تعداد نقاط: ${points.size} | خطوط تمام‌شده: ${lines.size} | متن‌ها: ${dxfTexts.size} | هاشورها: ${dxfHatches.size}"
     }
 
+    private var cruiseSourceLine: List<Vertex>? = null
+    private var cruiseStartProjection: CruiseOffsetGeometry.Projection? = null
+    private var cruiseRoute: List<Vertex>? = null
+
+    private fun startCruiseSelectedOffset() {
+        cruiseSourceLine = null
+        cruiseStartProjection = null
+        cruiseRoute = null
+        plot.mode = PlotView.Mode.CRUISE_PICK
+        status.text = "آفست اختیاری: روی یک LINE یا POLYLINE موجود بزن."
+    }
+
+    private fun startCruiseRouteOffset() {
+        cruiseSourceLine = null
+        cruiseStartProjection = null
+        cruiseRoute = null
+        plot.mode = PlotView.Mode.CRUISE_TRACE_START
+        status.text = "آفست: نقطه شروع مسیر را روی LINE یا POLYLINE انتخاب کن."
+    }
+
+    private fun handleCruiseTap(point: Vertex) {
+        when (plot.mode) {
+            PlotView.Mode.CRUISE_PICK -> {
+                val source = plot.nearestCruiseLineAt(point)
+                if (source == null) {
+                    status.text = "در این محل LINE یا POLYLINE قابل آفست پیدا نشد."
+                    return
+                }
+                cruiseSourceLine = source.toList()
+                cruiseRoute = source.toList()
+                requestCruiseDistance { distance ->
+                    if (cruiseRoute != null) {
+                        cruiseDistancePending = distance
+                        plot.mode = PlotView.Mode.CRUISE_SIDE
+                        status.text = "سمت چپ یا راست خط را انتخاب کن؛ خط اصلی بدون تغییر می‌ماند."
+                    }
+                }
+            }
+            PlotView.Mode.CRUISE_TRACE_START -> {
+                val source = plot.nearestCruiseLineAt(point)
+                if (source == null) {
+                    status.text = "نقطه شروع باید روی یک LINE یا POLYLINE موجود باشد."
+                    return
+                }
+                val projection = CruiseOffsetGeometry.project(
+                    CruiseOffsetGeometry.Point(point.e, point.n),
+                    source.map { CruiseOffsetGeometry.Point(it.e, it.n) }
+                )
+                if (projection == null) {
+                    status.text = "شروع مسیر روی این عارضه قابل تعیین نیست."
+                    return
+                }
+                cruiseSourceLine = source.toList()
+                cruiseStartProjection = projection
+                plot.mode = PlotView.Mode.CRUISE_TRACE_END
+                status.text = "حالا نقطه پایان را روی همان LINE یا POLYLINE انتخاب کن."
+            }
+            PlotView.Mode.CRUISE_TRACE_END -> {
+                val source = cruiseSourceLine ?: return
+                val end = CruiseOffsetGeometry.project(
+                    CruiseOffsetGeometry.Point(point.e, point.n),
+                    source.map { CruiseOffsetGeometry.Point(it.e, it.n) }
+                )
+                val start = cruiseStartProjection
+                if (end == null || start == null) {
+                    status.text = "نقطه پایان مسیر معتبر نیست."
+                    return
+                }
+                val routePoints = CruiseOffsetGeometry.sliceBetween(
+                    source.map { CruiseOffsetGeometry.Point(it.e, it.n) }, start, end
+                )
+                if (routePoints.size < 2) {
+                    status.text = "مسیر انتخابی کوتاه یا نامعتبر است؛ دوباره فرمان آفست را اجرا کن."
+                    plot.mode = PlotView.Mode.POINTS
+                    return
+                }
+                cruiseRoute = routePoints.map { CruiseOffsetGeometry.Point(it.x, it.y) }.mapIndexed { index, p ->
+                    val sourceVertex = source.getOrNull((start.segmentIndex + index).coerceIn(0, source.lastIndex))
+                    Vertex(p.x, p.y, sourceVertex?.h ?: 0.0, sourceVertex?.color ?: Color.rgb(52,164,255), sourceVertex?.layer ?: "0")
+                }
+                requestCruiseDistance { distance ->
+                    if (cruiseRoute != null) {
+                        cruiseDistancePending = distance
+                        plot.mode = PlotView.Mode.CRUISE_SIDE
+                        status.text = "سمت چپ یا راست مسیر را انتخاب کن تا عارضه جدید ساخته شود."
+                    }
+                }
+            }
+            PlotView.Mode.CRUISE_SIDE -> {
+                val route = cruiseRoute ?: return
+                val projection = CruiseOffsetGeometry.project(
+                    CruiseOffsetGeometry.Point(point.e, point.n),
+                    route.map { CruiseOffsetGeometry.Point(it.e, it.n) }
+                )
+                if (projection == null) {
+                    status.text = "برای تعیین سمت، نزدیک مسیر انتخاب کن."
+                    return
+                }
+                val a = route[projection.segmentIndex]
+                val b = route[projection.segmentIndex + 1]
+                val cross = (b.e - a.e) * (point.n - projection.point.y) -
+                    (b.n - a.n) * (point.e - projection.point.x)
+                if (abs(cross) < 1e-10) {
+                    status.text = "برای تعیین سمت، کمی دورتر و در چپ یا راست مسیر بزن."
+                    return
+                }
+                val side = if (cross > 0.0) 1 else -1
+                val created = CruiseOffsetGeometry.offset(
+                    route.map { CruiseOffsetGeometry.Point(it.e, it.n) },
+                    cruiseDistancePending, side
+                )
+                if (created.size < 2 || created.any { !it.x.isFinite() || !it.y.isFinite() }) {
+                    status.text = "محاسبه آفست برای این هندسه ممکن نشد؛ عارضه اصلی حفظ شد."
+                    plot.mode = PlotView.Mode.POINTS
+                    clearCruiseState()
+                    return
+                }
+                val template = route.first()
+                // Append a new independent entity. The source list is never edited.
+                lines.add(created.map { Vertex(it.x, it.y, template.h, template.color, template.layer) }.toMutableList())
+                plot.setData(points, lines, activeLine, designSurface)
+                persistDrawings()
+                plot.mode = PlotView.Mode.POINTS
+                status.text = "آفست جدید ساخته و ذخیره شد؛ عارضه اصلی دست‌نخورده باقی ماند."
+                clearCruiseState()
+            }
+            else -> Unit
+        }
+    }
+
+    private var cruiseDistancePending: Double = 0.0
+
+    private fun requestCruiseDistance(onAccepted: (Double) -> Unit) {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setSingleLine(true)
+            hint = "فاصله آفست بر حسب متر"
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.GRAY)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("فاصله آفست (متر)")
+            .setView(input)
+            .setNegativeButton("انصراف") { _, _ ->
+                clearCruiseState()
+                plot.mode = PlotView.Mode.POINTS
+            }
+            .setPositiveButton("ادامه") { _, _ ->
+                val distance = input.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                if (distance == null || !distance.isFinite() || distance <= 0.0) {
+                    status.text = "فاصله باید یک عدد مثبت و معتبر باشد."
+                    clearCruiseState()
+                    plot.mode = PlotView.Mode.POINTS
+                } else onAccepted(distance)
+            }
+            .show()
+    }
+
+    private fun clearCruiseState() {
+        cruiseSourceLine = null
+        cruiseStartProjection = null
+        cruiseRoute = null
+        cruiseDistancePending = 0.0
+    }
+
     private fun persistAlignmentGroup() {
         val prefs = getSharedPreferences("surveying_points", MODE_PRIVATE)
         val pointArray = JSONArray()
@@ -3276,7 +3448,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE }
     var mode = Mode.POINTS
     var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
@@ -3304,6 +3476,30 @@ class PlotView(context: Context) : View(context) {
     var onPasteTap: ((Vertex) -> Unit)? = null
     var onMoveGroup: ((Double, Double) -> Unit)? = null
     var onDimensionCreated: ((Double) -> Unit)? = null
+    var onCruiseTap: ((Vertex) -> Unit)? = null
+
+    /** Finds the nearest existing survey LINE/POLYLINE within the CAD pick aperture. */
+    fun nearestCruiseLineAt(point: Vertex): List<Vertex>? {
+        val candidates = (finishedLines + listOf(currentLine)).filter { line ->
+            line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() }
+        }
+        var bestLine: List<Vertex>? = null
+        var bestDistance = Double.POSITIVE_INFINITY
+        val target = screen(point)
+        candidates.forEach { line ->
+            val projection = CruiseOffsetGeometry.project(
+                CruiseOffsetGeometry.Point(point.e, point.n),
+                line.map { CruiseOffsetGeometry.Point(it.e, it.n) }
+            ) ?: return@forEach
+            val projectedScreen = screen(Vertex(projection.point.x, projection.point.y))
+            val distance = hypot((target.x - projectedScreen.x).toDouble(), (target.y - projectedScreen.y).toDouble())
+            if (distance < bestDistance) {
+                bestDistance = distance
+                bestLine = line
+            }
+        }
+        return bestLine?.takeIf { bestDistance <= dpLocal(48f).toDouble() }
+    }
     private data class DimensionMark(val a: Vertex, val b: Vertex, val distance: Double)
     private val dimensionMarks = mutableListOf<DimensionMark>()
     private var dimensionStart: Vertex? = null
@@ -5611,6 +5807,8 @@ class PlotView(context: Context) : View(context) {
                 onPolylineTap?.invoke(picked)
                 invalidate()
             }
+            Mode.CRUISE_PICK, Mode.CRUISE_TRACE_START, Mode.CRUISE_TRACE_END, Mode.CRUISE_SIDE ->
+                onCruiseTap?.invoke(world(x, y))
             Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR -> Unit
             Mode.PASTE -> onPasteTap?.invoke(snappedVertex ?: world(x, y))
             Mode.DIMENSION -> {
