@@ -276,7 +276,7 @@ class MainActivity : Activity() {
             toolsPanel.tag = title
             toolsPanel.visibility = View.VISIBLE
             val heading = TextView(this).apply {
-                text = "ابزارهای $title"
+                text = if (title == "آفست") "آفست" else "ابزارهای $title"
                 setTextColor(Color.rgb(0, 210, 190))
                 textSize = 11f
                 setPadding(dp(5), dp(1), dp(5), dp(3))
@@ -2471,6 +2471,7 @@ class MainActivity : Activity() {
     }
 
     private fun startCruiseSelectedOffset() {
+        plot.clearCruiseOverlay()
         cruiseSourceLine = null
         cruiseStartProjection = null
         cruiseRoute = null
@@ -2508,6 +2509,7 @@ class MainActivity : Activity() {
             PlotView.Mode.CRUISE_TRACE_START -> {
                 val source = plot.nearestCruiseLineAt(point)
                 if (source == null) {
+                    plot.clearCruiseOverlay()
                     status.text = "نقطه شروع باید روی یک LINE یا POLYLINE موجود باشد."
                     return
                 }
@@ -2543,6 +2545,7 @@ class MainActivity : Activity() {
                 if (routePoints.size < 2) {
                     status.text = "مسیر انتخابی کوتاه یا نامعتبر است؛ دوباره فرمان آفست را اجرا کن."
                     plot.mode = PlotView.Mode.POINTS
+                    clearCruiseState()
                     return
                 }
                 plot.clearCruiseOverlay()
