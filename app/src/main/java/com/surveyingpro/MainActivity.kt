@@ -3522,9 +3522,21 @@ class PlotView(context: Context) : View(context) {
 
     /** Finds the nearest existing survey LINE/POLYLINE within the CAD pick aperture. */
     fun nearestCruiseLineAt(point: Vertex): List<Vertex>? {
-        val candidates = (finishedLines + listOf(currentLine)).filter { line ->
+        val surveyCandidates = (finishedLines + listOf(currentLine)).filter { line ->
             line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() }
         }
+        val cadCandidates = cadGeometry.all().asSequence()
+            .filter { it.textContent == null && it.xy.size >= 4 && isLayerVisible(it.layer) }
+            .map { entity ->
+                val vertices = ArrayList<Vertex>(entity.xy.size / 2)
+                var i = 0
+                while (i + 1 < entity.xy.size) {
+                    vertices.add(Vertex(entity.xy[i], entity.xy[i + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                    i += 2
+                }
+                vertices
+            }.filter { it.size >= 2 }.toList()
+        val candidates = surveyCandidates + cadCandidates
         var bestLine: List<Vertex>? = null
         var bestDistance = Double.POSITIVE_INFINITY
         val target = screen(point)
@@ -4990,7 +5002,7 @@ class PlotView(context: Context) : View(context) {
         // to the document model, DXF entities, or persistence snapshots.
         cruiseCircleCenter?.let { center ->
             val p = screen(center)
-            val radius = (0.25 * baseScale * zoom).toFloat().coerceIn(1f, dpLocal(220f))
+            val radius = (0.25 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.style = Paint.Style.STROKE
             paint.color = Color.rgb(255, 205, 55)
             paint.strokeWidth = dpLocal(2f)
@@ -5006,11 +5018,13 @@ class PlotView(context: Context) : View(context) {
             }
             paint.style = Paint.Style.STROKE
             paint.color = Color.YELLOW
-            paint.strokeWidth = (0.30 * baseScale * zoom).toFloat().coerceIn(dpLocal(2f), dpLocal(80f))
+            paint.strokeWidth = (0.30 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.strokeCap = Paint.Cap.ROUND
             paint.strokeJoin = Paint.Join.ROUND
             paint.pathEffect = null
             canvas.drawPath(path, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+            paint.strokeJoin = Paint.Join.MITER
         }
 
         // Snap marker is intentionally drawn in the final overlay pass below,
@@ -5377,7 +5391,8 @@ class PlotView(context: Context) : View(context) {
                 // Long-press box selection is disabled during POLYLINE and ALIGN.
                 // ALIGN touch input belongs exclusively to its four-point picker; a
                 // stationary finger must never switch the active command to selection.
-                if (mode != Mode.CURSOR && mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK) {
+                if (mode != Mode.CURSOR && mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK &&
+                    mode != Mode.CRUISE_PICK && mode != Mode.CRUISE_TRACE_START && mode != Mode.CRUISE_TRACE_END && mode != Mode.CRUISE_SIDE) {
                     val startX = event.x
                     val startY = event.y
                     val startMode = mode
