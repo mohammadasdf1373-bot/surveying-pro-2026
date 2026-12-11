@@ -4023,35 +4023,10 @@ class PlotView(context: Context) : View(context) {
     private var cursorScreenY = 0f
     private var cursorInitialized = false
 
-    // Native Android loupe: magnifies the actual PlotView pixels without
-    // changing the CAD camera, geometry, snapping, or drawing coordinates.
+    // Native Android loupe is retained only for polyline/ALIGN drafting.
+    // Coordinate cursor mode intentionally has no magnifier; automatic snaps
+    // remain active and are resolved at the visible cursor tip.
     private var polylineMagnifier: Magnifier? = null
-    private var cursorAreaMagnifier: Magnifier? = null
-    private var cursorTipMagnifier: Magnifier? = null
-
-    private fun updateCursorMagnifiers(sourceX: Float, sourceY: Float) {
-        if (android.os.Build.VERSION.SDK_INT < 28) return
-        runCatching {
-            val areaLoupe = cursorAreaMagnifier ?: Magnifier.Builder(this)
-                .setSize(dpLocal(104f).toInt(), dpLocal(104f).toInt())
-                .setCornerRadius(dpLocal(52f).toFloat())
-                .setElevation(dpLocal(12f).toFloat())
-                .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(2.6f) }
-                .build().also { cursorAreaMagnifier = it }
-            val tipLoupe = cursorTipMagnifier ?: Magnifier.Builder(this)
-                .setSize(dpLocal(64f).toInt(), dpLocal(64f).toInt())
-                .setCornerRadius(dpLocal(32f).toFloat())
-                .setElevation(dpLocal(14f).toFloat())
-                .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(3.0f) }
-                .build().also { cursorTipMagnifier = it }
-            val sx = sourceX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat())
-            val sy = sourceY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
-            areaLoupe.show(sx, sy)
-            // The coordinate arrow tip is exactly (sourceX, sourceY); both
-            // loupe captures are centered on that same world-pick pixel.
-            tipLoupe.show(sx, sy)
-        }
-    }
 
     private fun updatePolylineMagnifier(sourceX: Float, sourceY: Float) {
         if (android.os.Build.VERSION.SDK_INT < 28 ||
@@ -4081,8 +4056,6 @@ class PlotView(context: Context) : View(context) {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             runCatching {
                 polylineMagnifier?.dismiss()
-                cursorAreaMagnifier?.dismiss()
-                cursorTipMagnifier?.dismiss()
             }
         }
     }
@@ -4100,7 +4073,6 @@ class PlotView(context: Context) : View(context) {
         if (!snapActive) snapKind = ""
         onCursorMoved?.invoke(snapPreview ?: world(cursorScreenX, cursorScreenY))
         invalidate()
-        post { if (mode == Mode.CURSOR) updateCursorMagnifiers(cursorScreenX, cursorScreenY) }
     }
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
     private val cursorOffsetY get() = dpLocal(58f)
