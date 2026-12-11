@@ -166,8 +166,7 @@ internal object CruiseOffsetGeometry {
                 total += hypot(source[i + 1].x - source[i].x, source[i + 1].y - source[i].y)
             }
             val a = source[p.segmentIndex]; val b = source[p.segmentIndex + 1]
-            total + hypot(b.x - a.x, b.y - a.y) * p.fraction
-            return total
+            return total + hypot(b.x - a.x, b.y - a.y) * p.fraction
         }
         val startM = measure(start)
         val endM = measure(end)
