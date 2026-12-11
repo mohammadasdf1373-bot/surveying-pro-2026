@@ -6129,7 +6129,7 @@ class PlotView(context: Context) : View(context) {
             Mode.CRUISE_PICK, Mode.CRUISE_TRACE_START, Mode.CRUISE_TRACE_END, Mode.CRUISE_SIDE ->
                 onCruiseTap?.invoke(world(x, y))
             Mode.SPLIT_START, Mode.SPLIT_END -> onSplitPointTap?.invoke(world(x, y))
-            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR -> Unit
+            Mode.SELECT_GROUP, Mode.COLOR_SELECT, Mode.COPY_SELECT, Mode.MOVE_GROUP, Mode.CURSOR, Mode.SPLIT_SELECT -> Unit
             Mode.PASTE -> onPasteTap?.invoke(snappedVertex ?: world(x, y))
             Mode.DIMENSION -> {
                 val picked = snappedVertex ?: snapped?.let { Vertex(it.east(), it.north(), it.elev()) } ?: world(x, y)
