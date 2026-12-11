@@ -22,6 +22,21 @@ class SplitGeometryTest {
         pieces.forEach { assertEquals(36.0, it.area, 1e-4) }
     }
 
+    @Test fun parcelMeasurementsReturnLengthWidthAndInteriorLabelPoint() {
+        val pieces = SplitGeometry.equalArea(uShape, 2, 1.0, 0.0)
+        assertNotNull(pieces)
+        val first = SplitGeometry.measurements(pieces!![0], 1.0, 0.0)
+        val second = SplitGeometry.measurements(pieces[1], 1.0, 0.0)
+        assertNotNull(first)
+        assertNotNull(second)
+        assertEquals(10.0, first!!.length, 1e-4)
+        assertEquals(4.0, first.width, 1e-4)
+        assertEquals(10.0, second!!.length, 1e-4)
+        assertEquals(6.0, second.width, 1e-4)
+        assertTrue(second.labelPoint.n > 3.0 && second.labelPoint.n < 10.0)
+        assertTrue(second.labelPoint.e < 3.0 || second.labelPoint.e > 7.0)
+    }
+
     @Test fun fixedWidthSupportsConcaveDisconnectedBands() {
         val pieces = SplitGeometry.fixedWidth(uShape, 4.0, 1.0, 0.0)
         assertNotNull(pieces)
