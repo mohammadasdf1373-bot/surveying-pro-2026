@@ -176,8 +176,10 @@ internal object CruiseOffsetGeometry {
         val last = if (forward) end else start
         val result = ArrayList<Point>()
         result.add(first.point)
-        val vertexRange = if (forward) (first.segmentIndex + 1)..last.segmentIndex
-            else (first.segmentIndex downTo last.segmentIndex + 1)
+        // first/last are always ordered by cumulative chainage; reverse only
+        // after collecting the intermediate vertices when the requested route
+        // runs opposite to the source polyline direction.
+        val vertexRange = (first.segmentIndex + 1)..last.segmentIndex
         for (index in vertexRange) {
             if (index in source.indices) result.add(source[index])
         }
