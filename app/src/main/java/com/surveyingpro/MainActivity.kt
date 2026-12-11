@@ -174,6 +174,7 @@ class MainActivity : Activity() {
     private lateinit var snapOverlay: View
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
+    private var splitReviewPanel: View? = null
 
     private enum class DrawMode { POINTS, FREE }
     private var drawMode = DrawMode.POINTS
@@ -371,6 +372,8 @@ class MainActivity : Activity() {
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
                 coordinatePanel.visibility = View.VISIBLE
+                snapEnabled = true
+                plot.snapEnabled = true
                 plot.mode = PlotView.Mode.CURSOR
                 status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
             },
@@ -827,6 +830,12 @@ class MainActivity : Activity() {
             }
             .setPositiveButton("بستن", null)
             .show()
+    }
+
+    private fun clearSplitReviewPanel() {
+        val panel = splitReviewPanel ?: return
+        if (::mapContainer.isInitialized) mapContainer.removeView(panel)
+        splitReviewPanel = null
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -2655,6 +2664,7 @@ class MainActivity : Activity() {
             }
             plot.setData(points, lines, activeLine, designSurface)
             persistDrawings()
+            clearSplitReviewPanel()
             plot.mode = PlotView.Mode.POINTS
             val rows = result.mapIndexed { i, piece ->
                 val m = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
@@ -2674,51 +2684,102 @@ class MainActivity : Activity() {
         }
 
         fun reviewNext(index: Int) {
+            clearSplitReviewPanel()
             if (index >= pieces.size) {
                 commitPieces(accepted)
-            } else {
-                val candidate = pieces[index]
-                val measures = SplitGeometry.measurements(candidate, splitAxisE, splitAxisN)
-                val areaText = String.format(Locale.US, "%.2f", candidate.area)
-                val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
-                val widthText = String.format(Locale.US, "%.2f", measures?.width ?: 0.0)
-                AlertDialog.Builder(this)
-                    .setTitle("قطعه پیشنهادی شماره ${accepted.size + 1}")
-                    .setMessage(
-                        "مساحت: $areaText مترمربع\n" +
-                            "طول: $lengthText متر\n" +
-                            "عرض: $widthText متر\n\n" +
-                            "این قطعه تفکیک را می‌پسندید؟\n" +
-                            "با انتخاب «خیر»، تمام محدوده تفکیک‌نشده به یک قطعه باقی‌مانده تبدیل می‌شود."
-                    )
-                    .setPositiveButton("بله") { _, _ ->
-                        accepted.add(candidate)
-                        if (index + 1 < pieces.size) reviewNext(index + 1) else commitPieces(accepted)
-                    }
-                    .setNegativeButton("خیر") { _, _ ->
-                        val remainder = SplitGeometry.remainderAfterArea(
-                            polygon,
-                            accepted.sumOf { it.area },
-                            splitAxisE,
-                            splitAxisN
-                        )
-                        if (remainder == null || remainder.area <= 1e-8) {
-                            status.text = "محاسبه هندسی باقی‌مانده ممکن نشد؛ نقشه بدون تغییر حفظ شد."
-                            plot.mode = PlotView.Mode.POINTS
-                        } else {
-                            accepted.add(remainder)
-                            commitPieces(accepted)
-                        }
-                    }
-                    .setNeutralButton("لغو") { _, _ ->
-                        status.text = "تفکیک لغو شد؛ هیچ قطعه‌ای ثبت نشد."
-                        plot.mode = PlotView.Mode.POINTS
-                        splitBoundary = null
-                        splitPointStart = null
-                        plot.setSplitPickBoundary(null)
-                    }
-                    .show()
+                return
             }
+            val candidate = pieces[index]
+            val measures = SplitGeometry.measurements(candidate, splitAxisE, splitAxisN)
+            val areaText = String.format(Locale.US, "%.2f", candidate.area)
+            val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
+            val widthText = String.format(Locale.US, "%.2f", measures?.width ?: 0.0)
+
+            // Keep the map visible: review controls are overlaid at the top of the map.
+            val panel = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(7), dp(8), dp(7))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(20, 35, 49))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.rgb(0, 190, 170))
+                }
+                elevation = dp(12).toFloat()
+            }
+            val details = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            details.addView(TextView(this).apply {
+                text = "بررسی قطعه پیشنهادی ${accepted.size + 1}"
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            })
+            details.addView(TextView(this).apply {
+                text = "مساحت: $areaText مترمربع | طول: $lengthText متر | عرض: $widthText متر"
+                textSize = 12f
+                setTextColor(Color.rgb(140, 245, 220))
+            })
+            panel.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+
+            fun actionButton(label: String, color: Int, onClick: () -> Unit): Button =
+                Button(this).apply {
+                    text = label
+                    textSize = 12f
+                    isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(color)
+                    minWidth = dp(48)
+                    minimumWidth = dp(48)
+                    setPadding(dp(5), 0, dp(5), 0)
+                    setOnClickListener { onClick() }
+                }
+
+            panel.addView(actionButton("بله", Color.rgb(35, 145, 92)) {
+                clearSplitReviewPanel()
+                accepted.add(candidate)
+                reviewNext(index + 1)
+            }, LinearLayout.LayoutParams(dp(58), dp(46)).apply { leftMargin = dp(4) })
+
+            panel.addView(actionButton("خیر", Color.rgb(185, 62, 67)) {
+                clearSplitReviewPanel()
+                val remainder = SplitGeometry.remainderAfterArea(
+                    polygon,
+                    accepted.sumOf { it.area },
+                    splitAxisE,
+                    splitAxisN
+                )
+                if (remainder == null || remainder.area <= 1e-8) {
+                    status.text = "محاسبه هندسی باقی‌مانده ممکن نشد؛ نقشه بدون تغییر حفظ شد."
+                    plot.mode = PlotView.Mode.POINTS
+                    splitBoundary = null
+                    splitPointStart = null
+                    plot.setSplitPickBoundary(null)
+                } else {
+                    accepted.add(remainder)
+                    commitPieces(accepted)
+                }
+            }, LinearLayout.LayoutParams(dp(58), dp(46)).apply { leftMargin = dp(4) })
+
+            panel.addView(actionButton("لغو", Color.rgb(75, 88, 102)) {
+                clearSplitReviewPanel()
+                status.text = "تفکیک لغو شد؛ هیچ قطعه‌ای ثبت نشد."
+                plot.mode = PlotView.Mode.POINTS
+                splitBoundary = null
+                splitPointStart = null
+                plot.setSplitPickBoundary(null)
+            }, LinearLayout.LayoutParams(dp(58), dp(46)))
+
+            splitReviewPanel = panel
+            mapContainer.addView(panel, FrameLayout.LayoutParams(
+                -1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                leftMargin = dp(8)
+                rightMargin = dp(8)
+                topMargin = dp(8)
+            })
         }
         reviewNext(0)
     }
@@ -3932,6 +3993,33 @@ class PlotView(context: Context) : View(context) {
     // Native Android loupe: magnifies the actual PlotView pixels without
     // changing the CAD camera, geometry, snapping, or drawing coordinates.
     private var polylineMagnifier: Magnifier? = null
+    private var cursorAreaMagnifier: Magnifier? = null
+    private var cursorTipMagnifier: Magnifier? = null
+
+    private fun updateCursorMagnifiers(sourceX: Float, sourceY: Float) {
+        if (android.os.Build.VERSION.SDK_INT < 28) return
+        runCatching {
+            val areaLoupe = cursorAreaMagnifier ?: Magnifier.Builder(this)
+                .setSize(dpLocal(136f).toInt(), dpLocal(136f).toInt())
+                .setCornerRadius(dpLocal(68f).toFloat())
+                .setElevation(dpLocal(12f).toFloat())
+                .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(2.6f) }
+                .build().also { cursorAreaMagnifier = it }
+            val tipLoupe = cursorTipMagnifier ?: Magnifier.Builder(this)
+                .setSize(dpLocal(88f).toInt(), dpLocal(88f).toInt())
+                .setCornerRadius(dpLocal(44f).toFloat())
+                .setElevation(dpLocal(14f).toFloat())
+                .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setInitialZoom(3.0f) }
+                .build().also { cursorTipMagnifier = it }
+            val sx = sourceX.coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat())
+            val sy = sourceY.coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
+            areaLoupe.show(sx, sy)
+            val tipX = (sourceX + dpLocal(25f)).coerceIn(1f, (width - 1).coerceAtLeast(1).toFloat())
+            val tipY = (sourceY + dpLocal(17f)).coerceIn(1f, (height - 1).coerceAtLeast(1).toFloat())
+            tipLoupe.show(tipX, tipY)
+        }
+    }
+
     private fun updatePolylineMagnifier(sourceX: Float, sourceY: Float) {
         if (android.os.Build.VERSION.SDK_INT < 28 ||
             (mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK)) return
@@ -3958,7 +4046,11 @@ class PlotView(context: Context) : View(context) {
 
     private fun hidePolylineMagnifier() {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
-            runCatching { polylineMagnifier?.dismiss() }
+            runCatching {
+                polylineMagnifier?.dismiss()
+                cursorAreaMagnifier?.dismiss()
+                cursorTipMagnifier?.dismiss()
+            }
         }
     }
 
@@ -3970,11 +4062,12 @@ class PlotView(context: Context) : View(context) {
         // Resolve object snaps continuously at the visible arrow tip.
         // Keep the cursor graphic fixed to the finger offset; report the exact
         // snapped world coordinate and render the snap marker separately.
-        val snapActive = mode == Mode.POLYLINE || mode == Mode.DIMENSION
+        val snapActive = mode == Mode.CURSOR || mode == Mode.POLYLINE || mode == Mode.DIMENSION
         snapPreview = if (snapActive) findSnapVertex(cursorScreenX, cursorScreenY) else null
         if (!snapActive) snapKind = ""
         onCursorMoved?.invoke(snapPreview ?: world(cursorScreenX, cursorScreenY))
         invalidate()
+        post { if (mode == Mode.CURSOR) updateCursorMagnifiers(cursorScreenX, cursorScreenY) }
     }
     // Cursor is deliberately offset above the finger, like CAD touch drafting.
     private val cursorOffsetY get() = dpLocal(58f)
