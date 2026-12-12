@@ -7117,12 +7117,16 @@ class PlotView(context: Context) : View(context) {
             boundaryCachedSegments
         } else {
             boundaryCachedSegments.filter { candidate ->
-                candidate.owner == active.owner &&
-                    kotlin.math.abs(candidate.index - active.index) <= 1 &&
-                    (sameBoundaryNode(candidate.a, active.a) ||
-                     sameBoundaryNode(candidate.a, active.b) ||
-                     sameBoundaryNode(candidate.b, active.a) ||
-                     sameBoundaryNode(candidate.b, active.b))
+                val sharesRealEndpoint =
+                    sameBoundaryNode(candidate.a, active.a) ||
+                    sameBoundaryNode(candidate.a, active.b) ||
+                    sameBoundaryNode(candidate.b, active.a) ||
+                    sameBoundaryNode(candidate.b, active.b)
+                // Consecutive vertices of one POLYLINE, or separate LINE entities
+                // whose endpoints truly coincide, are both valid continuations.
+                sharesRealEndpoint &&
+                    (candidate.owner != active.owner ||
+                     kotlin.math.abs(candidate.index - active.index) <= 1)
             } + active
         }
         val best = candidates.distinct().mapNotNull { projectBoundarySegment(it, target) }
