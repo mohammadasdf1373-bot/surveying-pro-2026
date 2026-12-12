@@ -4359,7 +4359,7 @@ class PlotView(context: Context) : View(context) {
                 if (alignment < 0.22) continue
                 val candidateProjection = projectBoundarySegment(candidate, target) ?: continue
                 if (candidateProjection.distancePx > dpLocal(76f)) continue
-                choices.add(JunctionChoice(candidate, junction, candidateProjection, alignment, cursorDistance))
+                choices.add(JunctionChoice(candidate, junction, candidateProjection, alignment.toDouble(), cursorDistance))
             }
 
             val next = choices.maxByOrNull {
