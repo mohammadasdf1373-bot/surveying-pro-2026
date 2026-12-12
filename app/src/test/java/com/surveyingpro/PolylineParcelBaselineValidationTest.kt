@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PolylineParcelBaselineValidationTest {
-    private fun v(e: Double, n: Double) = Vertex(e,n)
+    private fun v(e: Double, n: Double) = Vertex(e,n,0.0,0xff33aaff.toInt(),"TEST")
     @Test fun zeroLengthBaselineIsRejectedWithoutChangingTheSource() {
         val parcel=listOf(v(0.0,0.0),v(20.0,0.0),v(20.0,10.0),v(0.0,10.0))
         val before=parcel.toList()
