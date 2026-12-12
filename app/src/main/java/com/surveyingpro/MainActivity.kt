@@ -4021,7 +4021,7 @@ class PlotView(context: Context) : View(context) {
         val target = screen(point)
         var best: Vertex? = null
         var bestDistance = Double.POSITIVE_INFINITY
-        lineCandidates.forEach { line ->
+        for (line in lineCandidates) {
             for (i in 0 until line.size - 1) {
                 val a = line[i]
                 val b = line[i + 1]
@@ -6654,9 +6654,9 @@ class PlotView(context: Context) : View(context) {
             Mode.BOUNDARY_PICK -> {
                 val candidate = world(x, y)
                 if (boundaryTraceClosed && pointInBoundary(candidate, boundaryTracePoints)) {
-                    val ring = boundaryTracePoints.dropLast(1).toList()
+                    val closedRing = boundaryTracePoints.toList()
                     mode = Mode.POINTS
-                    onBoundaryAreaSelected?.invoke(ring)
+                    onBoundaryAreaSelected?.invoke(closedRing)
                 } else {
                     onBoundaryTraceMessage?.invoke("نقطه‌ای داخل مرز بسته انتخاب کن.")
                 }
