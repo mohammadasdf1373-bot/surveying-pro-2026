@@ -3875,7 +3875,8 @@ class PlotView(context: Context) : View(context) {
     var onCruiseTap: ((Vertex) -> Unit)? = null
     var onSplitBoundarySelected: ((List<Vertex>) -> Unit)? = null
     var onBoundaryAreaSelected: ((List<Vertex>) -> Unit)? = null
-    var onBoundaryTraceClosed: (() -> Unit)? = null
+    var onBoundaryTraceClosed: ((String) -> Unit)? = null
+    var onBoundaryTraceCancelled: (() -> Unit)? = null
     var onBoundaryTraceMessage: ((String) -> Unit)? = null
     private val boundaryTracePoints = mutableListOf<Vertex>()
     private var boundaryTraceCursor: Vertex? = null
@@ -4286,9 +4287,48 @@ class PlotView(context: Context) : View(context) {
         boundaryTracePoints.add(ring.first())
         boundaryTraceClosed = true
         mode = Mode.BOUNDARY_PICK
-        onBoundaryTraceClosed?.invoke()
+        onBoundaryTraceClosed?.invoke(boundaryTraceStats(ring))
         invalidate()
         return true
+    }
+
+    private fun boundaryTraceStats(ring: List<Vertex>): String {
+        if (ring.size < 3) return ""
+        val area = abs(ring.indices.sumOf { i ->
+            val p = ring[i]
+            val q = ring[(i + 1) % ring.size]
+            p.e * q.n - q.e * p.n
+        }) * 0.5
+        val perimeter = ring.indices.sumOf { i ->
+            val p = ring[i]
+            val q = ring[(i + 1) % ring.size]
+            hypot(q.e - p.e, q.n - p.n)
+        }
+        val width = ring.maxOf { it.e } - ring.minOf { it.e }
+        val height = ring.maxOf { it.n } - ring.minOf { it.n }
+        return String.format(
+            Locale.US,
+            "ابعاد محدوده: %.2f × %.2f m   |   محیط: %.2f m   |   مساحت: %.2f m²",
+            width, height, perimeter, area
+        )
+    }
+
+    fun cancelBoundaryTrace() {
+        if (mode != Mode.BOUNDARY_TRACE && mode != Mode.BOUNDARY_PICK) return
+        boundaryTracePoints.clear()
+        boundaryTraceCursor = null
+        boundaryTraceClosed = false
+        boundaryActiveSegment = null
+        boundaryStartProgress = 0.0
+        boundaryActiveProgress = 0.0
+        boundaryTravelDirection = 0
+        boundaryPendingJunction = null
+        snapPreview = null
+        snapKind = ""
+        mode = Mode.POINTS
+        onBoundaryTraceCancelled?.invoke()
+        onSnapOverlayInvalidated?.invoke()
+        invalidate()
     }
 
     private fun finishBoundaryTraceIfNearStart(candidate: Vertex?): Boolean {
@@ -5791,7 +5831,7 @@ class PlotView(context: Context) : View(context) {
             }
             paint.style = Paint.Style.STROKE
             paint.color = if (boundaryTraceClosed) Color.rgb(40, 235, 155) else Color.rgb(255, 195, 45)
-            paint.strokeWidth = (0.50 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
+            paint.strokeWidth = if (boundaryTraceClosed) dpLocal(2f) else (0.50 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.strokeCap = Paint.Cap.ROUND
             paint.strokeJoin = Paint.Join.ROUND
             canvas.drawPath(path, paint)
