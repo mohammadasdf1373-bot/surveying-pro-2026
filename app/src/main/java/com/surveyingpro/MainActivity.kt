@@ -4135,8 +4135,9 @@ class PlotView(context: Context) : View(context) {
                 val movementLength = hypot(movedX, movedY)
                 if (passed >= -dpLocal(5f) && endpointDistance <= dpLocal(72f) && movementLength >= dpLocal(1f)) {
                     val nextCandidates = boundaryTraceSegmentsNear(point, endVertex)
+                    val activeAtJunction = active
                     val next = nextCandidates.asSequence()
-                        .filterNot { it.owner == active.owner && it.index == active.index }
+                        .filterNot { it.owner == activeAtJunction.owner && it.index == activeAtJunction.index }
                         .mapNotNull { candidate ->
                             val atA = sameBoundaryNode(candidate.a, endVertex)
                             val atB = sameBoundaryNode(candidate.b, endVertex)
