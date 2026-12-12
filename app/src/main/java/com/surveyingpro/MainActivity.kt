@@ -4575,7 +4575,7 @@ class PlotView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun autoBoundaryRingsAndGaps(): Pair<List<List<Vertex>>, List<Vertex>> {
+    private fun autoBoundaryRingsAndGaps(pick: Vertex): Pair<List<List<Vertex>>, List<Vertex>> {
         val rings = ArrayList<List<Vertex>>()
         data class Edge(val a: Vertex, val b: Vertex)
         val edges = ArrayList<Edge>()
@@ -4676,11 +4676,53 @@ class PlotView(context: Context) : View(context) {
             if (valid && closed && route.size >= 3) addClosedRing(route)
         }
 
-        // Nearby unmatched endpoints are diagnostic only. This distance is
-        // never used to connect or close source geometry.
-        val openEnds = adjacency.entries.asSequence()
-            .filter { it.value.size == 1 }
-            .mapNotNull { nodeVertices[it.key] }
+        // Diagnose only the connected source component nearest the user's tap.
+        // This prevents unrelated open endpoints elsewhere in the drawing from
+        // being reported as obstacles for the selected parcel.
+        val componentOf = IntArray(edges.size) { -1 }
+        val components = ArrayList<MutableList<Int>>()
+        for (seed in edges.indices) {
+            if (componentOf[seed] >= 0) continue
+            val componentId = components.size
+            val componentEdges = ArrayList<Int>()
+            val queue = ArrayDeque<Int>()
+            queue.add(seed)
+            componentOf[seed] = componentId
+            while (queue.isNotEmpty()) {
+                val edgeIndex = queue.removeFirst()
+                componentEdges.add(edgeIndex)
+                val edge = edges[edgeIndex]
+                listOf(nodeKey(edge.a), nodeKey(edge.b)).forEach { key ->
+                    adjacency[key].orEmpty().forEach { neighbor ->
+                        if (componentOf[neighbor] < 0) {
+                            componentOf[neighbor] = componentId
+                            queue.add(neighbor)
+                        }
+                    }
+                }
+            }
+            components.add(componentEdges)
+        }
+        fun pointToSegmentDistance(p: Vertex, edge: Edge): Double {
+            val dx = edge.b.e - edge.a.e
+            val dy = edge.b.n - edge.a.n
+            val length2 = dx * dx + dy * dy
+            val t = if (length2 <= 1e-18) 0.0 else
+                (((p.e - edge.a.e) * dx + (p.n - edge.a.n) * dy) / length2).coerceIn(0.0, 1.0)
+            return hypot(p.e - (edge.a.e + t * dx), p.n - (edge.a.n + t * dy))
+        }
+        val selectedComponent = components.indices.minByOrNull { id ->
+            components[id].minOfOrNull { edgeIndex ->
+                pointToSegmentDistance(pick, edges[edgeIndex])
+            } ?: Double.POSITIVE_INFINITY
+        }
+        val selectedEdgeSet = selectedComponent?.let { components[it].toHashSet() }.orEmpty()
+        val selectedNodeKeys = selectedEdgeSet.flatMap { index ->
+            listOf(nodeKey(edges[index].a), nodeKey(edges[index].b))
+        }.toSet()
+        val openEnds = selectedNodeKeys.asSequence()
+            .filter { key -> adjacency[key]?.size == 1 }
+            .mapNotNull { nodeVertices[it] }
             .toList()
         val gaps = LinkedHashMap<String, Vertex>()
         openEnds.forEachIndexed { i, a ->
@@ -4704,7 +4746,7 @@ class PlotView(context: Context) : View(context) {
 
     private fun performAutoBoundaryPick(point: Vertex) {
         clearAutoBoundaryGapMarkers()
-        val (rings, gaps) = autoBoundaryRingsAndGaps()
+        val (rings, gaps) = autoBoundaryRingsAndGaps(point)
         val selected = rings.asSequence()
             .filter { ring -> pointInBoundary(point, ring + ring.first()) }
             .minByOrNull { ring ->
