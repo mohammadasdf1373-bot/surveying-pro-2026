@@ -3949,6 +3949,9 @@ class PlotView(context: Context) : View(context) {
     private data class BoundaryTraceSegment(val a: Vertex, val b: Vertex, val owner: String, val index: Int)
     private data class BoundaryTraceProjection(val segment: BoundaryTraceSegment, val point: Vertex, val t: Double, val distancePx: Float)
     private var boundaryActiveSegment: BoundaryTraceSegment? = null
+    // Build the source rail list once when Boundary starts; never query the CAD spatial
+    // index on every finger-move frame.
+    private var boundaryCachedSegments: List<BoundaryTraceSegment> = emptyList()
     private var boundaryStartProgress = 0.0
     private var boundaryActiveProgress = 0.0
     private var boundaryTravelDirection = 0
@@ -4072,6 +4075,7 @@ class PlotView(context: Context) : View(context) {
         boundaryPendingJunction = null
         boundaryLastRawScreenX = 0f
         boundaryLastRawScreenY = 0f
+        rebuildBoundaryTraceSegmentCache()
         mode = Mode.BOUNDARY_TRACE
         invalidate()
     }
@@ -4081,7 +4085,7 @@ class PlotView(context: Context) : View(context) {
      * currently active segment endpoint. This deliberately does not search for
      * an arbitrary nearest line after tracing has started.
      */
-    private fun boundaryTraceSegmentsNear(point: Vertex, around: Vertex? = null): List<BoundaryTraceSegment> {
+    private fun rebuildBoundaryTraceSegmentCache() {
         val result = ArrayList<BoundaryTraceSegment>()
         (finishedLines + listOf(currentLine)).forEachIndexed { lineIndex, line ->
             if (line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() && isLayerVisible(it.layer) }) {
@@ -4091,42 +4095,51 @@ class PlotView(context: Context) : View(context) {
             }
         }
 
-        val scale = (baseScale * zoom).coerceAtLeast(1e-9f)
-        val radiusWorld = (dpLocal(72f) / scale).toDouble()
-        val centers = listOfNotNull(point, around).distinctBy { Pair(it.e, it.n) }
-        val seenCad = HashSet<Int>()
-        centers.forEach { center ->
-            val nearby = cadGeometry.query(WorldRect(
-                center.e - radiusWorld, center.n - radiusWorld,
-                center.e + radiusWorld, center.n + radiusWorld
-            ))
-            nearby.forEach entityLoop@ { entity ->
-                val identity = System.identityHashCode(entity)
-                if (!seenCad.add(identity)) return@entityLoop
-                if (entity.textContent != null || entity.hatchLoops.isNotEmpty() ||
-                    entity.xy.size < 4 || !isLayerVisible(entity.layer)) return@entityLoop
-                val vertices = ArrayList<Vertex>(entity.xy.size / 2 + 1)
-                var i = 0
-                while (i + 1 < entity.xy.size) {
-                    val e = entity.xy[i]
-                    val n = entity.xy[i + 1]
-                    if (!e.isFinite() || !n.isFinite()) return@entityLoop
-                    vertices.add(Vertex(e, n, 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
-                    i += 2
-                }
-                if (entity.closed && vertices.size > 2 &&
-                    hypot(vertices.first().e - vertices.last().e, vertices.first().n - vertices.last().n) > 1e-8) {
-                    vertices.add(vertices.first())
-                }
-                for (segmentIndex in 0 until vertices.size - 1) {
-                    result.add(BoundaryTraceSegment(
-                        vertices[segmentIndex], vertices[segmentIndex + 1],
-                        "CAD:$identity", segmentIndex
-                    ))
-                }
+        // One viewport query per Boundary command, not one spatial-index query per
+        // touch event. This is the main responsiveness improvement for large DXF maps.
+        val visibleA = world(0f, height.toFloat())
+        val visibleB = world(width.toFloat(), 0f)
+        val nearby = cadGeometry.query(WorldRect(
+            min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
+            max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
+        ))
+        nearby.forEach { entity ->
+            if (entity.textContent != null || entity.hatchLoops.isNotEmpty() ||
+                entity.xy.size < 4 || !isLayerVisible(entity.layer)) return@forEach
+            val vertices = ArrayList<Vertex>(entity.xy.size / 2 + 1)
+            var i = 0
+            while (i + 1 < entity.xy.size) {
+                val e = entity.xy[i]
+                val n = entity.xy[i + 1]
+                if (!e.isFinite() || !n.isFinite()) break
+                vertices.add(Vertex(e, n, 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                i += 2
+            }
+            if (entity.closed && vertices.size > 2 &&
+                hypot(vertices.first().e - vertices.last().e, vertices.first().n - vertices.last().n) > 1e-8) {
+                vertices.add(vertices.first())
+            }
+            val owner = "CAD:${System.identityHashCode(entity)}"
+            for (segmentIndex in 0 until vertices.size - 1) {
+                result.add(BoundaryTraceSegment(
+                    vertices[segmentIndex], vertices[segmentIndex + 1], owner, segmentIndex
+                ))
             }
         }
-        return result
+        boundaryCachedSegments = result
+    }
+
+    /**
+     * Reuses the cached LINE/POLYLINE rails. Initial acquisition follows the same
+     * 48dp pick aperture as Offset; at junctions only true shared endpoints qualify.
+     */
+    private fun boundaryTraceSegmentsNear(point: Vertex, around: Vertex? = null): List<BoundaryTraceSegment> {
+        if (around != null) {
+            return boundaryCachedSegments.filter {
+                sameBoundaryNode(it.a, around) || sameBoundaryNode(it.b, around)
+            }
+        }
+        return boundaryCachedSegments
     }
 
     private fun projectBoundarySegment(segment: BoundaryTraceSegment, target: PointF): BoundaryTraceProjection? {
@@ -4178,7 +4191,7 @@ class PlotView(context: Context) : View(context) {
         if (boundaryActiveSegment == null) {
             val candidates = boundaryTraceSegmentsNear(point)
             val best = candidates.mapNotNull { projectBoundarySegment(it, target) }
-                .filter { it.distancePx <= dpLocal(24f) }
+                .filter { it.distancePx <= dpLocal(48f) }
                 .minByOrNull { it.distancePx } ?: return null
             boundaryActiveSegment = best.segment
             boundaryStartProgress = best.t
@@ -6240,8 +6253,9 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(fingerX, fingerY, dpLocal(3f), paint)
         }
 
-        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END && mode != Mode.CURSOR) ||
-            snapPreview == null || snapKind.isBlank()) return
+        if ((mode != Mode.POLYLINE && mode != Mode.DIMENSION && mode != Mode.SPLIT_START &&
+                mode != Mode.SPLIT_END && mode != Mode.CURSOR && mode != Mode.BOUNDARY_TRACE &&
+                mode != Mode.BOUNDARY_PICK) || snapPreview == null || snapKind.isBlank()) return
         val p = screen(snapPreview!!)
         val r = dpLocal(5.0f)
         paint.style = Paint.Style.STROKE
@@ -6268,6 +6282,11 @@ class PlotView(context: Context) : View(context) {
                 canvas.drawCircle(p.x, p.y, r, paint)
                 canvas.drawLine(p.x-r*0.72f, p.y-r*0.72f, p.x+r*0.72f, p.y+r*0.72f, paint)
                 canvas.drawLine(p.x-r*0.72f, p.y+r*0.72f, p.x+r*0.72f, p.y-r*0.72f, paint)
+            }
+            "BOUNDARY" -> {
+                canvas.drawCircle(p.x, p.y, r * 1.35f, paint)
+                canvas.drawLine(p.x-r*1.8f, p.y, p.x+r*1.8f, p.y, paint)
+                canvas.drawLine(p.x, p.y-r*1.8f, p.x, p.y+r*1.8f, paint)
             }
             "QUAD" -> {
                 val glyph = Path().apply {
