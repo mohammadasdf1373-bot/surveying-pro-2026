@@ -4061,10 +4061,7 @@ class PlotView(context: Context) : View(context) {
             val first = boundaryTracePoints.first()
             val closeDistance = hypot(snapped.e - first.e, snapped.n - first.n)
             if (boundaryTracePoints.size >= 3 && closeDistance <= 0.15) {
-                boundaryTracePoints.add(first)
-                boundaryTraceClosed = true
-                mode = Mode.BOUNDARY_PICK
-                onBoundaryTraceClosed?.invoke()
+                closeBoundaryTraceAsPolyline()
             } else {
                 val last = boundaryTracePoints.last()
                 val distance = hypot(snapped.e - last.e, snapped.n - last.n)
@@ -4091,16 +4088,60 @@ class PlotView(context: Context) : View(context) {
         return inside
     }
 
-    private fun finishBoundaryTraceIfNearStart(candidate: Vertex?): Boolean {
-        if (mode != Mode.BOUNDARY_TRACE || candidate == null || boundaryTracePoints.size < 3) return false
-        val first = boundaryTracePoints.first()
-        if (hypot(candidate.e - first.e, candidate.n - first.n) > 0.15) return false
-        boundaryTracePoints.add(first)
+    /**
+     * Finalizes the user-traced route as a real closed CAD POLYLINE.
+     * The duplicate closing vertex is omitted from xy because CadEntity.closed
+     * carries the closure flag. Existing source entities are left untouched.
+     */
+    private fun closeBoundaryTraceAsPolyline(): Boolean {
+        if (boundaryTraceClosed || boundaryTracePoints.size < 3) return false
+        val ring = boundaryTracePoints.toList().let { points ->
+            if (points.size > 1 && hypot(points.first().e - points.last().e, points.first().n - points.last().n) <= 0.15)
+                points.dropLast(1) else points
+        }
+        if (ring.size < 3) return false
+        val area = abs(ring.indices.sumOf { i ->
+            val a = ring[i]
+            val b = ring[(i + 1) % ring.size]
+            a.e * b.n - b.e * a.n
+        }) * 0.5
+        if (!area.isFinite() || area <= 1e-8) {
+            onBoundaryTraceMessage?.invoke("مسیر بسته مساحت معتبر ندارد؛ دوباره مرز را انتخاب کن.")
+            return false
+        }
+
+        // Add a distinct CAD entity to the active geometry store. This is a new
+        // boundary object, not an edit to any imported LINE/POLYLINE.
+        val xy = DoubleArray(ring.size * 2)
+        ring.forEachIndexed { index, vertex ->
+            xy[index * 2] = vertex.e
+            xy[index * 2 + 1] = vertex.n
+        }
+        cadGeometry.add(CadEntity(
+            xy = xy,
+            closed = true,
+            layer = "BOUNDARY",
+            colorArgb = Color.rgb(40, 210, 120)
+        ))
+        invalidateCadRenderCache()
+        invalidateVisibleCadQuery()
+        scheduleLinePathBuild()
+
+        boundaryTracePoints.clear()
+        boundaryTracePoints.addAll(ring)
+        boundaryTracePoints.add(ring.first())
         boundaryTraceClosed = true
         mode = Mode.BOUNDARY_PICK
         onBoundaryTraceClosed?.invoke()
         invalidate()
         return true
+    }
+
+    private fun finishBoundaryTraceIfNearStart(candidate: Vertex?): Boolean {
+        if (mode != Mode.BOUNDARY_TRACE || candidate == null || boundaryTracePoints.size < 3) return false
+        val first = boundaryTracePoints.first()
+        if (hypot(candidate.e - first.e, candidate.n - first.n) > 0.15) return false
+        return closeBoundaryTraceAsPolyline()
     }
 
     private data class DimensionMark(val a: Vertex, val b: Vertex, val distance: Double)
