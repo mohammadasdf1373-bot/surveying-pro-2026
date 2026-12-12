@@ -481,6 +481,7 @@ class MainActivity : Activity() {
             boundaryUndoButton.visibility = View.GONE
         }
         plot.onSplitPointTap = { vertex -> onSplitPointChosen(vertex) }
+        plot.onSplitBaselineCompleted = { path -> onSmartBaselineCompleted(path) }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
                 confirmDeletePoint(point)
@@ -2659,6 +2660,7 @@ class MainActivity : Activity() {
     private var smartParcelLayoutActive = false
     private var smartParcelLayoutMethod = 0
     private var smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.DEPTH
+    private var smartParcelBaseline: List<Vertex> = emptyList()
 
     private fun startBoundarySelection() {
         smartParcelLayoutActive = false
@@ -2810,9 +2812,48 @@ class MainActivity : Activity() {
 
     private fun beginSplitAxisPick() {
         splitPointStart = null
+        if (smartParcelLayoutActive) {
+            plot.startSplitBaselineDrawing()
+            status.text = "نقطه شروع را لمس کن و بدون برداشتن انگشت، مسیر زرد مبنا را با هر تعداد شکستگی ترسیم کن؛ با رها کردن انگشت مسیر ثبت می‌شود."
+            return
+        }
         plot.setSplitPickBoundary(splitBoundary)
         plot.mode = PlotView.Mode.SPLIT_START
         status.text = "نقطه شروع جهت تفکیک را انتخاب کن."
+    }
+
+    private fun onSmartBaselineCompleted(path: List<Vertex>) {
+        if (path.size < 2) {
+            status.text = "مسیر مبنا باید حداقل دو نقطه داشته باشد."
+            plot.startSplitBaselineDrawing()
+            return
+        }
+        smartParcelBaseline = path
+        splitPointStart = path.first()
+        splitAxisE = path.last().e - path.first().e
+        splitAxisN = path.last().n - path.first().n
+        val length = path.zipWithNext().sumOf { (a,b) -> hypot(b.e-a.e,b.n-a.n) }
+        AlertDialog.Builder(this).setTitle("تأیید مسیر مبنای تفکیک")
+            .setMessage("مسیر زرد با ${path.size} رأس و طول ${String.format(Locale.US, "%.2f", length)} متر ثبت شود؟ تمام شکستگی‌های مسیر در محاسبه برش‌ها استفاده می‌شوند.")
+            .setPositiveButton("تأیید مسیر") { _, _ ->
+                if (smartParcelLayoutMethod == 0) {
+                    smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.FRONTAGE
+                    askSmartParcelWidth("عرض هر قطعه در امتداد مسیر مبنا (متر)")
+                } else if (smartParcelLayoutMethod == 1) {
+                    smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.DEPTH
+                    askSmartParcelWidth("عمق هر قطعه نسبت به مسیر مبنا (متر)")
+                } else {
+                    AlertDialog.Builder(this).setTitle("جهت مساحت هدف")
+                        .setItems(arrayOf("عرض در امتداد مسیر مبنا", "عمق نسبت به مسیر مبنا")) { _, which ->
+                            smartParcelLayoutDirection = if (which == 0) SmartParcelLayoutGeometry.Direction.FRONTAGE
+                                else SmartParcelLayoutGeometry.Direction.DEPTH
+                            askSmartParcelTargetArea()
+                        }.setNegativeButton("لغو") { _, _ -> smartParcelLayoutActive = false; plot.mode = PlotView.Mode.POINTS }.show()
+                }
+            }
+            .setNegativeButton("ترسیم مجدد") { _, _ -> plot.startSplitBaselineDrawing(); status.text = "مسیر مبنا را دوباره ترسیم کن." }
+            .setNeutralButton("لغو") { _, _ -> smartParcelLayoutActive = false; smartParcelBaseline = emptyList(); plot.mode = PlotView.Mode.POINTS }
+            .show()
     }
 
     private fun onSplitPointChosen(point: Vertex) {
@@ -2916,19 +2957,15 @@ class MainActivity : Activity() {
     private fun calculateSplit(useAzimuthArea: Boolean) {
         val polygon = splitBoundary ?: return
         val pieces = if (smartParcelLayoutActive) {
-            if (useAzimuthArea) {
-                SmartParcelLayoutGeometry.targetArea(
-                    polygon, splitTargetArea, splitMinimumWidth,
-                    splitAxisE, splitAxisN, smartParcelLayoutDirection,
-                    (splitPointStart ?: polygon.first()).e, (splitPointStart ?: polygon.first()).n
+            if (smartParcelBaseline.size >= 2) {
+                if (useAzimuthArea) PolylineParcelLayoutGeometry.targetArea(
+                    polygon, splitTargetArea, splitMinimumWidth, smartParcelBaseline,
+                    smartParcelLayoutDirection == SmartParcelLayoutGeometry.Direction.DEPTH
+                ) else PolylineParcelLayoutGeometry.fixedWidth(
+                    polygon, splitRequestedWidth, smartParcelBaseline,
+                    smartParcelLayoutDirection == SmartParcelLayoutGeometry.Direction.DEPTH
                 )
-            } else {
-                SmartParcelLayoutGeometry.fixedWidth(
-                    polygon, splitRequestedWidth,
-                    splitAxisE, splitAxisN, smartParcelLayoutDirection,
-                    (splitPointStart ?: polygon.first()).e, (splitPointStart ?: polygon.first()).n
-                )
-            }
+            } else null
         } else if (!splitManual) {
             SplitGeometry.equalArea(polygon, splitCount, splitAxisE, splitAxisN)
         } else if (useAzimuthArea) {
