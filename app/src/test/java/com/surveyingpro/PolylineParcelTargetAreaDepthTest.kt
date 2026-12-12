@@ -6,7 +6,7 @@ import org.junit.Test
 
 class PolylineParcelTargetAreaDepthTest {
     @Test fun depthTargetAreaUsesDistancePerpendicularToBaseline() {
-        fun v(e: Double,n: Double)=Vertex(e,n)
+        fun v(e: Double,n: Double)=Vertex(e,n,0.0,0xff33aaff.toInt(),"TEST")
         val parcel=listOf(v(0.0,0.0),v(20.0,0.0),v(20.0,10.0),v(0.0,10.0))
         val baseline=listOf(v(0.0,0.0),v(20.0,0.0))
         val pieces=PolylineParcelLayoutGeometry.targetArea(parcel,50.0,0.0,baseline,true)
