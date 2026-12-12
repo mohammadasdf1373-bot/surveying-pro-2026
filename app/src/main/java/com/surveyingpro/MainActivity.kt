@@ -2689,6 +2689,7 @@ class MainActivity : Activity() {
 
     private fun startSmartParcelLayout() {
         smartParcelLayoutActive = true
+        smartParcelBaseline = emptyList()
         splitBoundary = null
         splitPointStart = null
         status.text = "تفکیک هوشمند: انتخاب مرز زمین..."
@@ -3126,11 +3127,17 @@ class MainActivity : Activity() {
             panel.addView(actionButton("خیر", Color.rgb(185, 62, 67)) {
                 clearSplitReviewPanel()
                 val remainder = if (smartParcelLayoutActive) {
-                    SmartParcelLayoutGeometry.remainderAfterArea(
-                        polygon, accepted.sumOf { it.area },
-                        splitAxisE, splitAxisN, smartParcelLayoutDirection,
-                        (splitPointStart ?: polygon.first()).e, (splitPointStart ?: polygon.first()).n
-                    )
+                    val tail = pieces.drop(index)
+                    if (tail.isEmpty()) null else {
+                        val components = tail.flatMap { it.components.ifEmpty { listOf(it.vertices) } }
+                        SplitGeometry.Piece(
+                            vertices = components.first(),
+                            area = tail.sumOf { it.area },
+                            length = tail.sumOf { it.length },
+                            isRemainder = true,
+                            components = components
+                        )
+                    }
                 } else {
                     SplitGeometry.remainderAfterArea(
                         polygon, accepted.sumOf { it.area },
