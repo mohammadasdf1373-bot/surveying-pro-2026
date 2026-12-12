@@ -4180,7 +4180,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE, SPLIT_SELECT, SPLIT_START, SPLIT_END, BOUNDARY_TRACE, BOUNDARY_PICK, AUTO_BOUNDARY_PICK }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE, SPLIT_SELECT, SPLIT_START, SPLIT_END, SPLIT_BASELINE, BOUNDARY_TRACE, BOUNDARY_PICK, AUTO_BOUNDARY_PICK }
     var mode = Mode.POINTS
     var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
@@ -4238,6 +4238,9 @@ class PlotView(context: Context) : View(context) {
     private var autoBoundaryBlinkCount = 0
     private var autoBoundaryBlinkTask: Runnable? = null
     var onSplitPointTap: ((Vertex) -> Unit)? = null
+    var onSplitBaselineCompleted: ((List<Vertex>) -> Unit)? = null
+    private val splitBaselinePoints = mutableListOf<Vertex>()
+    private var splitBaselineCursor: Vertex? = null
     private var splitPickBoundary: List<Vertex>? = null
     private var splitSnapPreview: Vertex? = null
 
@@ -6892,6 +6895,47 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.STROKE
         }
 
+        // Smart parcel baseline: a continuous yellow freehand path with a start ring and direction arrow.
+        if (mode == Mode.SPLIT_BASELINE && splitBaselinePoints.isNotEmpty()) {
+            val pathPoints = splitBaselinePoints.toMutableList()
+            splitBaselineCursor?.let { cursor ->
+                val last = pathPoints.lastOrNull()
+                if (last == null || hypot(cursor.e-last.e, cursor.n-last.n) > 1e-5) pathPoints.add(cursor)
+            }
+            if (pathPoints.size >= 2) {
+                val path = Path()
+                pathPoints.forEachIndexed { index, vertex ->
+                    val p = screen(vertex)
+                    if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                }
+                paint.style = Paint.Style.STROKE
+                paint.color = Color.rgb(255, 190, 25)
+                paint.strokeWidth = dpLocal(5f)
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.pathEffect = null
+                canvas.drawPath(path, paint)
+                val a = screen(pathPoints[pathPoints.lastIndex - 1])
+                val b = screen(pathPoints.last())
+                val angle = kotlin.math.atan2((b.y-a.y).toDouble(), (b.x-a.x).toDouble())
+                val arrow = Path().apply {
+                    moveTo(b.x, b.y)
+                    lineTo((b.x - dpLocal(18f)*cos(angle-0.55)).toFloat(), (b.y - dpLocal(18f)*sin(angle-0.55)).toFloat())
+                    lineTo((b.x - dpLocal(18f)*cos(angle+0.55)).toFloat(), (b.y - dpLocal(18f)*sin(angle+0.55)).toFloat())
+                    close()
+                }
+                paint.style = Paint.Style.FILL
+                canvas.drawPath(arrow, paint)
+            }
+            val start = screen(pathPoints.first())
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(255, 190, 25)
+            canvas.drawCircle(start.x, start.y, dpLocal(11f), paint)
+            paint.color = Color.WHITE
+            canvas.drawCircle(start.x, start.y, dpLocal(4f), paint)
+            paint.style = Paint.Style.STROKE
+        }
+
         // Polyline rubber-band stays separate from the native magnifier source.
         if (mode == Mode.POLYLINE && polylinePreview != null) {
             val polylineStart = currentLine.lastOrNull()
@@ -7039,12 +7083,30 @@ class PlotView(context: Context) : View(context) {
             intersects(a, b, br, bl) || intersects(a, b, bl, tl)
     }
 
+    fun startSplitBaselineDrawing() {
+        splitBaselinePoints.clear()
+        splitBaselineCursor = null
+        multiTouchGesture = false
+        mode = Mode.SPLIT_BASELINE
+        invalidate()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleUpdatedThisEvent = false
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pointerX = event.x
+                if (mode == Mode.SPLIT_BASELINE) {
+                    pointerY = event.y
+                    multiTouchGesture = false
+                    splitBaselinePoints.clear()
+                    val picked = findSnapVertex(event.x, event.y) ?: world(event.x, event.y)
+                    splitBaselinePoints.add(picked)
+                    splitBaselineCursor = picked
+                    invalidate()
+                    return true
+                }
                 if (mode == Mode.CURSOR) {
                     updateControlledCursor(event.x, event.y)
                     return true
@@ -7117,6 +7179,10 @@ class PlotView(context: Context) : View(context) {
                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
                 longPressRunnable = null
                 multiTouchGesture = true
+                if (mode == Mode.SPLIT_BASELINE) {
+                    splitBaselinePoints.clear()
+                    splitBaselineCursor = null
+                }
                 moved = true
                 boxSelecting = false
                 // Suspend the rail cursor for the entire pinch. Keep committed
@@ -7144,6 +7210,16 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 pointerX = event.x
                 pointerY = event.y
+                if (mode == Mode.SPLIT_BASELINE && event.pointerCount == 1 && !multiTouchGesture) {
+                    val picked = findSnapVertex(event.x, event.y) ?: world(event.x, event.y)
+                    val last = splitBaselinePoints.lastOrNull()
+                    if (last == null || hypot(screen(last).x-event.x, screen(last).y-event.y) >= dpLocal(7f)) {
+                        if (last == null || hypot(picked.e-last.e, picked.n-last.n) >= 0.005) splitBaselinePoints.add(picked)
+                    }
+                    splitBaselineCursor = picked
+                    postInvalidateOnAnimation()
+                    return true
+                }
                 if (mode == Mode.CURSOR && event.pointerCount == 1) {
                     updateControlledCursor(event.x, event.y)
                     return true
@@ -7253,6 +7329,20 @@ class PlotView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_UP -> {
                 hidePolylineMagnifier()
+                if (mode == Mode.SPLIT_BASELINE && !multiTouchGesture) {
+                    val picked = findSnapVertex(event.x, event.y) ?: world(event.x, event.y)
+                    val last = splitBaselinePoints.lastOrNull()
+                    if (last == null || hypot(screen(last).x-event.x, screen(last).y-event.y) >= dpLocal(7f)) {
+                        if (last == null || hypot(picked.e-last.e, picked.n-last.n) >= 0.005) splitBaselinePoints.add(picked)
+                    }
+                    val completed = splitBaselinePoints.toList()
+                    splitBaselinePoints.clear()
+                    splitBaselineCursor = null
+                    mode = Mode.POINTS
+                    invalidate()
+                    onSplitBaselineCompleted?.invoke(completed)
+                    return true
+                }
                 if (mode == Mode.CURSOR) {
                     updateControlledCursor(event.x, event.y)
                     performClick()
