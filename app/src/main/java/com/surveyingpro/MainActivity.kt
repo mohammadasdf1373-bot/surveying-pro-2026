@@ -4029,17 +4029,33 @@ class PlotView(context: Context) : View(context) {
             line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() }
         }
         val pickRadiusWorld = (dpLocal(48f) / (baseScale * zoom).coerceAtLeast(1e-9f)).toDouble()
-        val nearbyCad = cadGeometry.query(WorldRect(
-            point.e - pickRadiusWorld, point.n - pickRadiusWorld,
-            point.e + pickRadiusWorld, point.n + pickRadiusWorld
-        ))
-        val cadCandidates = nearbyCad.asSequence()
+        val minE = point.e - pickRadiusWorld
+        val minN = point.n - pickRadiusWorld
+        val maxE = point.e + pickRadiusWorld
+        val maxN = point.n + pickRadiusWorld
+        val queryRect = WorldRect(minE, minN, maxE, maxN)
+        val nearbyCad = cadGeometry.query(queryRect)
+        // Some spatial-index implementations omit zero-width/zero-height LINE
+        // bounds. Recover only two-vertex entities intersecting this tiny pick
+        // window; the full drawing is scanned once per pick, never per MOVE.
+        val indexedIds = nearbyCad.mapTo(HashSet()) { System.identityHashCode(it) }
+        val missedLines = cadGeometry.all().asSequence().filter { entity ->
+            entity.xy.size == 4 && System.identityHashCode(entity) !in indexedIds &&
+                entity.textContent == null && entity.hatchLoops.isEmpty() && isLayerVisible(entity.layer) &&
+                entity.xy.all { it.isFinite() } &&
+                maxOf(entity.xy[0], entity.xy[2]) >= minE && minOf(entity.xy[0], entity.xy[2]) <= maxE &&
+                maxOf(entity.xy[1], entity.xy[3]) >= minN && minOf(entity.xy[1], entity.xy[3]) <= maxN
+        }.toList()
+        val cadCandidates = (nearbyCad + missedLines).asSequence()
             .filter { it.textContent == null && it.hatchLoops.isEmpty() && it.xy.size >= 4 && isLayerVisible(it.layer) }
             .map { entity ->
                 val vertices = ArrayList<Vertex>(entity.xy.size / 2)
                 var i = 0
                 while (i + 1 < entity.xy.size) {
-                    vertices.add(Vertex(entity.xy[i], entity.xy[i + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                    val e = entity.xy[i]
+                    val n = entity.xy[i + 1]
+                    if (!e.isFinite() || !n.isFinite()) break
+                    vertices.add(Vertex(e, n, 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
                     i += 2
                 }
                 vertices
@@ -4099,11 +4115,22 @@ class PlotView(context: Context) : View(context) {
         // touch event. This is the main responsiveness improvement for large DXF maps.
         val visibleA = world(0f, height.toFloat())
         val visibleB = world(width.toFloat(), 0f)
-        val nearby = cadGeometry.query(WorldRect(
-            min(visibleA.e, visibleB.e), min(visibleA.n, visibleB.n),
-            max(visibleA.e, visibleB.e), max(visibleA.n, visibleB.n)
-        ))
-        nearby.forEach { entity ->
+        val minE = min(visibleA.e, visibleB.e)
+        val minN = min(visibleA.n, visibleB.n)
+        val maxE = max(visibleA.e, visibleB.e)
+        val maxN = max(visibleA.n, visibleB.n)
+        val nearby = cadGeometry.query(WorldRect(minE, minN, maxE, maxN))
+        val indexedIds = nearby.mapTo(HashSet()) { System.identityHashCode(it) }
+        // Keep the spatial query for complex polylines, and explicitly recover
+        // simple LINE entities whose degenerate bounds may not be indexed.
+        val missedLines = cadGeometry.all().asSequence().filter { entity ->
+            entity.xy.size == 4 && System.identityHashCode(entity) !in indexedIds &&
+                entity.textContent == null && entity.hatchLoops.isEmpty() && isLayerVisible(entity.layer) &&
+                entity.xy.all { it.isFinite() } &&
+                maxOf(entity.xy[0], entity.xy[2]) >= minE && minOf(entity.xy[0], entity.xy[2]) <= maxE &&
+                maxOf(entity.xy[1], entity.xy[3]) >= minN && minOf(entity.xy[1], entity.xy[3]) <= maxN
+        }.toList()
+        (nearby + missedLines).forEach { entity ->
             if (entity.textContent != null || entity.hatchLoops.isNotEmpty() ||
                 entity.xy.size < 4 || !isLayerVisible(entity.layer)) return@forEach
             val vertices = ArrayList<Vertex>(entity.xy.size / 2 + 1)
