@@ -7857,6 +7857,7 @@ class PlotView(context: Context) : View(context) {
                 }.minByOrNull { it.second }?.first
                 point?.let { onPointTap?.invoke(it) }
             }
+            Mode.SPLIT_BASELINE -> Unit
         }
     }
 
