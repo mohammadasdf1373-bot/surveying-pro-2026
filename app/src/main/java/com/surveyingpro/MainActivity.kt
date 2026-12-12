@@ -1221,6 +1221,20 @@ class MainActivity : Activity() {
                     // compatibility entities, so lines and polylines are never duplicated.
                     try {
                         val compatibilityBatch = ArrayList<CadEntity>(128)
+                        // QCAD is the primary geometry importer, but some DXF LINE
+                        // records are not emitted by its adapter on certain drawings.
+                        // Build a millimetre-quantized endpoint index once, then add
+                        // only missing two-point entities from the streaming reader.
+                        fun lineKey(entity: CadEntity): String? {
+                            if (entity.xy.size != 4 || entity.xy.any { !it.isFinite() }) return null
+                            val ax = Math.round(entity.xy[0] * 1000.0)
+                            val ay = Math.round(entity.xy[1] * 1000.0)
+                            val bx = Math.round(entity.xy[2] * 1000.0)
+                            val by = Math.round(entity.xy[3] * 1000.0)
+                            return if (ax < bx || (ax == bx && ay <= by))
+                                "$ax,$ay|$bx,$by" else "$bx,$by|$ax,$ay"
+                        }
+                        val knownSimpleGeometry = staging.all().mapNotNull { lineKey(it) }.toHashSet()
                         fun flushCompatibilityBatch() {
                             if (compatibilityBatch.isEmpty()) return
                             staging.addAll(compatibilityBatch)
@@ -1230,10 +1244,20 @@ class MainActivity : Activity() {
                             ?: throw Exception("فایل DXF برای حفظ متن و هاشور دوباره خوانده نشد.")
                         compatibilityInput.use { stream ->
                             DxfStreamReader.read(stream, onEntity = { entity ->
-                                if (entity.hatchLoops.isNotEmpty() || entity.textContent != null) {
+                                val isAnnotation = entity.hatchLoops.isNotEmpty() || entity.textContent != null
+                                val isSimpleGeometry = !isAnnotation && !entity.closed && entity.xy.size == 4
+                                if (isAnnotation) {
                                     compatibilityBatch.add(entity)
-                                    if (compatibilityBatch.size >= 128) flushCompatibilityBatch()
+                                } else if (isSimpleGeometry) {
+                                    val key = lineKey(entity)
+                                    // This also safely accepts a 2-vertex LWPOLYLINE;
+                                    // exact/reversed duplicates already supplied by QCAD
+                                    // are ignored, while missing LINE records are restored.
+                                    if (key != null && knownSimpleGeometry.add(key)) {
+                                        compatibilityBatch.add(entity)
+                                    }
                                 }
+                                if (compatibilityBatch.size >= 128) flushCompatibilityBatch()
                             })
                         }
                         flushCompatibilityBatch()
