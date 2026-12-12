@@ -237,8 +237,7 @@ internal object PolylineParcelLayoutGeometry {
         if (!targetArea.isFinite() || targetArea<=EPS || !minimumWidth.isFinite() || minimumWidth<0.0) return null
         val (f,path)=frame(polygon,baseline) ?: return null
         if (depth) {
-            val avgWidth=f.polygon.area/pathLength(path).coerceAtLeast(EPS)
-            val width=targetArea/avgWidth
+            val width=targetArea/pathLength(path).coerceAtLeast(EPS)
             if (minimumWidth>0.0 && width<minimumWidth) return null
             return depthFixed(f,path,width)
         }
