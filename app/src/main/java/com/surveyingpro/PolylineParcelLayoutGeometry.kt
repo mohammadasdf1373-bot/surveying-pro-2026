@@ -200,7 +200,7 @@ internal object PolylineParcelLayoutGeometry {
         val totalSpan=max(f.maxX-f.minX,f.maxY-f.minY)*2.0+1.0
         val pieces=ArrayList<SplitGeometry.Piece>()
         var d=0.0
-        var covered: Geometry=factory.createGeometryCollection()
+        var covered: Geometry=factory.createGeometryCollection(emptyArray())
         var guard=0
         while (d < totalSpan-EPS && guard++ < 500) {
             val band=depthBand(f,path,d,d+width,sign) ?: return null
