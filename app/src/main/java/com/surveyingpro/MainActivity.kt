@@ -7095,6 +7095,7 @@ class PlotView(context: Context) : View(context) {
         splitBaselineCursor = null
         multiTouchGesture = false
         mode = Mode.SPLIT_BASELINE
+        onSnapOverlayInvalidated?.invoke()
         invalidate()
     }
 
@@ -7111,6 +7112,7 @@ class PlotView(context: Context) : View(context) {
                     val picked = findSnapVertex(event.x, event.y) ?: world(event.x, event.y)
                     splitBaselinePoints.add(picked)
                     splitBaselineCursor = picked
+                    onSnapOverlayInvalidated?.invoke()
                     invalidate()
                     return true
                 }
@@ -7224,6 +7226,7 @@ class PlotView(context: Context) : View(context) {
                         if (last == null || hypot(picked.e-last.e, picked.n-last.n) >= 0.005) splitBaselinePoints.add(picked)
                     }
                     splitBaselineCursor = picked
+                    onSnapOverlayInvalidated?.invoke()
                     postInvalidateOnAnimation()
                     return true
                 }
@@ -7346,6 +7349,7 @@ class PlotView(context: Context) : View(context) {
                     splitBaselinePoints.clear()
                     splitBaselineCursor = null
                     mode = Mode.POINTS
+                    onSnapOverlayInvalidated?.invoke()
                     invalidate()
                     onSplitBaselineCompleted?.invoke(completed)
                     return true
