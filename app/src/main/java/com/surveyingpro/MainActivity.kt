@@ -3957,6 +3957,7 @@ class PlotView(context: Context) : View(context) {
     private var boundaryLastRawScreenX = 0f
     private var boundaryLastRawScreenY = 0f
     private var boundaryTraceClosed = false
+    private var boundaryCreatedEntity: CadEntity? = null
     private var boundaryCursorScreenX = 0f
     private var boundaryCursorScreenY = 0f
     var onSplitPointTap: ((Vertex) -> Unit)? = null
@@ -4064,6 +4065,7 @@ class PlotView(context: Context) : View(context) {
         boundaryTracePoints.clear()
         boundaryTraceCursor = null
         boundaryTraceClosed = false
+        boundaryCreatedEntity = null
         boundaryActiveSegment = null
         boundaryStartProgress = 0.0
         boundaryActiveProgress = 0.0
@@ -4343,12 +4345,14 @@ class PlotView(context: Context) : View(context) {
             xy[index * 2] = vertex.e
             xy[index * 2 + 1] = vertex.n
         }
-        cadGeometry.add(CadEntity(
+        val boundaryEntity = CadEntity(
             xy = xy,
             closed = true,
             layer = "BOUNDARY",
             colorArgb = Color.rgb(40, 210, 120)
-        ))
+        )
+        boundaryCreatedEntity = boundaryEntity
+        cadGeometry.add(boundaryEntity)
         invalidateCadRenderCache()
         invalidateVisibleCadQuery()
         scheduleLinePathBuild()
@@ -4386,6 +4390,13 @@ class PlotView(context: Context) : View(context) {
 
     fun cancelBoundaryTrace() {
         if (mode != Mode.BOUNDARY_TRACE && mode != Mode.BOUNDARY_PICK) return
+        boundaryCreatedEntity?.let { created ->
+            val indices = cadGeometry.all().mapIndexedNotNull { index, entity ->
+                if (entity === created) index else null
+            }.toSet()
+            removeCadEntitiesAt(indices)
+        }
+        boundaryCreatedEntity = null
         boundaryTracePoints.clear()
         boundaryTraceCursor = null
         boundaryTraceClosed = false
@@ -6961,6 +6972,8 @@ class PlotView(context: Context) : View(context) {
                 val candidate = world(x, y)
                 if (boundaryTraceClosed && pointInBoundary(candidate, boundaryTracePoints)) {
                     val closedRing = boundaryTracePoints.toList()
+                    // Interior tap accepts the generated boundary polyline.
+                    boundaryCreatedEntity = null
                     mode = Mode.POINTS
                     onBoundaryAreaSelected?.invoke(closedRing)
                 } else {
