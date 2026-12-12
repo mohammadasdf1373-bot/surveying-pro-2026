@@ -482,6 +482,7 @@ class MainActivity : Activity() {
         }
         plot.onSplitPointTap = { vertex -> onSplitPointChosen(vertex) }
         plot.onSplitBaselineCompleted = { path -> onSmartBaselineCompleted(path) }
+        plot.onSplitBaselineMessage = { message -> status.text = message }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
                 confirmDeletePoint(point)
