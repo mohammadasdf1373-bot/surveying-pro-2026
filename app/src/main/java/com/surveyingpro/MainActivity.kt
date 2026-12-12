@@ -2536,8 +2536,21 @@ class MainActivity : Activity() {
     private var cruiseRoute: List<Vertex>? = null
 
     private fun updateCruisePreview(cursor: Vertex) {
-        if (plot.mode == PlotView.Mode.CRUISE_TRACE_START) {
-            plot.setCruiseOverlay(cursor, emptyList())
+        // Offset cursor is rail-snapped during movement, not only after the tap.
+        // This is shared by the optional Offset picker and the route-start picker.
+        if (plot.mode == PlotView.Mode.CRUISE_PICK ||
+            plot.mode == PlotView.Mode.CRUISE_TRACE_START) {
+            val candidate = plot.nearestCruiseLineAt(cursor)
+            val snapped = candidate?.let { source ->
+                CruiseOffsetGeometry.project(
+                    CruiseOffsetGeometry.Point(cursor.e, cursor.n),
+                    source.map { CruiseOffsetGeometry.Point(it.e, it.n) }
+                )?.point?.let { p ->
+                    val template = source.first()
+                    Vertex(p.x, p.y, template.h, template.color, template.layer)
+                }
+            }
+            plot.setCruiseOverlay(snapped ?: cursor, emptyList())
             return
         }
         if (plot.mode == PlotView.Mode.CRUISE_TRACE_END) {
@@ -2552,7 +2565,6 @@ class MainActivity : Activity() {
             )
             val template = source.first()
             val preview = route.map { Vertex(it.x, it.y, template.h, template.color, template.layer) }
-            // Live travelled length follows every intermediate source vertex.
             val travelled = route.zipWithNext().sumOf { (a, b) -> hypot(b.x - a.x, b.y - a.y) }
             plot.setCruiseOverlay(
                 Vertex(start.point.x, start.point.y, template.h, template.color, template.layer),
@@ -6503,8 +6515,9 @@ class PlotView(context: Context) : View(context) {
                     updateControlledCursor(event.x, event.y)
                     return true
                 }
-                if ((mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END) && event.pointerCount == 1) {
-                    onCruiseMove?.invoke(world(event.x, cruiseCursorY(event.y)))
+                if ((mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_TRACE_START ||
+                    mode == Mode.CRUISE_TRACE_END) && event.pointerCount == 1) {
+                    onCruiseMove?.invoke(world(cursorX(event.x), cruiseCursorY(event.y)))
                     postInvalidateOnAnimation()
                 }
                 if ((mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) && event.pointerCount == 1) {
