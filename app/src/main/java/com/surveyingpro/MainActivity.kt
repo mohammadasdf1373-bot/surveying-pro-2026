@@ -2919,12 +2919,14 @@ class MainActivity : Activity() {
             if (useAzimuthArea) {
                 SmartParcelLayoutGeometry.targetArea(
                     polygon, splitTargetArea, splitMinimumWidth,
-                    splitAxisE, splitAxisN, smartParcelLayoutDirection
+                    splitAxisE, splitAxisN, smartParcelLayoutDirection,
+                    (splitPointStart ?: polygon.first()).e, (splitPointStart ?: polygon.first()).n
                 )
             } else {
                 SmartParcelLayoutGeometry.fixedWidth(
                     polygon, splitRequestedWidth,
-                    splitAxisE, splitAxisN, smartParcelLayoutDirection
+                    splitAxisE, splitAxisN, smartParcelLayoutDirection,
+                    (splitPointStart ?: polygon.first()).e, (splitPointStart ?: polygon.first()).n
                 )
             }
         } else if (!splitManual) {
@@ -3089,7 +3091,8 @@ class MainActivity : Activity() {
                 val remainder = if (smartParcelLayoutActive) {
                     SmartParcelLayoutGeometry.remainderAfterArea(
                         polygon, accepted.sumOf { it.area },
-                        splitAxisE, splitAxisN, smartParcelLayoutDirection
+                        splitAxisE, splitAxisN, smartParcelLayoutDirection,
+                        (splitPointStart ?: polygon.first()).e, (splitPointStart ?: polygon.first()).n
                     )
                 } else {
                     SplitGeometry.remainderAfterArea(
