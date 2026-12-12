@@ -338,7 +338,8 @@ class MainActivity : Activity() {
         ))
         category("تفکیک", Color.rgb(24, 132, 92), listOf(
             "تفکیک زمین" to { startSplitCommand() },
-            "انتخاب باندری" to { startBoundarySelection() }
+            "انتخاب باندری" to { startBoundarySelection() },
+            "باندری اتوماتیک" to { startAutoBoundary() }
         ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "انتخاب گروه با کادر" to {
@@ -471,6 +472,13 @@ class MainActivity : Activity() {
             status.text = "عملیات انتخاب باندری لغو شد؛ نقشه اصلی بدون تغییر ماند."
         }
         plot.onBoundaryTraceMessage = { message -> status.text = message }
+        plot.onAutoBoundaryResult = { message ->
+            status.text = message
+            boundaryInfoPanel.text = message
+            boundaryInfoPanel.visibility = View.VISIBLE
+            boundaryCancelButton.visibility = View.GONE
+            boundaryUndoButton.visibility = View.GONE
+        }
         plot.onSplitPointTap = { vertex -> onSplitPointChosen(vertex) }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
@@ -2660,6 +2668,17 @@ class MainActivity : Activity() {
         status.text = "اسنپ باندری به‌صورت خودکار فعال است؛ نقطه شروع را روی LINE یا POLYLINE انتخاب کن."
     }
 
+    private fun startAutoBoundary() {
+        splitBoundary = null
+        splitPointStart = null
+        boundaryCancelButton.visibility = View.GONE
+        boundaryUndoButton.visibility = View.GONE
+        boundaryInfoPanel.text = "باندری اتوماتیک: داخل محدوده لمس کن"
+        boundaryInfoPanel.visibility = View.VISIBLE
+        plot.startAutoBoundaryPick()
+        status.text = "داخل یک محدوده بسته لمس کن تا مرز واقعی آن به‌صورت پلی‌لاین مستقل ساخته شود."
+    }
+
     private fun startSplitCommand() {
         splitBoundary = null
         splitPointStart = null
@@ -3986,7 +4005,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE, SPLIT_SELECT, SPLIT_START, SPLIT_END, BOUNDARY_TRACE, BOUNDARY_PICK }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE, SPLIT_SELECT, SPLIT_START, SPLIT_END, BOUNDARY_TRACE, BOUNDARY_PICK, AUTO_BOUNDARY_PICK }
     var mode = Mode.POINTS
     var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
@@ -4020,6 +4039,7 @@ class PlotView(context: Context) : View(context) {
     var onBoundaryTraceClosed: ((String) -> Unit)? = null
     var onBoundaryTraceCancelled: (() -> Unit)? = null
     var onBoundaryTraceMessage: ((String) -> Unit)? = null
+    var onAutoBoundaryResult: ((String) -> Unit)? = null
     private val boundaryTracePoints = mutableListOf<Vertex>()
     private var boundaryTraceCursor: Vertex? = null
     private data class BoundaryTraceSegment(val a: Vertex, val b: Vertex, val owner: String, val index: Int)
@@ -4038,6 +4058,10 @@ class PlotView(context: Context) : View(context) {
     private var boundaryCreatedEntity: CadEntity? = null
     private var boundaryCursorScreenX = 0f
     private var boundaryCursorScreenY = 0f
+    private var autoBoundaryGapMarkers: List<Vertex> = emptyList()
+    private var autoBoundaryBlinkVisible = false
+    private var autoBoundaryBlinkCount = 0
+    private var autoBoundaryBlinkTask: Runnable? = null
     var onSplitPointTap: ((Vertex) -> Unit)? = null
     private var splitPickBoundary: List<Vertex>? = null
     private var splitSnapPreview: Vertex? = null
@@ -4501,6 +4525,222 @@ class PlotView(context: Context) : View(context) {
                 if (hypot(snapped.e - last.e, snapped.n - last.n) >= 0.005) boundaryTracePoints.add(snapped)
             }
         }
+        invalidate()
+    }
+
+
+    private fun clearAutoBoundaryGapMarkers() {
+        autoBoundaryBlinkTask?.let { removeCallbacks(it) }
+        autoBoundaryBlinkTask = null
+        autoBoundaryGapMarkers = emptyList()
+        autoBoundaryBlinkVisible = false
+        autoBoundaryBlinkCount = 0
+        invalidate()
+    }
+
+    private fun showAutoBoundaryGapMarkers(markers: List<Vertex>) {
+        clearAutoBoundaryGapMarkers()
+        if (markers.isEmpty()) return
+        autoBoundaryGapMarkers = markers.distinctBy {
+            (it.e * 1000.0).roundToLong().toString() + ":" +
+                (it.n * 1000.0).roundToLong().toString()
+        }
+        autoBoundaryBlinkVisible = true
+        val task = object : Runnable {
+            override fun run() {
+                if (autoBoundaryBlinkCount >= 10) {
+                    clearAutoBoundaryGapMarkers()
+                    return
+                }
+                autoBoundaryBlinkVisible = !autoBoundaryBlinkVisible
+                autoBoundaryBlinkCount++
+                invalidate()
+                postDelayed(this, 300L)
+            }
+        }
+        autoBoundaryBlinkTask = task
+        invalidate()
+        postDelayed(task, 300L)
+    }
+
+    fun startAutoBoundaryPick() {
+        clearAutoBoundaryGapMarkers()
+        boundaryTracePoints.clear()
+        boundaryTraceCursor = null
+        boundaryTraceClosed = false
+        boundaryCreatedEntity = null
+        mode = Mode.AUTO_BOUNDARY_PICK
+        snapPreview = null
+        snapKind = ""
+        invalidate()
+    }
+
+    private fun autoBoundaryRingsAndGaps(): Pair<List<List<Vertex>>, List<Vertex>> {
+        val rings = ArrayList<List<Vertex>>()
+        data class Edge(val a: Vertex, val b: Vertex)
+        val edges = ArrayList<Edge>()
+
+        fun nodeKey(v: Vertex): String =
+            (v.e * 1000.0).roundToLong().toString() + ":" +
+                (v.n * 1000.0).roundToLong().toString()
+
+        fun addOpenLine(line: List<Vertex>) {
+            if (line.size < 2) return
+            for (i in 0 until line.lastIndex) {
+                val a = line[i]
+                val b = line[i + 1]
+                if (a.e.isFinite() && a.n.isFinite() && b.e.isFinite() && b.n.isFinite() &&
+                    hypot(a.e - b.e, a.n - b.n) > 1e-8) edges.add(Edge(a, b))
+            }
+        }
+
+        fun addClosedRing(raw: List<Vertex>) {
+            val ring = raw.toMutableList()
+            if (ring.size > 1 && sameBoundaryNode(ring.first(), ring.last())) ring.removeAt(ring.lastIndex)
+            if (ring.size >= 3) rings.add(ring)
+        }
+
+        finishedLines.forEach { line ->
+            if (line.size >= 4 && sameBoundaryNode(line.first(), line.last())) addClosedRing(line)
+            else addOpenLine(line)
+        }
+        if (currentLine.size >= 2) addOpenLine(currentLine)
+
+        cadGeometry.all().forEach { entity ->
+            if (entity.textContent != null || entity.hatchLoops.isNotEmpty() ||
+                entity.xy.size < 4 || !isLayerVisible(entity.layer)) return@forEach
+            val vertices = ArrayList<Vertex>(entity.xy.size / 2)
+            var i = 0
+            while (i + 1 < entity.xy.size) {
+                val e = entity.xy[i]
+                val n = entity.xy[i + 1]
+                if (!e.isFinite() || !n.isFinite()) break
+                vertices.add(Vertex(e, n, 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                i += 2
+            }
+            if (vertices.size < 2) return@forEach
+            if (entity.closed) addClosedRing(vertices) else addOpenLine(vertices)
+        }
+
+        val adjacency = HashMap<String, MutableList<Int>>()
+        val nodeVertices = HashMap<String, Vertex>()
+        edges.forEachIndexed { index, edge ->
+            val ka = nodeKey(edge.a)
+            val kb = nodeKey(edge.b)
+            adjacency.getOrPut(ka) { ArrayList() }.add(index)
+            adjacency.getOrPut(kb) { ArrayList() }.add(index)
+            nodeVertices.putIfAbsent(ka, edge.a)
+            nodeVertices.putIfAbsent(kb, edge.b)
+        }
+
+        // Accept connected source linework only when every node in its loop
+        // has exactly two incident segments. No endpoint gap is ever bridged.
+        val used = BooleanArray(edges.size)
+        for (startEdge in edges.indices) {
+            if (used[startEdge]) continue
+            val first = edges[startEdge].a
+            val firstKey = nodeKey(first)
+            var current = edges[startEdge].b
+            var previousEdge = startEdge
+            val route = ArrayList<Vertex>()
+            route.add(first)
+            route.add(current)
+            used[startEdge] = true
+            var closed = false
+            var valid = true
+            var steps = 0
+            while (steps++ <= edges.size) {
+                val key = nodeKey(current)
+                if (key == firstKey) {
+                    closed = true
+                    route.removeAt(route.lastIndex)
+                    break
+                }
+                val incident = adjacency[key]
+                if (incident == null || incident.size != 2) {
+                    valid = false
+                    break
+                }
+                val nextEdge = incident.firstOrNull { it != previousEdge }
+                if (nextEdge == null || (used[nextEdge] && nextEdge != startEdge)) {
+                    valid = false
+                    break
+                }
+                used[nextEdge] = true
+                val edge = edges[nextEdge]
+                val next = if (nodeKey(edge.a) == key) edge.b else edge.a
+                previousEdge = nextEdge
+                current = next
+                if (nodeKey(current) != firstKey) route.add(current)
+            }
+            if (valid && closed && route.size >= 3) addClosedRing(route)
+        }
+
+        // Nearby unmatched endpoints are diagnostic only. This distance is
+        // never used to connect or close source geometry.
+        val openEnds = adjacency.entries.asSequence()
+            .filter { it.value.size == 1 }
+            .mapNotNull { nodeVertices[it.key] }
+            .toList()
+        val gaps = LinkedHashMap<String, Vertex>()
+        openEnds.forEachIndexed { i, a ->
+            var nearest: Vertex? = null
+            var nearestDistance = Double.POSITIVE_INFINITY
+            openEnds.forEachIndexed { j, b ->
+                if (j == i) return@forEachIndexed
+                val distance = hypot(a.e - b.e, a.n - b.n)
+                if (distance > 0.001 && distance <= 2.0 && distance < nearestDistance) {
+                    nearest = b
+                    nearestDistance = distance
+                }
+            }
+            nearest?.let { b ->
+                gaps[nodeKey(a)] = a
+                gaps[nodeKey(b)] = b
+            }
+        }
+        return rings to gaps.values.toList()
+    }
+
+    private fun performAutoBoundaryPick(point: Vertex) {
+        clearAutoBoundaryGapMarkers()
+        val (rings, gaps) = autoBoundaryRingsAndGaps()
+        val selected = rings.asSequence()
+            .filter { ring -> pointInBoundary(point, ring + ring.first()) }
+            .minByOrNull { ring ->
+                abs(ring.indices.sumOf { i ->
+                    val a = ring[i]
+                    val b = ring[(i + 1) % ring.size]
+                    a.e * b.n - b.e * a.n
+                }) * 0.5
+            }
+        if (selected == null) {
+            if (gaps.isNotEmpty()) showAutoBoundaryGapMarkers(gaps)
+            onAutoBoundaryResult?.invoke(
+                if (gaps.isNotEmpty()) "محدوده بسته پیدا نشد؛ دایره‌های قرمز محل سرخط‌های متصل‌نشده را نشان می‌دهند."
+                else "در نقطه انتخاب‌شده مرز بسته‌ای پیدا نشد؛ خطوط منبع بدون تغییر باقی ماندند."
+            )
+            return
+        }
+
+        val xy = DoubleArray(selected.size * 2)
+        selected.forEachIndexed { index, vertex ->
+            xy[index * 2] = vertex.e
+            xy[index * 2 + 1] = vertex.n
+        }
+        val created = CadEntity(
+            xy = xy,
+            closed = true,
+            layer = "BOUNDARY",
+            colorArgb = Color.rgb(40, 210, 120)
+        )
+        boundaryCreatedEntity = null
+        cadGeometry.add(created)
+        invalidateCadRenderCache()
+        invalidateVisibleCadQuery()
+        scheduleLinePathBuild()
+        mode = Mode.POINTS
+        onAutoBoundaryResult?.invoke("باندری اتوماتیک ساخته شد؛ " + boundaryTraceStats(selected))
         invalidate()
     }
 
@@ -6107,6 +6347,20 @@ class PlotView(context: Context) : View(context) {
         // Polyline preview and snap graphics are rendered by the transparent
         // sibling overlay, never into PlotView pixels sampled by Android Magnifier.
 
+        // Auto Boundary gap markers are screen-only diagnostics. Radius is 0.30 m
+        // in drawing units and scales with the current map zoom.
+        if (autoBoundaryBlinkVisible) {
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(255, 45, 55)
+            paint.strokeWidth = dpLocal(2.4f)
+            autoBoundaryGapMarkers.forEach { marker ->
+                val p = screen(marker)
+                val radius = (0.30 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
+                canvas.drawCircle(p.x, p.y, radius, paint)
+                canvas.drawCircle(p.x, p.y, dpLocal(3f), paint)
+            }
+        }
+
         // Boundary trace is a temporary visual guide only; source geometry is untouched.
         if (boundaryTracePoints.isNotEmpty()) {
             val path = Path()
@@ -6602,7 +6856,8 @@ class PlotView(context: Context) : View(context) {
                 if (mode != Mode.CURSOR && mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK &&
                     mode != Mode.CRUISE_PICK && mode != Mode.CRUISE_TRACE_START && mode != Mode.CRUISE_TRACE_END &&
                     mode != Mode.CRUISE_SIDE && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END &&
-                    mode != Mode.BOUNDARY_TRACE && mode != Mode.BOUNDARY_PICK) {
+                    mode != Mode.BOUNDARY_TRACE && mode != Mode.BOUNDARY_PICK &&
+                    mode != Mode.AUTO_BOUNDARY_PICK) {
                     val startX = event.x
                     val startY = event.y
                     val startMode = mode
@@ -7183,6 +7438,7 @@ class PlotView(context: Context) : View(context) {
             }
             Mode.CRUISE_PICK, Mode.CRUISE_TRACE_START, Mode.CRUISE_TRACE_END, Mode.CRUISE_SIDE ->
                 onCruiseTap?.invoke(world(x, y))
+            Mode.AUTO_BOUNDARY_PICK -> performAutoBoundaryPick(world(x, y))
             Mode.BOUNDARY_TRACE -> {
                 val candidate = boundaryTraceCursor ?: nearestBoundaryPoint(world(x, y))
                 if (boundaryTracePoints.isEmpty()) {
