@@ -3879,6 +3879,14 @@ class PlotView(context: Context) : View(context) {
     var onBoundaryTraceMessage: ((String) -> Unit)? = null
     private val boundaryTracePoints = mutableListOf<Vertex>()
     private var boundaryTraceCursor: Vertex? = null
+    private data class BoundaryTraceSegment(val a: Vertex, val b: Vertex, val owner: String, val index: Int)
+    private data class BoundaryTraceProjection(val segment: BoundaryTraceSegment, val point: Vertex, val t: Double, val distancePx: Float)
+    private var boundaryActiveSegment: BoundaryTraceSegment? = null
+    private var boundaryStartProgress = 0.0
+    private var boundaryTravelDirection = 0
+    private var boundaryPendingJunction: Vertex? = null
+    private var boundaryLastRawScreenX = 0f
+    private var boundaryLastRawScreenY = 0f
     private var boundaryTraceClosed = false
     private var boundaryCursorScreenX = 0f
     private var boundaryCursorScreenY = 0f
@@ -3987,87 +3995,200 @@ class PlotView(context: Context) : View(context) {
         boundaryTracePoints.clear()
         boundaryTraceCursor = null
         boundaryTraceClosed = false
+        boundaryActiveSegment = null
+        boundaryStartProgress = 0.0
+        boundaryTravelDirection = 0
+        boundaryPendingJunction = null
+        boundaryLastRawScreenX = 0f
+        boundaryLastRawScreenY = 0f
         mode = Mode.BOUNDARY_TRACE
         invalidate()
     }
 
-    private fun nearestBoundaryPoint(point: Vertex): Vertex? {
-        val lineCandidates = ArrayList<List<Vertex>>()
-        lineCandidates.addAll((finishedLines + listOf(currentLine)).filter { line ->
-            line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() && isLayerVisible(it.layer) }
-        })
-        val pickRadiusWorld = (dpLocal(48f) / (baseScale * zoom).coerceAtLeast(1e-9f)).toDouble()
-        val nearbyCad = cadGeometry.query(WorldRect(
-            point.e - pickRadiusWorld, point.n - pickRadiusWorld,
-            point.e + pickRadiusWorld, point.n + pickRadiusWorld
-        ))
-        nearbyCad.asSequence()
-            .filter { it.textContent == null && it.hatchLoops.isEmpty() && it.xy.size >= 4 && isLayerVisible(it.layer) }
-            .forEach { entity ->
-                val vertices = ArrayList<Vertex>(entity.xy.size / 2 + 1)
-                var i = 0
-                while (i + 1 < entity.xy.size) {
-                    vertices.add(Vertex(entity.xy[i], entity.xy[i + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
-                    i += 2
-                }
-                if (vertices.size >= 2) {
-                    if (entity.closed && hypot(vertices.first().e - vertices.last().e, vertices.first().n - vertices.last().n) > 1e-8) {
-                        vertices.add(vertices.first())
-                    }
-                    lineCandidates.add(vertices)
-                }
-            }
-
-        val target = screen(point)
-        var best: Vertex? = null
-        var bestDistance = Double.POSITIVE_INFINITY
-        for (line in lineCandidates) {
-            for (i in 0 until line.size - 1) {
-                val a = line[i]
-                val b = line[i + 1]
-                val sa = screen(a)
-                val sb = screen(b)
-                val dx = sb.x - sa.x
-                val dy = sb.y - sa.y
-                val length2 = dx * dx + dy * dy
-                if (length2 <= 1e-8f) continue
-                val t = (((target.x - sa.x) * dx + (target.y - sa.y) * dy) / length2).coerceIn(0f, 1f)
-                val px = sa.x + t * dx
-                val py = sa.y + t * dy
-                val distance = hypot((target.x - px).toDouble(), (target.y - py).toDouble())
-                if (distance < bestDistance) {
-                    bestDistance = distance
-                    val td = t.toDouble()
-                    best = Vertex(
-                        a.e + (b.e - a.e) * td,
-                        a.n + (b.n - a.n) * td,
-                        a.h + (b.h - a.h) * td,
-                        a.color,
-                        a.layer
-                    )
+    /**
+     * Collect only real source LINE/POLYLINE segments near the cursor or the
+     * currently active segment endpoint. This deliberately does not search for
+     * an arbitrary nearest line after tracing has started.
+     */
+    private fun boundaryTraceSegmentsNear(point: Vertex, around: Vertex? = null): List<BoundaryTraceSegment> {
+        val result = ArrayList<BoundaryTraceSegment>()
+        (finishedLines + listOf(currentLine)).forEachIndexed { lineIndex, line ->
+            if (line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() && isLayerVisible(it.layer) }) {
+                for (i in 0 until line.size - 1) {
+                    result.add(BoundaryTraceSegment(line[i], line[i + 1], "SURVEY:$lineIndex", i))
                 }
             }
         }
-        return best?.takeIf { bestDistance <= dpLocal(48f).toDouble() }
+
+        val scale = (baseScale * zoom).coerceAtLeast(1e-9f)
+        val radiusWorld = (dpLocal(72f) / scale).toDouble()
+        val centers = listOfNotNull(point, around).distinctBy { Pair(it.e, it.n) }
+        val seenCad = HashSet<Int>()
+        centers.forEach { center ->
+            val nearby = cadGeometry.query(WorldRect(
+                center.e - radiusWorld, center.n - radiusWorld,
+                center.e + radiusWorld, center.n + radiusWorld
+            ))
+            nearby.forEach entityLoop@ { entity ->
+                val identity = System.identityHashCode(entity)
+                if (!seenCad.add(identity)) return@entityLoop
+                if (entity.textContent != null || entity.hatchLoops.isNotEmpty() ||
+                    entity.xy.size < 4 || !isLayerVisible(entity.layer)) return@entityLoop
+                val vertices = ArrayList<Vertex>(entity.xy.size / 2 + 1)
+                var i = 0
+                while (i + 1 < entity.xy.size) {
+                    val e = entity.xy[i]
+                    val n = entity.xy[i + 1]
+                    if (!e.isFinite() || !n.isFinite()) return@entityLoop
+                    vertices.add(Vertex(e, n, 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                    i += 2
+                }
+                if (entity.closed && vertices.size > 2 &&
+                    hypot(vertices.first().e - vertices.last().e, vertices.first().n - vertices.last().n) > 1e-8) {
+                    vertices.add(vertices.first())
+                }
+                for (segmentIndex in 0 until vertices.size - 1) {
+                    result.add(BoundaryTraceSegment(
+                        vertices[segmentIndex], vertices[segmentIndex + 1],
+                        "CAD:$identity", segmentIndex
+                    ))
+                }
+            }
+        }
+        return result
+    }
+
+    private fun projectBoundarySegment(segment: BoundaryTraceSegment, target: PointF): BoundaryTraceProjection? {
+        val sa = screen(segment.a)
+        val sb = screen(segment.b)
+        val dx = sb.x - sa.x
+        val dy = sb.y - sa.y
+        val length2 = dx * dx + dy * dy
+        if (length2 <= 1e-8f) return null
+        val t = (((target.x - sa.x) * dx + (target.y - sa.y) * dy) / length2).coerceIn(0f, 1f)
+        val px = sa.x + t * dx
+        val py = sa.y + t * dy
+        val td = t.toDouble()
+        return BoundaryTraceProjection(
+            segment,
+            Vertex(
+                segment.a.e + (segment.b.e - segment.a.e) * td,
+                segment.a.n + (segment.b.n - segment.a.n) * td,
+                segment.a.h + (segment.b.h - segment.a.h) * td,
+                segment.a.color,
+                segment.a.layer
+            ),
+            td,
+            hypot(target.x - px, target.y - py)
+        )
+    }
+
+    private fun sameBoundaryNode(a: Vertex, b: Vertex): Boolean {
+        val scale = (baseScale * zoom).coerceAtLeast(1e-9f)
+        val tolerance = max(0.01, (dpLocal(4f) / scale).toDouble())
+        return hypot(a.e - b.e, a.n - b.n) <= tolerance
+    }
+
+    /**
+     * Acquire any source segment only for the first point. After that, remain on
+     * the active segment and advance solely to segments sharing its forward node.
+     * If no connected continuation is found, the cursor is clamped to the line.
+     */
+    private fun nearestBoundaryPoint(point: Vertex, allowAdvance: Boolean = false): Vertex? {
+        val target = screen(point)
+        var active = boundaryActiveSegment
+        if (active == null) {
+            val firstCandidates = boundaryTraceSegmentsNear(point)
+            val best = firstCandidates.mapNotNull { projectBoundarySegment(it, target) }
+                .filter { it.distancePx <= dpLocal(48f) }
+                .minByOrNull { it.distancePx }
+                ?: return null
+            boundaryActiveSegment = best.segment
+            boundaryStartProgress = best.t
+            boundaryTravelDirection = 0
+            boundaryPendingJunction = null
+            boundaryLastRawScreenX = target.x
+            boundaryLastRawScreenY = target.y
+            return best.point
+        }
+
+        var projection = projectBoundarySegment(active, target) ?: return boundaryTracePoints.lastOrNull()
+        if (allowAdvance && boundaryTracePoints.isNotEmpty()) {
+            if (boundaryTravelDirection == 0 && abs(projection.t - boundaryStartProgress) >= 0.006) {
+                boundaryTravelDirection = if (projection.t > boundaryStartProgress) 1 else -1
+            }
+            if (boundaryTravelDirection != 0) {
+                val forward = boundaryTravelDirection
+                val startVertex = if (forward > 0) active.a else active.b
+                val endVertex = if (forward > 0) active.b else active.a
+                val startScreen = screen(startVertex)
+                val endScreen = screen(endVertex)
+                val dirX = endScreen.x - startScreen.x
+                val dirY = endScreen.y - startScreen.y
+                val dirLength = hypot(dirX, dirY).coerceAtLeast(1f)
+                val unitX = dirX / dirLength
+                val unitY = dirY / dirLength
+                val passed = (target.x - endScreen.x) * unitX + (target.y - endScreen.y) * unitY
+                val endpointDistance = hypot(target.x - endScreen.x, target.y - endScreen.y)
+                val movedX = target.x - boundaryLastRawScreenX
+                val movedY = target.y - boundaryLastRawScreenY
+                val movementLength = hypot(movedX, movedY)
+                if (passed >= -dpLocal(5f) && endpointDistance <= dpLocal(72f) && movementLength >= dpLocal(1f)) {
+                    val nextCandidates = boundaryTraceSegmentsNear(point, endVertex)
+                    val next = nextCandidates.asSequence()
+                        .filterNot { it.owner == active.owner && it.index == active.index }
+                        .mapNotNull { candidate ->
+                            val atA = sameBoundaryNode(candidate.a, endVertex)
+                            val atB = sameBoundaryNode(candidate.b, endVertex)
+                            if (!atA && !atB) return@mapNotNull null
+                            val projectionCandidate = projectBoundarySegment(candidate, target) ?: return@mapNotNull null
+                            val other = if (atA) candidate.b else candidate.a
+                            val otherScreen = screen(other)
+                            val outX = otherScreen.x - endScreen.x
+                            val outY = otherScreen.y - endScreen.y
+                            val outLength = hypot(outX, outY).coerceAtLeast(1f)
+                            val alignment = (outX * movedX + outY * movedY) / (outLength * movementLength)
+                            if (alignment <= 0.05f) return@mapNotNull null
+                            Triple(projectionCandidate, alignment, if (atA) 1 else -1)
+                        }
+                        .minByOrNull { it.first.distancePx - it.second * dpLocal(18f) }
+                    if (next != null && next.first.distancePx <= dpLocal(48f)) {
+                        boundaryPendingJunction = endVertex
+                        boundaryActiveSegment = next.first.segment
+                        boundaryTravelDirection = next.third
+                        projection = next.first
+                        active = next.first.segment
+                    }
+                }
+            }
+        }
+
+        boundaryLastRawScreenX = target.x
+        boundaryLastRawScreenY = target.y
+        if (projection.distancePx <= dpLocal(48f)) return projection.point
+        // Never jump to a different nearby entity: hold the last on-network point.
+        return boundaryTracePoints.lastOrNull()
     }
 
     private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean) {
         boundaryCursorScreenX = cursorX(fingerX)
         boundaryCursorScreenY = cruiseCursorY(fingerY)
         val raw = world(boundaryCursorScreenX, boundaryCursorScreenY)
-        boundaryTraceCursor = nearestBoundaryPoint(raw)
+        boundaryTraceCursor = nearestBoundaryPoint(raw, allowAdvance = append)
         val snapped = boundaryTraceCursor
         if (append && mode == Mode.BOUNDARY_TRACE && snapped != null && boundaryTracePoints.isNotEmpty()) {
+            boundaryPendingJunction?.let { junction ->
+                val last = boundaryTracePoints.last()
+                if (hypot(junction.e - last.e, junction.n - last.n) >= 0.005) boundaryTracePoints.add(junction)
+            }
+            boundaryPendingJunction = null
             val first = boundaryTracePoints.first()
             val closeDistance = hypot(snapped.e - first.e, snapped.n - first.n)
             if (boundaryTracePoints.size >= 3 && closeDistance <= 0.15) {
                 closeBoundaryTraceAsPolyline()
             } else {
                 val last = boundaryTracePoints.last()
-                val distance = hypot(snapped.e - last.e, snapped.n - last.n)
-                // Keep the trace on the existing network and ignore duplicate MOVE samples.
-                val maxStep = max(1.0, (dpLocal(72f) / (baseScale * zoom).coerceAtLeast(1e-9f)).toDouble())
-                if (distance >= 0.025 && distance <= maxStep) boundaryTracePoints.add(snapped)
+                if (hypot(snapped.e - last.e, snapped.n - last.n) >= 0.025) boundaryTracePoints.add(snapped)
             }
         }
         invalidate()
@@ -5650,7 +5771,7 @@ class PlotView(context: Context) : View(context) {
                 paint.style = Paint.Style.STROKE
                 paint.color = Color.rgb(255, 225, 75)
                 paint.strokeWidth = dpLocal(2f)
-                val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
+                val radius = (0.45 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
                 canvas.drawCircle(p.x, p.y, radius, paint)
                 paint.style = Paint.Style.FILL
                 canvas.drawCircle(p.x, p.y, dpLocal(2.5f), paint)
