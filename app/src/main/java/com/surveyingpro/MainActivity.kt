@@ -338,6 +338,7 @@ class MainActivity : Activity() {
         ))
         category("تفکیک", Color.rgb(24, 132, 92), listOf(
             "تفکیک زمین" to { startSplitCommand() },
+            "تفکیک هوشمند قطعات" to { startSmartParcelLayout() },
             "انتخاب باندری" to { startBoundarySelection() },
             "باندری اتوماتیک" to { startAutoBoundary() }
         ))
@@ -2655,6 +2656,9 @@ class MainActivity : Activity() {
     private var splitTargetArea = 0.0
     private var splitAxisE = 0.0
     private var splitAxisN = 0.0
+    private var smartParcelLayoutActive = false
+    private var smartParcelLayoutMethod = 0
+    private var smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.DEPTH
 
     private fun startBoundarySelection() {
         splitBoundary = null
@@ -2679,7 +2683,20 @@ class MainActivity : Activity() {
         status.text = "داخل یک محدوده بسته لمس کن تا مرز واقعی آن به‌صورت پلی‌لاین مستقل ساخته شود."
     }
 
+    private fun startSmartParcelLayout() {
+        smartParcelLayoutActive = true
+        splitBoundary = null
+        splitPointStart = null
+        status.text = "تفکیک هوشمند: انتخاب مرز زمین..."
+        plot.postDelayed({
+            plot.mode = PlotView.Mode.SPLIT_SELECT
+            status.text = "کادر انتخاب را دور یک مرز بسته بکش."
+            plot.invalidate()
+        }, 350L)
+    }
+
     private fun startSplitCommand() {
+        smartParcelLayoutActive = false
         splitBoundary = null
         splitPointStart = null
         status.text = "آماده‌سازی ابزار تفکیک..."
@@ -2705,6 +2722,21 @@ class MainActivity : Activity() {
             return
         }
         splitBoundary = boundary
+        if (smartParcelLayoutActive) {
+            AlertDialog.Builder(this).setTitle("روش تفکیک هوشمند")
+                .setItems(arrayOf(
+                    "عرض قطعه در امتداد ضلع مبنا",
+                    "عمق قطعه؛ برش‌های موازی ضلع مبنا",
+                    "مساحت هدف هر قطعه"
+                )) { _, which ->
+                    smartParcelLayoutMethod = which
+                    beginSplitAxisPick()
+                }.setNegativeButton("لغو") { _, _ ->
+                    smartParcelLayoutActive = false
+                    plot.mode = PlotView.Mode.POINTS
+                }.show()
+            return
+        }
         AlertDialog.Builder(this).setTitle("روش تفکیک")
             .setItems(arrayOf("تفکیک بصورت اتوماتیک", "تفکیک بصورت دستی")) { _, which ->
                 splitManual = which == 1
@@ -2795,13 +2827,105 @@ class MainActivity : Activity() {
         if (hypot(dx, dy) <= 1e-8) { status.text = "نقطه شروع و پایان باید متفاوت باشند."; return }
         splitAxisE = dx
         splitAxisN = dy
-        if (splitManual) askManualAzimuthChoice() else calculateSplit(false)
+        if (smartParcelLayoutActive) {
+            if (smartParcelLayoutMethod == 0) {
+                smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.FRONTAGE
+                askSmartParcelWidth("عرض هر قطعه روی ضلع مبنا (متر)")
+            } else if (smartParcelLayoutMethod == 1) {
+                smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.DEPTH
+                askSmartParcelWidth("عمق هر قطعه، موازی ضلع مبنا (متر)")
+            } else {
+                AlertDialog.Builder(this).setTitle("مساحت هدف را در کدام جهت تنظیم کنم؟")
+                    .setItems(arrayOf(
+                        "محاسبه عرض در امتداد ضلع مبنا",
+                        "محاسبه عمق موازی ضلع مبنا"
+                    )) { _, which ->
+                        smartParcelLayoutDirection = if (which == 0)
+                            SmartParcelLayoutGeometry.Direction.FRONTAGE
+                        else SmartParcelLayoutGeometry.Direction.DEPTH
+                        askSmartParcelTargetArea()
+                    }.setNegativeButton("لغو") { _, _ ->
+                        smartParcelLayoutActive = false
+                        plot.mode = PlotView.Mode.POINTS
+                    }.show()
+            }
+        } else {
+            if (splitManual) askManualAzimuthChoice() else calculateSplit(false)
+        }
+    }
+
+    private fun askSmartParcelWidth(prompt: String) {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = prompt
+            setTextColor(Color.BLACK)
+        }
+        AlertDialog.Builder(this).setTitle("اندازه قطعات").setView(input)
+            .setPositiveButton("تولید قطعات") { _, _ ->
+                val value = input.text.toString().replace(',', '.').toDoubleOrNull()
+                if (value == null || !value.isFinite() || value <= 0.0) {
+                    status.text = "اندازه باید عددی بزرگ‌تر از صفر باشد."
+                    return@setPositiveButton
+                }
+                splitRequestedWidth = value
+                calculateSplit(false)
+            }.setNegativeButton("لغو") { _, _ ->
+                smartParcelLayoutActive = false
+                plot.mode = PlotView.Mode.POINTS
+            }.show()
+    }
+
+    private fun askSmartParcelTargetArea() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), 0)
+        }
+        val areaInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "مساحت هدف هر قطعه (مترمربع)"
+            setTextColor(Color.BLACK)
+        }
+        val minWidthInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "حداقل عرض/عمق (متر)؛ صفر = بدون محدودیت"
+            setTextColor(Color.BLACK)
+        }
+        panel.addView(areaInput)
+        panel.addView(minWidthInput)
+        AlertDialog.Builder(this).setTitle("تنظیم مساحت هدف").setView(panel)
+            .setPositiveButton("محاسبه هوشمند") { _, _ ->
+                val target = areaInput.text.toString().replace(',', '.').toDoubleOrNull()
+                val minimum = minWidthInput.text.toString().replace(',', '.').toDoubleOrNull() ?: 0.0
+                if (target == null || !target.isFinite() || target <= 0.0 ||
+                    !minimum.isFinite() || minimum < 0.0) {
+                    status.text = "مساحت هدف باید مثبت و حداقل عرض/عمق صفر یا بیشتر باشد."
+                    return@setPositiveButton
+                }
+                splitTargetArea = target
+                splitMinimumWidth = minimum
+                calculateSplit(true)
+            }.setNegativeButton("لغو") { _, _ ->
+                smartParcelLayoutActive = false
+                plot.mode = PlotView.Mode.POINTS
+            }.show()
     }
 
 
     private fun calculateSplit(useAzimuthArea: Boolean) {
         val polygon = splitBoundary ?: return
-        val pieces = if (!splitManual) {
+        val pieces = if (smartParcelLayoutActive) {
+            if (useAzimuthArea) {
+                SmartParcelLayoutGeometry.targetArea(
+                    polygon, splitTargetArea, splitMinimumWidth,
+                    splitAxisE, splitAxisN, smartParcelLayoutDirection
+                )
+            } else {
+                SmartParcelLayoutGeometry.fixedWidth(
+                    polygon, splitRequestedWidth,
+                    splitAxisE, splitAxisN, smartParcelLayoutDirection
+                )
+            }
+        } else if (!splitManual) {
             SplitGeometry.equalArea(polygon, splitCount, splitAxisE, splitAxisN)
         } else if (useAzimuthArea) {
             SplitGeometry.targetArea(polygon, splitTargetArea, splitMinimumWidth, splitAxisE, splitAxisN)
@@ -2866,6 +2990,7 @@ class MainActivity : Activity() {
             status.text = result.size.toString() + " قطعه ساخته شد؛ قطعات تأییدشده و باقی‌مانده ثبت شدند."
             splitBoundary = null
             splitPointStart = null
+            smartParcelLayoutActive = false
             plot.setSplitPickBoundary(null)
         }
 
@@ -2958,12 +3083,17 @@ class MainActivity : Activity() {
 
             panel.addView(actionButton("خیر", Color.rgb(185, 62, 67)) {
                 clearSplitReviewPanel()
-                val remainder = SplitGeometry.remainderAfterArea(
-                    polygon,
-                    accepted.sumOf { it.area },
-                    splitAxisE,
-                    splitAxisN
-                )
+                val remainder = if (smartParcelLayoutActive) {
+                    SmartParcelLayoutGeometry.remainderAfterArea(
+                        polygon, accepted.sumOf { it.area },
+                        splitAxisE, splitAxisN, smartParcelLayoutDirection
+                    )
+                } else {
+                    SplitGeometry.remainderAfterArea(
+                        polygon, accepted.sumOf { it.area },
+                        splitAxisE, splitAxisN
+                    )
+                }
                 if (remainder == null || remainder.area <= 1e-8) {
                     status.text = "محاسبه هندسی باقی‌مانده ممکن نشد؛ نقشه بدون تغییر حفظ شد."
                     plot.mode = PlotView.Mode.POINTS
