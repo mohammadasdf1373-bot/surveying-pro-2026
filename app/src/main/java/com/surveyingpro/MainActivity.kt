@@ -175,6 +175,7 @@ class MainActivity : Activity() {
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
     private lateinit var boundaryCancelButton: Button
+    private lateinit var boundaryUndoButton: Button
     private lateinit var boundaryInfoPanel: TextView
     private var splitReviewPanel: View? = null
 
@@ -448,6 +449,7 @@ class MainActivity : Activity() {
         plot.onSplitBoundarySelected = { boundary -> onSplitBoundaryChosen(boundary) }
         plot.onBoundaryAreaSelected = { boundary ->
             boundaryCancelButton.visibility = View.GONE
+            boundaryUndoButton.visibility = View.GONE
             boundaryInfoPanel.text = "باندری"
             boundaryInfoPanel.visibility = View.VISIBLE
             plot.snapEnabled = snapEnabled
@@ -456,6 +458,7 @@ class MainActivity : Activity() {
         plot.onBoundaryTraceClosed = { measurements ->
             status.text = "مرز بسته شد؛ اکنون داخل محدوده موردنظر را لمس کن."
             boundaryCancelButton.visibility = View.VISIBLE
+            boundaryUndoButton.visibility = View.GONE
             boundaryInfoPanel.text = measurements
             boundaryInfoPanel.visibility = View.VISIBLE
             plot.snapEnabled = true
@@ -670,6 +673,28 @@ class MainActivity : Activity() {
         ).apply {
             topMargin = dp(8)
             rightMargin = dp(8)
+        })
+        boundaryUndoButton = Button(this).apply {
+            text = "↶"
+            textSize = 25f
+            isAllCaps = false
+            minWidth = dp(44)
+            minimumWidth = dp(44)
+            minHeight = dp(44)
+            minimumHeight = dp(44)
+            setPadding(0, 0, 0, dp(3))
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(38, 112, 160))
+            contentDescription = "یک مرحله بازگشت در باندری"
+            elevation = dp(9).toFloat()
+            visibility = View.GONE
+            setOnClickListener { plot.undoBoundaryStep() }
+        }
+        mapContainer.addView(boundaryUndoButton, FrameLayout.LayoutParams(
+            dp(48), dp(48), Gravity.TOP or Gravity.RIGHT
+        ).apply {
+            topMargin = dp(8)
+            rightMargin = dp(60)
         })
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -2630,6 +2655,7 @@ class MainActivity : Activity() {
         boundaryInfoPanel.text = "باندری فعال"
         boundaryInfoPanel.visibility = View.VISIBLE
         boundaryCancelButton.visibility = View.VISIBLE
+        boundaryUndoButton.visibility = View.VISIBLE
         plot.startBoundaryTrace()
         status.text = "اسنپ باندری به‌صورت خودکار فعال است؛ نقطه شروع را روی LINE یا POLYLINE انتخاب کن."
     }
@@ -4129,6 +4155,38 @@ class PlotView(context: Context) : View(context) {
         return bestLine?.takeIf { bestDistance <= dpLocal(48f).toDouble() }
     }
     /** Start a temporary boundary trace. Source LINE/POLYLINE entities are never modified. */
+    /** Undo the last accepted Boundary vertex without modifying source CAD entities. */
+    fun undoBoundaryStep() {
+        if (mode != Mode.BOUNDARY_TRACE) {
+            onBoundaryTraceMessage?.invoke("بازگشت فقط هنگام ترسیم باندری فعال است.")
+            return
+        }
+        if (boundaryTracePoints.isEmpty()) {
+            onBoundaryTraceMessage?.invoke("مرحله‌ای برای بازگشت وجود ندارد.")
+            return
+        }
+        boundaryTracePoints.removeAt(boundaryTracePoints.lastIndex)
+        boundaryPendingJunction = null
+        boundaryTraceCursor = boundaryTracePoints.lastOrNull()
+        boundaryActiveSegment = null
+        boundaryActiveProgress = 0.0
+        boundaryStartProgress = 0.0
+        if (boundaryTracePoints.size >= 2) {
+            val a = boundaryTracePoints[boundaryTracePoints.lastIndex - 1]
+            val b = boundaryTracePoints.last()
+            boundaryActiveSegment = boundaryCachedSegments.firstOrNull { segment ->
+                (sameBoundaryNode(segment.a, a) && sameBoundaryNode(segment.b, b)) ||
+                    (sameBoundaryNode(segment.a, b) && sameBoundaryNode(segment.b, a))
+            }
+        }
+        if (boundaryTracePoints.isEmpty()) {
+            boundaryLastRawScreenX = 0f
+            boundaryLastRawScreenY = 0f
+        }
+        onBoundaryTraceMessage?.invoke("یک مرحله به عقب برگشتی؛ " + boundaryTracePoints.size + " رأس باقی ماند.")
+        invalidate()
+    }
+
     fun startBoundaryTrace() {
         boundaryTracePoints.clear()
         boundaryTraceCursor = null
@@ -4276,7 +4334,7 @@ class PlotView(context: Context) : View(context) {
         if (boundaryActiveSegment == null) {
             val best = boundaryTraceSegmentsNear(point)
                 .mapNotNull { projectBoundarySegment(it, target) }
-                .filter { it.distancePx <= dpLocal(64f) }
+                .filter { it.distancePx <= dpLocal(48f) }
                 .minByOrNull { it.distancePx } ?: return null
             boundaryActiveSegment = best.segment
             boundaryStartProgress = best.t
@@ -4309,7 +4367,7 @@ class PlotView(context: Context) : View(context) {
         if (allowAdvance && moveLength >= dpLocal(0.35f)) {
             val a0 = screen(active.a)
             val a1 = screen(active.b)
-            val search = dpLocal(76f)
+            val search = dpLocal(48f)
             fun cross(ax: Double, ay: Double, bx: Double, by: Double) = ax * by - ay * bx
             data class JunctionChoice(
                 val segment: BoundaryTraceSegment,
@@ -4415,7 +4473,7 @@ class PlotView(context: Context) : View(context) {
         boundaryActiveProgress = projection.t
         boundaryLastRawScreenX = target.x
         boundaryLastRawScreenY = target.y
-        return if (projection.distancePx <= dpLocal(76f)) projection.point else null
+        return if (projection.distancePx <= dpLocal(38f)) projection.point else null
     }
 
     private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean, advance: Boolean = append) {
