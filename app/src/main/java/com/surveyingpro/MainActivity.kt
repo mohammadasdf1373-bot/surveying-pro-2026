@@ -3883,6 +3883,7 @@ class PlotView(context: Context) : View(context) {
     private data class BoundaryTraceProjection(val segment: BoundaryTraceSegment, val point: Vertex, val t: Double, val distancePx: Float)
     private var boundaryActiveSegment: BoundaryTraceSegment? = null
     private var boundaryStartProgress = 0.0
+    private var boundaryActiveProgress = 0.0
     private var boundaryTravelDirection = 0
     private var boundaryPendingJunction: Vertex? = null
     private var boundaryLastRawScreenX = 0f
@@ -3997,6 +3998,7 @@ class PlotView(context: Context) : View(context) {
         boundaryTraceClosed = false
         boundaryActiveSegment = null
         boundaryStartProgress = 0.0
+        boundaryActiveProgress = 0.0
         boundaryTravelDirection = 0
         boundaryPendingJunction = null
         boundaryLastRawScreenX = 0f
@@ -4083,28 +4085,35 @@ class PlotView(context: Context) : View(context) {
         )
     }
 
-    private fun sameBoundaryNode(a: Vertex, b: Vertex): Boolean {
-        val scale = (baseScale * zoom).coerceAtLeast(1e-9f)
-        val tolerance = max(0.01, (dpLocal(4f) / scale).toDouble())
-        return hypot(a.e - b.e, a.n - b.n) <= tolerance
-    }
+    // Survey drawings use metre coordinates. A 1 mm tolerance means that
+    // nearby parallel lines, including lines 2 cm apart, are never connected.
+    private fun sameBoundaryNode(a: Vertex, b: Vertex): Boolean =
+        hypot(a.e - b.e, a.n - b.n) <= 0.001
+
+    private fun boundaryPointAt(segment: BoundaryTraceSegment, t: Double): Vertex =
+        Vertex(
+            segment.a.e + (segment.b.e - segment.a.e) * t,
+            segment.a.n + (segment.b.n - segment.a.n) * t,
+            segment.a.h + (segment.b.h - segment.a.h) * t,
+            segment.a.color,
+            segment.a.layer
+        )
 
     /**
-     * Acquire any source segment only for the first point. After that, remain on
-     * the active segment and advance solely to segments sharing its forward node.
-     * If no connected continuation is found, the cursor is clamped to the line.
+     * Rail-locked tracking: acquire one source segment, then progress monotonically
+     * along it. Switch only at its real endpoint and only to a segment sharing that
+     * endpoint within 1 mm. Nearby/parallel geometry is never considered a route.
      */
     private fun nearestBoundaryPoint(point: Vertex, allowAdvance: Boolean = false): Vertex? {
         val target = screen(point)
-        var active = boundaryActiveSegment
-        if (active == null) {
-            val firstCandidates = boundaryTraceSegmentsNear(point)
-            val best = firstCandidates.mapNotNull { projectBoundarySegment(it, target) }
-                .filter { it.distancePx <= dpLocal(48f) }
-                .minByOrNull { it.distancePx }
-                ?: return null
+        if (boundaryActiveSegment == null) {
+            val candidates = boundaryTraceSegmentsNear(point)
+            val best = candidates.mapNotNull { projectBoundarySegment(it, target) }
+                .filter { it.distancePx <= dpLocal(24f) }
+                .minByOrNull { it.distancePx } ?: return null
             boundaryActiveSegment = best.segment
             boundaryStartProgress = best.t
+            boundaryActiveProgress = best.t
             boundaryTravelDirection = 0
             boundaryPendingJunction = null
             boundaryLastRawScreenX = target.x
@@ -4112,63 +4121,86 @@ class PlotView(context: Context) : View(context) {
             return best.point
         }
 
-        var projection = projectBoundarySegment(active, target) ?: return boundaryTracePoints.lastOrNull()
-        if (allowAdvance && boundaryTracePoints.isNotEmpty()) {
-            if (boundaryTravelDirection == 0 && abs(projection.t - boundaryStartProgress) >= 0.006) {
-                boundaryTravelDirection = if (projection.t > boundaryStartProgress) 1 else -1
-            }
-            if (boundaryTravelDirection != 0) {
-                val forward = boundaryTravelDirection
-                val startVertex = if (forward > 0) active.a else active.b
-                val endVertex = if (forward > 0) active.b else active.a
-                val startScreen = screen(startVertex)
-                val endScreen = screen(endVertex)
-                val dirX = endScreen.x - startScreen.x
-                val dirY = endScreen.y - startScreen.y
-                val dirLength = hypot(dirX, dirY).coerceAtLeast(1f)
-                val unitX = dirX / dirLength
-                val unitY = dirY / dirLength
-                val passed = (target.x - endScreen.x) * unitX + (target.y - endScreen.y) * unitY
-                val endpointDistance = hypot(target.x - endScreen.x, target.y - endScreen.y)
-                val movedX = target.x - boundaryLastRawScreenX
-                val movedY = target.y - boundaryLastRawScreenY
-                val movementLength = hypot(movedX, movedY)
-                if (passed >= -dpLocal(5f) && endpointDistance <= dpLocal(72f) && movementLength >= dpLocal(1f)) {
-                    val nextCandidates = boundaryTraceSegmentsNear(point, endVertex)
-                    val activeAtJunction = active
-                    val next = nextCandidates.asSequence()
-                        .filterNot { it.owner == activeAtJunction.owner && it.index == activeAtJunction.index }
-                        .mapNotNull { candidate ->
-                            val atA = sameBoundaryNode(candidate.a, endVertex)
-                            val atB = sameBoundaryNode(candidate.b, endVertex)
-                            if (!atA && !atB) return@mapNotNull null
-                            val projectionCandidate = projectBoundarySegment(candidate, target) ?: return@mapNotNull null
-                            val other = if (atA) candidate.b else candidate.a
-                            val otherScreen = screen(other)
-                            val outX = otherScreen.x - endScreen.x
-                            val outY = otherScreen.y - endScreen.y
-                            val outLength = hypot(outX, outY).coerceAtLeast(1f)
-                            val alignment = (outX * movedX + outY * movedY) / (outLength * movementLength)
-                            if (alignment <= 0.05f) return@mapNotNull null
-                            Triple(projectionCandidate, alignment, if (atA) 1 else -1)
-                        }
-                        .minByOrNull { it.first.distancePx - it.second * dpLocal(18f) }
-                    if (next != null && next.first.distancePx <= dpLocal(48f)) {
-                        boundaryPendingJunction = endVertex
-                        boundaryActiveSegment = next.first.segment
-                        boundaryTravelDirection = next.third
-                        projection = next.first
-                        active = next.first.segment
+        val active = boundaryActiveSegment ?: return boundaryTracePoints.lastOrNull()
+        val rawProjection = projectBoundarySegment(active, target)
+            ?: return boundaryTracePoints.lastOrNull()
+        if (allowAdvance && boundaryTravelDirection == 0 &&
+            abs(rawProjection.t - boundaryStartProgress) >= 0.002) {
+            boundaryTravelDirection = if (rawProjection.t > boundaryStartProgress) 1 else -1
+        }
+
+        var progress = rawProjection.t
+        if (boundaryTravelDirection > 0) progress = max(boundaryActiveProgress, progress)
+        else if (boundaryTravelDirection < 0) progress = min(boundaryActiveProgress, progress)
+        var railPoint = boundaryPointAt(active, progress)
+        var railScreen = screen(railPoint)
+        var distancePx = hypot(target.x - railScreen.x, target.y - railScreen.y)
+
+        if (allowAdvance && boundaryTravelDirection != 0) {
+            val forward = boundaryTravelDirection
+            val junction = if (forward > 0) active.b else active.a
+            val junctionScreen = screen(junction)
+            val aScreen = screen(active.a)
+            val bScreen = screen(active.b)
+            val dirX = if (forward > 0) bScreen.x - aScreen.x else aScreen.x - bScreen.x
+            val dirY = if (forward > 0) bScreen.y - aScreen.y else aScreen.y - bScreen.y
+            val dirLength = hypot(dirX, dirY).coerceAtLeast(1f)
+            val unitX = dirX / dirLength
+            val unitY = dirY / dirLength
+            val passedEndpoint = (target.x - junctionScreen.x) * unitX +
+                (target.y - junctionScreen.y) * unitY
+            val endpointDistance = hypot(target.x - junctionScreen.x, target.y - junctionScreen.y)
+            val movedX = target.x - boundaryLastRawScreenX
+            val movedY = target.y - boundaryLastRawScreenY
+            val movementLength = hypot(movedX, movedY)
+            val reachedEndpoint = (forward > 0 && progress >= 0.9995) ||
+                (forward < 0 && progress <= 0.0005)
+
+            if (reachedEndpoint && passedEndpoint >= -dpLocal(3f) &&
+                endpointDistance <= dpLocal(72f) && movementLength >= dpLocal(0.5f)) {
+                val candidates = boundaryTraceSegmentsNear(point, junction)
+                val activeAtJunction = active
+                val next = candidates.asSequence()
+                    .filterNot { it.owner == activeAtJunction.owner && it.index == activeAtJunction.index }
+                    .mapNotNull { candidate ->
+                        val joinsAtA = sameBoundaryNode(candidate.a, junction)
+                        val joinsAtB = sameBoundaryNode(candidate.b, junction)
+                        if (!joinsAtA && !joinsAtB) return@mapNotNull null
+                        val other = if (joinsAtA) candidate.b else candidate.a
+                        val otherScreen = screen(other)
+                        val outX = otherScreen.x - junctionScreen.x
+                        val outY = otherScreen.y - junctionScreen.y
+                        val outLength = hypot(outX, outY).coerceAtLeast(1f)
+                        val alignment = (outX * movedX + outY * movedY) /
+                            (outLength * movementLength.coerceAtLeast(1f))
+                        if (alignment <= 0.10f) return@mapNotNull null
+                        val projected = projectBoundarySegment(candidate, target)
+                            ?: return@mapNotNull null
+                        Triple(projected, alignment, if (joinsAtA) 1 else -1)
                     }
+                    .minByOrNull { it.first.distancePx - it.second * dpLocal(12f) }
+
+                if (next != null && next.first.distancePx <= dpLocal(48f)) {
+                    boundaryPendingJunction = junction
+                    boundaryActiveSegment = next.first.segment
+                    boundaryTravelDirection = next.third
+                    boundaryStartProgress = if (next.third > 0) 0.0 else 1.0
+                    boundaryActiveProgress = boundaryStartProgress
+                    progress = if (next.third > 0) max(boundaryActiveProgress, next.first.t)
+                               else min(boundaryActiveProgress, next.first.t)
+                    railPoint = boundaryPointAt(next.first.segment, progress)
+                    railScreen = screen(railPoint)
+                    distancePx = hypot(target.x - railScreen.x, target.y - railScreen.y)
                 }
             }
         }
 
+        boundaryActiveProgress = progress
         boundaryLastRawScreenX = target.x
         boundaryLastRawScreenY = target.y
-        if (projection.distancePx <= dpLocal(48f)) return projection.point
-        // Never jump to a different nearby entity: hold the last on-network point.
-        return boundaryTracePoints.lastOrNull()
+        if (distancePx <= dpLocal(72f)) return railPoint
+        // Never search for another nearby entity: stay on the active rail.
+        return boundaryTracePoints.lastOrNull() ?: railPoint
     }
 
     private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean) {
