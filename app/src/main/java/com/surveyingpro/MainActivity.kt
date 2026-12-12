@@ -333,7 +333,10 @@ class MainActivity : Activity() {
             "آفست اختیاری" to { startCruiseSelectedOffset() },
             "آفست" to { startCruiseRouteOffset() }
         ))
-        category("تفکیک", Color.rgb(24, 132, 92), listOf("تفکیک زمین" to { startSplitCommand() }))
+        category("تفکیک", Color.rgb(24, 132, 92), listOf(
+            "تفکیک زمین" to { startSplitCommand() },
+            "انتخاب باندری" to { startBoundarySelection() }
+        ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "انتخاب گروه با کادر" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
@@ -441,6 +444,9 @@ class MainActivity : Activity() {
         plot.onAlignPointTap = { vertex -> handleAlignPointPicked(vertex) }
         plot.onMovePointTap = { vertex -> handleMovePointPicked(vertex) }
         plot.onSplitBoundarySelected = { boundary -> onSplitBoundaryChosen(boundary) }
+        plot.onBoundaryAreaSelected = { boundary -> onSplitBoundaryChosen(boundary) }
+        plot.onBoundaryTraceClosed = { status.text = "مرز بسته شد؛ اکنون داخل محدوده موردنظر را لمس کن." }
+        plot.onBoundaryTraceMessage = { message -> status.text = message }
         plot.onSplitPointTap = { vertex -> onSplitPointChosen(vertex) }
         plot.onPointTap = { point ->
             if (plot.mode == PlotView.Mode.DELETE_POINT) {
@@ -2505,6 +2511,13 @@ class MainActivity : Activity() {
     private var splitAxisE = 0.0
     private var splitAxisN = 0.0
 
+    private fun startBoundarySelection() {
+        splitBoundary = null
+        splitPointStart = null
+        plot.startBoundaryTrace()
+        status.text = "نقطه شروع مرز را روی LINE یا POLYLINE انتخاب کن؛ نشانگر ۱۸۰ پیکسل بالاتر از انگشت است."
+    }
+
     private fun startSplitCommand() {
         splitBoundary = null
         splitPointStart = null
@@ -3831,7 +3844,7 @@ class MainActivity : Activity() {
 
 class PlotView(context: Context) : View(context) {
 
-    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE, SPLIT_SELECT, SPLIT_START, SPLIT_END }
+    enum class Mode { POINTS, FREE, DELETE_POINT, POLYLINE, SELECT_GROUP, COLOR_SELECT, COPY_SELECT, MOVE_GROUP, ALIGN_PICK, PASTE, DIMENSION, CURSOR, CRUISE_PICK, CRUISE_TRACE_START, CRUISE_TRACE_END, CRUISE_SIDE, SPLIT_SELECT, SPLIT_START, SPLIT_END, BOUNDARY_TRACE, BOUNDARY_PICK }
     var mode = Mode.POINTS
     var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
@@ -3861,6 +3874,14 @@ class PlotView(context: Context) : View(context) {
     var onDimensionCreated: ((Double) -> Unit)? = null
     var onCruiseTap: ((Vertex) -> Unit)? = null
     var onSplitBoundarySelected: ((List<Vertex>) -> Unit)? = null
+    var onBoundaryAreaSelected: ((List<Vertex>) -> Unit)? = null
+    var onBoundaryTraceClosed: (() -> Unit)? = null
+    var onBoundaryTraceMessage: ((String) -> Unit)? = null
+    private val boundaryTracePoints = mutableListOf<Vertex>()
+    private var boundaryTraceCursor: Vertex? = null
+    private var boundaryTraceClosed = false
+    private var boundaryCursorScreenX = 0f
+    private var boundaryCursorScreenY = 0f
     var onSplitPointTap: ((Vertex) -> Unit)? = null
     private var splitPickBoundary: List<Vertex>? = null
     private var splitSnapPreview: Vertex? = null
@@ -3961,6 +3982,127 @@ class PlotView(context: Context) : View(context) {
         }
         return bestLine?.takeIf { bestDistance <= dpLocal(48f).toDouble() }
     }
+    /** Start a temporary boundary trace. Source LINE/POLYLINE entities are never modified. */
+    fun startBoundaryTrace() {
+        boundaryTracePoints.clear()
+        boundaryTraceCursor = null
+        boundaryTraceClosed = false
+        mode = Mode.BOUNDARY_TRACE
+        invalidate()
+    }
+
+    private fun nearestBoundaryPoint(point: Vertex): Vertex? {
+        val lineCandidates = ArrayList<List<Vertex>>()
+        lineCandidates.addAll((finishedLines + listOf(currentLine)).filter { line ->
+            line.size >= 2 && line.all { it.e.isFinite() && it.n.isFinite() && isLayerVisible(it.layer) }
+        })
+        val pickRadiusWorld = (dpLocal(48f) / (baseScale * zoom).coerceAtLeast(1e-9f)).toDouble()
+        val nearbyCad = cadGeometry.query(WorldRect(
+            point.e - pickRadiusWorld, point.n - pickRadiusWorld,
+            point.e + pickRadiusWorld, point.n + pickRadiusWorld
+        ))
+        nearbyCad.asSequence()
+            .filter { it.textContent == null && it.hatchLoops.isEmpty() && it.xy.size >= 4 && isLayerVisible(it.layer) }
+            .forEach { entity ->
+                val vertices = ArrayList<Vertex>(entity.xy.size / 2 + 1)
+                var i = 0
+                while (i + 1 < entity.xy.size) {
+                    vertices.add(Vertex(entity.xy[i], entity.xy[i + 1], 0.0, entity.colorArgb ?: Color.WHITE, entity.layer))
+                    i += 2
+                }
+                if (vertices.size >= 2) {
+                    if (entity.closed && hypot(vertices.first().e - vertices.last().e, vertices.first().n - vertices.last().n) > 1e-8) {
+                        vertices.add(vertices.first())
+                    }
+                    lineCandidates.add(vertices)
+                }
+            }
+
+        val target = screen(point)
+        var best: Vertex? = null
+        var bestDistance = Double.POSITIVE_INFINITY
+        lineCandidates.forEach { line ->
+            for (i in 0 until line.size - 1) {
+                val a = line[i]
+                val b = line[i + 1]
+                val sa = screen(a)
+                val sb = screen(b)
+                val dx = sb.x - sa.x
+                val dy = sb.y - sa.y
+                val length2 = dx * dx + dy * dy
+                if (length2 <= 1e-8f) continue
+                val t = (((target.x - sa.x) * dx + (target.y - sa.y) * dy) / length2).coerceIn(0f, 1f)
+                val px = sa.x + t * dx
+                val py = sa.y + t * dy
+                val distance = hypot((target.x - px).toDouble(), (target.y - py).toDouble())
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    val td = t.toDouble()
+                    best = Vertex(
+                        a.e + (b.e - a.e) * td,
+                        a.n + (b.n - a.n) * td,
+                        a.h + (b.h - a.h) * td,
+                        a.color,
+                        a.layer
+                    )
+                }
+            }
+        }
+        return best?.takeIf { bestDistance <= dpLocal(48f).toDouble() }
+    }
+
+    private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean) {
+        boundaryCursorScreenX = cursorX(fingerX)
+        boundaryCursorScreenY = cruiseCursorY(fingerY)
+        val raw = world(boundaryCursorScreenX, boundaryCursorScreenY)
+        boundaryTraceCursor = nearestBoundaryPoint(raw)
+        val snapped = boundaryTraceCursor
+        if (append && mode == Mode.BOUNDARY_TRACE && snapped != null && boundaryTracePoints.isNotEmpty()) {
+            val first = boundaryTracePoints.first()
+            val closeDistance = hypot(snapped.e - first.e, snapped.n - first.n)
+            if (boundaryTracePoints.size >= 3 && closeDistance <= 0.15) {
+                boundaryTracePoints.add(first)
+                boundaryTraceClosed = true
+                mode = Mode.BOUNDARY_PICK
+                onBoundaryTraceClosed?.invoke()
+            } else {
+                val last = boundaryTracePoints.last()
+                val distance = hypot(snapped.e - last.e, snapped.n - last.n)
+                // Keep the trace on the existing network and ignore duplicate MOVE samples.
+                val maxStep = max(1.0, (dpLocal(72f) / (baseScale * zoom).coerceAtLeast(1e-9f)).toDouble())
+                if (distance >= 0.025 && distance <= maxStep) boundaryTracePoints.add(snapped)
+            }
+        }
+        invalidate()
+    }
+
+    private fun pointInBoundary(point: Vertex, ring: List<Vertex>): Boolean {
+        if (ring.size < 4) return false
+        var inside = false
+        var j = ring.lastIndex
+        for (i in ring.indices) {
+            val a = ring[i]
+            val b = ring[j]
+            val crosses = (a.n > point.n) != (b.n > point.n) &&
+                point.e < (b.e - a.e) * (point.n - a.n) / ((b.n - a.n).let { if (abs(it) < 1e-15) 1e-15 else it }) + a.e
+            if (crosses) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    private fun finishBoundaryTraceIfNearStart(candidate: Vertex?): Boolean {
+        if (mode != Mode.BOUNDARY_TRACE || candidate == null || boundaryTracePoints.size < 3) return false
+        val first = boundaryTracePoints.first()
+        if (hypot(candidate.e - first.e, candidate.n - first.n) > 0.15) return false
+        boundaryTracePoints.add(first)
+        boundaryTraceClosed = true
+        mode = Mode.BOUNDARY_PICK
+        onBoundaryTraceClosed?.invoke()
+        invalidate()
+        return true
+    }
+
     private data class DimensionMark(val a: Vertex, val b: Vertex, val distance: Double)
     private val dimensionMarks = mutableListOf<DimensionMark>()
     private var dimensionStart: Vertex? = null
@@ -5445,6 +5587,35 @@ class PlotView(context: Context) : View(context) {
         // Polyline preview and snap graphics are rendered by the transparent
         // sibling overlay, never into PlotView pixels sampled by Android Magnifier.
 
+        // Boundary trace is a temporary visual guide only; source geometry is untouched.
+        if (boundaryTracePoints.isNotEmpty()) {
+            val path = Path()
+            boundaryTracePoints.forEachIndexed { index, vertex ->
+                val p = screen(vertex)
+                if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.color = if (boundaryTraceClosed) Color.rgb(40, 235, 155) else Color.rgb(255, 195, 45)
+            paint.strokeWidth = (0.50 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            canvas.drawPath(path, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+            paint.strokeJoin = Paint.Join.MITER
+        }
+        boundaryTraceCursor?.let { cursor ->
+            if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) {
+                val p = screen(cursor)
+                paint.style = Paint.Style.STROKE
+                paint.color = Color.rgb(255, 225, 75)
+                paint.strokeWidth = dpLocal(2f)
+                val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
+                canvas.drawCircle(p.x, p.y, radius, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(p.x, p.y, dpLocal(2.5f), paint)
+            }
+        }
+
         // CRUISE feedback is a temporary view overlay only; it is never added
         // to the document model, DXF entities, or persistence snapshots.
         cruiseCircleCenter?.let { center ->
@@ -5876,6 +6047,9 @@ class PlotView(context: Context) : View(context) {
                 if (mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END) {
                     onCruiseMove?.invoke(world(event.x, cruiseCursorY(event.y)))
                 }
+                if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) {
+                    updateBoundaryTraceCursor(event.x, event.y, append = false)
+                }
                 pointerY = event.y
                 lastX = event.x
                 lastY = event.y
@@ -5893,7 +6067,8 @@ class PlotView(context: Context) : View(context) {
                 // stationary finger must never switch the active command to selection.
                 if (mode != Mode.CURSOR && mode != Mode.POLYLINE && mode != Mode.ALIGN_PICK &&
                     mode != Mode.CRUISE_PICK && mode != Mode.CRUISE_TRACE_START && mode != Mode.CRUISE_TRACE_END &&
-                    mode != Mode.CRUISE_SIDE && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END) {
+                    mode != Mode.CRUISE_SIDE && mode != Mode.SPLIT_START && mode != Mode.SPLIT_END &&
+                    mode != Mode.BOUNDARY_TRACE && mode != Mode.BOUNDARY_PICK) {
                     val startX = event.x
                     val startY = event.y
                     val startMode = mode
@@ -5961,6 +6136,9 @@ class PlotView(context: Context) : View(context) {
                 if ((mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END) && event.pointerCount == 1) {
                     onCruiseMove?.invoke(world(event.x, cruiseCursorY(event.y)))
                     postInvalidateOnAnimation()
+                }
+                if ((mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) && event.pointerCount == 1) {
+                    updateBoundaryTraceCursor(event.x, event.y, append = mode == Mode.BOUNDARY_TRACE)
                 }
                 // Exit multi-touch before object-snap search. Previously a pinch
                 // could trigger expensive candidate scans on every zoom frame.
@@ -6062,7 +6240,11 @@ class PlotView(context: Context) : View(context) {
                 // Re-evaluate at the actual release coordinate, not the last MOVE event.
                 val releaseX = cursorX(event.x)
                 val splitPicking = mode == Mode.SPLIT_START || mode == Mode.SPLIT_END
-                val releaseY = if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y) else event.y
+                if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) {
+                    updateBoundaryTraceCursor(event.x, event.y, append = mode == Mode.BOUNDARY_TRACE)
+                }
+                val releaseY = if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y)
+                    else if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) cruiseCursorY(event.y) else event.y
                 if (splitPicking) {
                     val objectSnap = findSnapVertex(releaseX, releaseY)
                     splitSnapPreview = objectSnap ?: resolveSplitPick(releaseX, releaseY)
@@ -6185,8 +6367,8 @@ class PlotView(context: Context) : View(context) {
                     // Split-axis picks use the same offset cursor anchor as CAD drafting.
                     handleTap(releaseX, releaseY)
                 } else if ((!moved || mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END ||
-                    mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_SIDE) && !scaleDetector.isInProgress) {
-                    handleTap(event.x, if (mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END || mode == Mode.CRUISE_SIDE) cruiseCursorY(event.y) else event.y)
+                    mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_SIDE || mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) && !scaleDetector.isInProgress) {
+                    handleTap(event.x, if (mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_TRACE_START || mode == Mode.CRUISE_TRACE_END || mode == Mode.CRUISE_SIDE || mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) cruiseCursorY(event.y) else event.y)
                 }
                 snapPreview = null
                 snapKind = ""
@@ -6458,6 +6640,28 @@ class PlotView(context: Context) : View(context) {
             }
             Mode.CRUISE_PICK, Mode.CRUISE_TRACE_START, Mode.CRUISE_TRACE_END, Mode.CRUISE_SIDE ->
                 onCruiseTap?.invoke(world(x, y))
+            Mode.BOUNDARY_TRACE -> {
+                val candidate = boundaryTraceCursor ?: nearestBoundaryPoint(world(x, y))
+                if (boundaryTracePoints.isEmpty()) {
+                    if (candidate == null) onBoundaryTraceMessage?.invoke("نشانگر را روی یک LINE یا POLYLINE موجود قرار بده.")
+                    else boundaryTracePoints.add(candidate)
+                } else if (!finishBoundaryTraceIfNearStart(candidate) && candidate != null) {
+                    val last = boundaryTracePoints.last()
+                    if (hypot(candidate.e - last.e, candidate.n - last.n) >= 0.025) boundaryTracePoints.add(candidate)
+                }
+                invalidate()
+            }
+            Mode.BOUNDARY_PICK -> {
+                val candidate = world(x, y)
+                if (boundaryTraceClosed && pointInBoundary(candidate, boundaryTracePoints)) {
+                    val ring = boundaryTracePoints.dropLast(1).toList()
+                    mode = Mode.POINTS
+                    onBoundaryAreaSelected?.invoke(ring)
+                } else {
+                    onBoundaryTraceMessage?.invoke("نقطه‌ای داخل مرز بسته انتخاب کن.")
+                }
+                invalidate()
+            }
             Mode.SPLIT_START, Mode.SPLIT_END -> onSplitPointTap?.invoke(splitSnapPreview ?: world(x, y))
             Mode.CURSOR -> {
                 // Commit the resolved object-snap coordinate to the coordinate readout
