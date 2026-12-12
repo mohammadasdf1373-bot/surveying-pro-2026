@@ -2661,6 +2661,7 @@ class MainActivity : Activity() {
     private var smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.DEPTH
 
     private fun startBoundarySelection() {
+        smartParcelLayoutActive = false
         splitBoundary = null
         splitPointStart = null
         plot.snapEnabled = true
@@ -2673,6 +2674,7 @@ class MainActivity : Activity() {
     }
 
     private fun startAutoBoundary() {
+        smartParcelLayoutActive = false
         splitBoundary = null
         splitPointStart = null
         boundaryCancelButton.visibility = View.GONE
@@ -2933,6 +2935,7 @@ class MainActivity : Activity() {
             SplitGeometry.fixedWidth(polygon, splitRequestedWidth, splitAxisE, splitAxisN)
         }
         if (pieces.isNullOrEmpty() || pieces.size < 2) {
+            smartParcelLayoutActive = false
             plot.mode = PlotView.Mode.POINTS
             status.text = "با این جهت یا مقادیر واردشده، تقسیم معتبر به دست نیامد؛ مرز اصلی بدون تغییر حفظ شد."
             return
@@ -3099,6 +3102,7 @@ class MainActivity : Activity() {
                     plot.mode = PlotView.Mode.POINTS
                     splitBoundary = null
                     splitPointStart = null
+                    smartParcelLayoutActive = false
                     plot.setSplitPickBoundary(null)
                 } else {
                     accepted.add(remainder)
@@ -3112,6 +3116,7 @@ class MainActivity : Activity() {
                 plot.mode = PlotView.Mode.POINTS
                 splitBoundary = null
                 splitPointStart = null
+                smartParcelLayoutActive = false
                 plot.setSplitPickBoundary(null)
             }, LinearLayout.LayoutParams(dp(58), dp(46)))
 
