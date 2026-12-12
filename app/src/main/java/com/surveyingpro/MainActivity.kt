@@ -4246,8 +4246,12 @@ class PlotView(context: Context) : View(context) {
     private var autoBoundaryBlinkTask: Runnable? = null
     var onSplitPointTap: ((Vertex) -> Unit)? = null
     var onSplitBaselineCompleted: ((List<Vertex>) -> Unit)? = null
+    var onSplitBaselineMessage: ((String) -> Unit)? = null
     private val splitBaselinePoints = mutableListOf<Vertex>()
     private var splitBaselineCursor: Vertex? = null
+    private var splitBaselineActiveSegment: BoundaryTraceSegment? = null
+    private var splitBaselineLastScreenX = 0f
+    private var splitBaselineLastScreenY = 0f
     private var splitPickBoundary: List<Vertex>? = null
     private var splitSnapPreview: Vertex? = null
 
@@ -7093,10 +7097,77 @@ class PlotView(context: Context) : View(context) {
     fun startSplitBaselineDrawing() {
         splitBaselinePoints.clear()
         splitBaselineCursor = null
+        splitBaselineActiveSegment = null
+        splitBaselineLastScreenX = 0f
+        splitBaselineLastScreenY = 0f
         multiTouchGesture = false
+        // Reuse the same source-rail cache as Boundary: only real LINE/POLYLINE
+        // segments are eligible. The cursor is never allowed to fall back to world().
+        rebuildBoundaryTraceSegmentCache()
         mode = Mode.SPLIT_BASELINE
         onSnapOverlayInvalidated?.invoke()
         invalidate()
+    }
+
+    private fun splitBaselineProject(x: Float, y: Float): BoundaryTraceProjection? {
+        val target = PointF(x, y)
+        val active = splitBaselineActiveSegment
+        val candidates = if (active == null) {
+            boundaryCachedSegments
+        } else {
+            boundaryCachedSegments.filter { candidate ->
+                candidate.owner == active.owner &&
+                    kotlin.math.abs(candidate.index - active.index) <= 1 &&
+                    (sameBoundaryNode(candidate.a, active.a) ||
+                     sameBoundaryNode(candidate.a, active.b) ||
+                     sameBoundaryNode(candidate.b, active.a) ||
+                     sameBoundaryNode(candidate.b, active.b))
+            } + active
+        }
+        val best = candidates.distinct().mapNotNull { projectBoundarySegment(it, target) }
+            .filter { it.distancePx <= dpLocal(48f) }
+            .minByOrNull { it.distancePx } ?: return null
+
+        val previous = splitBaselineActiveSegment
+        if (previous != null && best.segment !== previous) {
+            // Insert the actual shared source vertex at every segment transition;
+            // this preserves the original kink instead of drawing a shortcut.
+            val junction = listOf(previous.a, previous.b).firstOrNull { p ->
+                sameBoundaryNode(p, best.segment.a) || sameBoundaryNode(p, best.segment.b)
+            }
+            if (junction != null) {
+                val last = splitBaselinePoints.lastOrNull()
+                if (last == null || hypot(last.e-junction.e, last.n-junction.n) > 1e-5) {
+                    splitBaselinePoints.add(junction)
+                }
+            }
+        }
+        splitBaselineActiveSegment = best.segment
+        return best
+    }
+
+    private fun updateSplitBaselineRail(x: Float, y: Float, append: Boolean) {
+        val projection = splitBaselineProject(x, y)
+        if (projection == null) {
+            splitBaselineCursor = splitBaselinePoints.lastOrNull()
+            return
+        }
+        val picked = projection.point
+        splitBaselineCursor = picked
+        if (append) {
+            val last = splitBaselinePoints.lastOrNull()
+            val lastScreen = last?.let { screen(it) }
+            if (last == null || lastScreen == null ||
+                hypot(lastScreen.x-x, lastScreen.y-y) >= dpLocal(7f)) {
+                if (last == null || hypot(picked.e-last.e, picked.n-last.n) >= 0.005) {
+                    splitBaselinePoints.add(picked)
+                }
+            }
+        }
+        splitBaselineLastScreenX = x
+        splitBaselineLastScreenY = y
+        onSnapOverlayInvalidated?.invoke()
+        postInvalidateOnAnimation()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -7109,9 +7180,17 @@ class PlotView(context: Context) : View(context) {
                     pointerY = event.y
                     multiTouchGesture = false
                     splitBaselinePoints.clear()
-                    val picked = findSnapVertex(event.x, event.y) ?: world(event.x, event.y)
-                    splitBaselinePoints.add(picked)
-                    splitBaselineCursor = picked
+                    splitBaselineActiveSegment = null
+                    val projection = splitBaselineProject(event.x, event.y)
+                    if (projection == null) {
+                        splitBaselineCursor = null
+                        onSplitBaselineMessage?.invoke("شروع مسیر باید دقیقاً روی LINE یا POLYLINE موجود و قابل انتخاب باشد؛ مسیر آزاد پذیرفته نیست.")
+                    } else {
+                        splitBaselinePoints.add(projection.point)
+                        splitBaselineCursor = projection.point
+                        splitBaselineLastScreenX = event.x
+                        splitBaselineLastScreenY = event.y
+                    }
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
                     return true
@@ -7191,6 +7270,7 @@ class PlotView(context: Context) : View(context) {
                 if (mode == Mode.SPLIT_BASELINE) {
                     splitBaselinePoints.clear()
                     splitBaselineCursor = null
+                    splitBaselineActiveSegment = null
                 }
                 moved = true
                 boxSelecting = false
@@ -7220,14 +7300,7 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 if (mode == Mode.SPLIT_BASELINE && event.pointerCount == 1 && !multiTouchGesture) {
-                    val picked = findSnapVertex(event.x, event.y) ?: world(event.x, event.y)
-                    val last = splitBaselinePoints.lastOrNull()
-                    if (last == null || hypot(screen(last).x-event.x, screen(last).y-event.y) >= dpLocal(7f)) {
-                        if (last == null || hypot(picked.e-last.e, picked.n-last.n) >= 0.005) splitBaselinePoints.add(picked)
-                    }
-                    splitBaselineCursor = picked
-                    onSnapOverlayInvalidated?.invoke()
-                    postInvalidateOnAnimation()
+                    updateSplitBaselineRail(event.x, event.y, append = true)
                     return true
                 }
                 if (mode == Mode.CURSOR && event.pointerCount == 1) {
@@ -7340,18 +7413,16 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 hidePolylineMagnifier()
                 if (mode == Mode.SPLIT_BASELINE && !multiTouchGesture) {
-                    val picked = findSnapVertex(event.x, event.y) ?: world(event.x, event.y)
-                    val last = splitBaselinePoints.lastOrNull()
-                    if (last == null || hypot(screen(last).x-event.x, screen(last).y-event.y) >= dpLocal(7f)) {
-                        if (last == null || hypot(picked.e-last.e, picked.n-last.n) >= 0.005) splitBaselinePoints.add(picked)
-                    }
+                    updateSplitBaselineRail(event.x, event.y, append = true)
                     val completed = splitBaselinePoints.toList()
                     splitBaselinePoints.clear()
                     splitBaselineCursor = null
+                    splitBaselineActiveSegment = null
                     mode = Mode.POINTS
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
-                    onSplitBaselineCompleted?.invoke(completed)
+                    if (completed.size >= 2) onSplitBaselineCompleted?.invoke(completed)
+                    else onSplitBaselineMessage?.invoke("مسیر مبنا ثبت نشد؛ باید روی یک LINE یا POLYLINE متصل حرکت کنی.")
                     return true
                 }
                 if (mode == Mode.CURSOR) {
