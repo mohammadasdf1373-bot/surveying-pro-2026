@@ -448,16 +448,15 @@ class MainActivity : Activity() {
         plot.onSplitBoundarySelected = { boundary -> onSplitBoundaryChosen(boundary) }
         plot.onBoundaryAreaSelected = { boundary ->
             boundaryCancelButton.visibility = View.GONE
-            boundaryInfoPanel.visibility = View.GONE
             plot.snapEnabled = snapEnabled
             onSplitBoundaryChosen(boundary)
         }
         plot.onBoundaryTraceClosed = { measurements ->
             status.text = "مرز بسته شد؛ اکنون داخل محدوده موردنظر را لمس کن."
-            boundaryCancelButton.visibility = View.GONE
+            boundaryCancelButton.visibility = View.VISIBLE
             boundaryInfoPanel.text = measurements
             boundaryInfoPanel.visibility = View.VISIBLE
-            plot.snapEnabled = snapEnabled
+            plot.snapEnabled = true
         }
         plot.onBoundaryTraceCancelled = {
             boundaryCancelButton.visibility = View.GONE
@@ -4286,7 +4285,7 @@ class PlotView(context: Context) : View(context) {
         if (append && mode == Mode.BOUNDARY_TRACE && snapped != null && boundaryTracePoints.isNotEmpty()) {
             boundaryPendingJunction?.let { junction ->
                 val last = boundaryTracePoints.last()
-                if (hypot(junction.e - last.e, junction.n - last.n) >= 0.005) boundaryTracePoints.add(junction)
+                if (hypot(junction.e - last.e, junction.n - last.n) >= 0.001) boundaryTracePoints.add(junction)
             }
             boundaryPendingJunction = null
             val first = boundaryTracePoints.first()
@@ -4295,7 +4294,7 @@ class PlotView(context: Context) : View(context) {
                 closeBoundaryTraceAsPolyline()
             } else {
                 val last = boundaryTracePoints.last()
-                if (hypot(snapped.e - last.e, snapped.n - last.n) >= 0.025) boundaryTracePoints.add(snapped)
+                if (hypot(snapped.e - last.e, snapped.n - last.n) >= 0.005) boundaryTracePoints.add(snapped)
             }
         }
         invalidate()
