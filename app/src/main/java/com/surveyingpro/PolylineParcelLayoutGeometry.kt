@@ -149,7 +149,7 @@ internal object PolylineParcelLayoutGeometry {
         var guard=0
         while (d < total-EPS && guard++ < 500) {
             val cut=station(path,d) ?: return null
-            val split=splitAt(f,remaining,cut) ?: break
+            val split=splitAt(f,remaining,cut) ?: return null
             result.add(makePiece(f,split.first) ?: return null)
             remaining=split.second
             d+=width
@@ -205,7 +205,8 @@ internal object PolylineParcelLayoutGeometry {
         while (d < totalSpan-EPS && guard++ < 500) {
             val band=depthBand(f,path,d,d+width,sign) ?: return null
             if (band.area<=EPS) break
-            val piece=makePiece(f,band, false)
+            val fresh=try { band.difference(covered) } catch (_: Exception) { return null }
+            val piece=makePiece(f,fresh, false)
             if (piece!=null) pieces.add(piece)
             covered=try { covered.union(band) } catch (_: Exception) { return null }
             d+=width
@@ -237,9 +238,35 @@ internal object PolylineParcelLayoutGeometry {
         if (!targetArea.isFinite() || targetArea<=EPS || !minimumWidth.isFinite() || minimumWidth<0.0) return null
         val (f,path)=frame(polygon,baseline) ?: return null
         if (depth) {
-            val width=targetArea/pathLength(path).coerceAtLeast(EPS)
-            if (minimumWidth>0.0 && width<minimumWidth) return null
-            return depthFixed(f,path,width)
+            val sign=inwardSign(f,path)
+            val totalSpan=max(f.maxX-f.minX,f.maxY-f.minY)*2.0+1.0
+            var covered: Geometry=factory.createGeometryCollection(emptyArray())
+            val result=ArrayList<SplitGeometry.Piece>()
+            var from=0.0
+            var guard=0
+            while (from < totalSpan-EPS && guard++ < 499) {
+                val maxBand=depthBand(f,path,from,totalSpan,sign) ?: return null
+                val available=try { maxBand.difference(covered) } catch (_: Exception) { return null }
+                if (available.area <= targetArea+max(1e-6,targetArea*1e-7)) break
+                var low=from+EPS
+                var high=totalSpan
+                repeat(64) {
+                    val mid=(low+high)*0.5
+                    val band=depthBand(f,path,from,mid,sign) ?: return null
+                    val fresh=try { band.difference(covered) } catch (_: Exception) { return null }
+                    if (fresh.area<targetArea) low=mid else high=mid
+                }
+                val to=(low+high)*0.5
+                if (to-from<=EPS || (minimumWidth>0.0 && to-from<minimumWidth)) return null
+                val band=depthBand(f,path,from,to,sign) ?: return null
+                val fresh=try { band.difference(covered) } catch (_: Exception) { return null }
+                result.add(makePiece(f,fresh) ?: return null)
+                covered=try { covered.union(band) } catch (_: Exception) { return null }
+                from=to
+            }
+            val tail=try { f.polygon.difference(covered) } catch (_: Exception) { return null }
+            makePiece(f,tail,true)?.let { result.add(it) }
+            return if (result.size>=2 && abs(result.sumOf { it.area }-f.polygon.area)<=max(1e-5,f.polygon.area*1e-7)) result else null
         }
         val total=pathLength(path)
         if (total<=EPS) return null
