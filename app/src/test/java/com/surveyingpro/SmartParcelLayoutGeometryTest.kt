@@ -9,7 +9,7 @@ class SmartParcelLayoutGeometryTest {
 
     @Test fun frontageWidthIsMeasuredAlongThePickedBaseline() {
         val pieces = SmartParcelLayoutGeometry.fixedWidth(
-            rectangle, 5.0, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.FRONTAGE
+            rectangle, 5.0, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.FRONTAGE, 0.0, 0.0
         )
         assertNotNull(pieces)
         assertEquals(4, pieces!!.size)
@@ -23,7 +23,7 @@ class SmartParcelLayoutGeometryTest {
 
     @Test fun depthCreatesCutsParallelToBaseline() {
         val pieces = SmartParcelLayoutGeometry.fixedWidth(
-            rectangle, 2.5, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.DEPTH
+            rectangle, 2.5, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.DEPTH, 0.0, 0.0
         )
         assertNotNull(pieces)
         assertEquals(4, pieces!!.size)
@@ -37,7 +37,7 @@ class SmartParcelLayoutGeometryTest {
 
     @Test fun targetAreaFindsFrontageWidthAndConservesWholeParcel() {
         val pieces = SmartParcelLayoutGeometry.targetArea(
-            rectangle, 50.0, 0.0, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.FRONTAGE
+            rectangle, 50.0, 0.0, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.FRONTAGE, 0.0, 0.0
         )
         assertNotNull(pieces)
         assertEquals(4, pieces!!.size)
@@ -47,7 +47,7 @@ class SmartParcelLayoutGeometryTest {
 
     @Test fun rejectedSmartParcelLeavesGeometricallyCorrectTail() {
         val remainder = SmartParcelLayoutGeometry.remainderAfterArea(
-            rectangle, 50.0, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.FRONTAGE
+            rectangle, 50.0, 1.0, 0.0, SmartParcelLayoutGeometry.Direction.FRONTAGE, 0.0, 0.0
         )
         assertNotNull(remainder)
         assertTrue(remainder!!.isRemainder)
