@@ -15,15 +15,23 @@ internal object SmartParcelLayoutGeometry {
     private fun slicingAxis(
         baselineE: Double,
         baselineN: Double,
-        direction: Direction
+        direction: Direction,
+        startE: Double,
+        startN: Double,
+        polygon: List<Vertex>
     ): Pair<Double, Double>? {
         val length = kotlin.math.hypot(baselineE, baselineN)
         if (!length.isFinite() || length <= 1e-8) return null
         val e = baselineE / length
         val n = baselineN / length
         return when (direction) {
-            Direction.FRONTAGE -> Pair(-n, e)
-            Direction.DEPTH -> Pair(e, n)
+            Direction.FRONTAGE -> Pair(n, -e)
+            Direction.DEPTH -> {
+                val centerE = polygon.map { it.e }.average()
+                val centerN = polygon.map { it.n }.average()
+                val side = (centerE - startE) * (-n) + (centerN - startN) * e
+                if (side >= 0.0) Pair(e, n) else Pair(-e, -n)
+            }
         }
     }
 
@@ -32,10 +40,12 @@ internal object SmartParcelLayoutGeometry {
         value: Double,
         baselineE: Double,
         baselineN: Double,
-        direction: Direction
+        direction: Direction,
+        startE: Double,
+        startN: Double
     ): List<SplitGeometry.Piece>? {
         if (!value.isFinite() || value <= 0.0) return null
-        val axis = slicingAxis(baselineE, baselineN, direction) ?: return null
+        val axis = slicingAxis(baselineE, baselineN, direction, startE, startN, polygon) ?: return null
         return SplitGeometry.fixedWidth(polygon, value, axis.first, axis.second)
     }
 
@@ -45,11 +55,13 @@ internal object SmartParcelLayoutGeometry {
         minimumWidth: Double,
         baselineE: Double,
         baselineN: Double,
-        direction: Direction
+        direction: Direction,
+        startE: Double,
+        startN: Double
     ): List<SplitGeometry.Piece>? {
         if (!area.isFinite() || area <= 0.0 ||
             !minimumWidth.isFinite() || minimumWidth < 0.0) return null
-        val axis = slicingAxis(baselineE, baselineN, direction) ?: return null
+        val axis = slicingAxis(baselineE, baselineN, direction, startE, startN, polygon) ?: return null
         return SplitGeometry.targetArea(polygon, area, minimumWidth, axis.first, axis.second)
     }
 
@@ -58,9 +70,11 @@ internal object SmartParcelLayoutGeometry {
         acceptedArea: Double,
         baselineE: Double,
         baselineN: Double,
-        direction: Direction
+        direction: Direction,
+        startE: Double,
+        startN: Double
     ): SplitGeometry.Piece? {
-        val axis = slicingAxis(baselineE, baselineN, direction) ?: return null
+        val axis = slicingAxis(baselineE, baselineN, direction, startE, startN, polygon) ?: return null
         return SplitGeometry.remainderAfterArea(polygon, acceptedArea, axis.first, axis.second)
     }
 }
