@@ -174,6 +174,8 @@ class MainActivity : Activity() {
     private lateinit var snapOverlay: View
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
+    private lateinit var boundaryCancelButton: Button
+    private lateinit var boundaryInfoPanel: TextView
     private var splitReviewPanel: View? = null
 
     private enum class DrawMode { POINTS, FREE }
@@ -444,8 +446,25 @@ class MainActivity : Activity() {
         plot.onAlignPointTap = { vertex -> handleAlignPointPicked(vertex) }
         plot.onMovePointTap = { vertex -> handleMovePointPicked(vertex) }
         plot.onSplitBoundarySelected = { boundary -> onSplitBoundaryChosen(boundary) }
-        plot.onBoundaryAreaSelected = { boundary -> onSplitBoundaryChosen(boundary) }
-        plot.onBoundaryTraceClosed = { status.text = "مرز بسته شد؛ اکنون داخل محدوده موردنظر را لمس کن." }
+        plot.onBoundaryAreaSelected = { boundary ->
+            boundaryCancelButton.visibility = View.GONE
+            boundaryInfoPanel.visibility = View.GONE
+            plot.snapEnabled = snapEnabled
+            onSplitBoundaryChosen(boundary)
+        }
+        plot.onBoundaryTraceClosed = { measurements ->
+            status.text = "مرز بسته شد؛ اکنون داخل محدوده موردنظر را لمس کن."
+            boundaryCancelButton.visibility = View.GONE
+            boundaryInfoPanel.text = measurements
+            boundaryInfoPanel.visibility = View.VISIBLE
+            plot.snapEnabled = snapEnabled
+        }
+        plot.onBoundaryTraceCancelled = {
+            boundaryCancelButton.visibility = View.GONE
+            boundaryInfoPanel.visibility = View.GONE
+            plot.snapEnabled = snapEnabled
+            status.text = "عملیات انتخاب باندری لغو شد؛ نقشه اصلی بدون تغییر ماند."
+        }
         plot.onBoundaryTraceMessage = { message -> status.text = message }
         plot.onSplitPointTap = { vertex -> onSplitPointChosen(vertex) }
         plot.onPointTap = { point ->
@@ -597,6 +616,51 @@ class MainActivity : Activity() {
             -2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         ).apply {
             bottomMargin = dp(12)
+        })
+
+        boundaryInfoPanel = TextView(this).apply {
+            textSize = 12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            textDirection = View.TEXT_DIRECTION_LTR
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.argb(225, 15, 29, 43))
+                cornerRadius = dp(9).toFloat()
+                setStroke(dp(1), Color.rgb(45, 205, 155))
+            }
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+        }
+        mapContainer.addView(boundaryInfoPanel, FrameLayout.LayoutParams(
+            -2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply {
+            topMargin = dp(8)
+            leftMargin = dp(8)
+            rightMargin = dp(58)
+        })
+        boundaryCancelButton = Button(this).apply {
+            text = "×"
+            textSize = 25f
+            isAllCaps = false
+            minWidth = dp(44)
+            minimumWidth = dp(44)
+            minHeight = dp(44)
+            minimumHeight = dp(44)
+            setPadding(0, 0, 0, dp(3))
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(185, 55, 62))
+            contentDescription = "لغو عملیات انتخاب باندری"
+            elevation = dp(9).toFloat()
+            visibility = View.GONE
+            setOnClickListener { plot.cancelBoundaryTrace() }
+        }
+        mapContainer.addView(boundaryCancelButton, FrameLayout.LayoutParams(
+            dp(48), dp(48), Gravity.TOP or Gravity.RIGHT
+        ).apply {
+            topMargin = dp(8)
+            rightMargin = dp(8)
         })
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -2514,8 +2578,11 @@ class MainActivity : Activity() {
     private fun startBoundarySelection() {
         splitBoundary = null
         splitPointStart = null
+        plot.snapEnabled = true
+        boundaryInfoPanel.visibility = View.GONE
+        boundaryCancelButton.visibility = View.VISIBLE
         plot.startBoundaryTrace()
-        status.text = "نقطه شروع مرز را روی LINE یا POLYLINE انتخاب کن؛ نشانگر ۱۸۰ پیکسل بالاتر از انگشت است."
+        status.text = "اسنپ باندری به‌صورت خودکار فعال است؛ نقطه شروع را روی LINE یا POLYLINE انتخاب کن."
     }
 
     private fun startSplitCommand() {
@@ -4210,6 +4277,10 @@ class PlotView(context: Context) : View(context) {
         val raw = world(boundaryCursorScreenX, boundaryCursorScreenY)
         boundaryTraceCursor = nearestBoundaryPoint(raw, allowAdvance = append)
         val snapped = boundaryTraceCursor
+        // Boundary snap is mandatory and independent of the global Snap toggle.
+        snapPreview = snapped
+        snapKind = if (snapped != null) "BOUNDARY" else ""
+        onSnapOverlayInvalidated?.invoke()
         if (append && mode == Mode.BOUNDARY_TRACE && snapped != null && boundaryTracePoints.isNotEmpty()) {
             boundaryPendingJunction?.let { junction ->
                 val last = boundaryTracePoints.last()
