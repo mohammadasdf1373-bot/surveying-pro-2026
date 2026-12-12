@@ -6378,7 +6378,7 @@ class PlotView(context: Context) : View(context) {
             }
             paint.style = Paint.Style.STROKE
             paint.color = if (boundaryTraceClosed) Color.rgb(40, 235, 155) else Color.rgb(255, 195, 45)
-            paint.strokeWidth = if (boundaryTraceClosed) dpLocal(2f) else (0.50 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
+            paint.strokeWidth = if (boundaryTraceClosed) dpLocal(2f) else (0.10 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
             paint.strokeCap = Paint.Cap.ROUND
             paint.strokeJoin = Paint.Join.ROUND
             canvas.drawPath(path, paint)
@@ -6902,6 +6902,15 @@ class PlotView(context: Context) : View(context) {
                 multiTouchGesture = true
                 moved = true
                 boxSelecting = false
+                // Suspend the rail cursor for the entire pinch. Keep committed
+                // vertices intact; the next fresh finger-down reacquires the rail.
+                boundaryTraceCursor = null
+                boundaryActiveSegment = null
+                boundaryPendingJunction = null
+                boundaryActiveProgress = 0.0
+                boundaryStartProgress = 0.0
+                snapPreview = null
+                snapKind = ""
                 lastMultiTouchFocusX = (0 until event.pointerCount).map { event.getX(it) }.average().toFloat()
                 lastMultiTouchFocusY = (0 until event.pointerCount).map { event.getY(it) }.average().toFloat()
                 // A pinch is a view gesture, never a snap-picking gesture.
@@ -6923,11 +6932,21 @@ class PlotView(context: Context) : View(context) {
                     return true
                 }
                 if ((mode == Mode.CRUISE_PICK || mode == Mode.CRUISE_TRACE_START ||
-                    mode == Mode.CRUISE_TRACE_END) && event.pointerCount == 1) {
+                    mode == Mode.CRUISE_TRACE_END) && event.pointerCount == 1 && !multiTouchGesture) {
                     onCruiseMove?.invoke(world(cursorX(event.x), cruiseCursorY(event.y)))
                     postInvalidateOnAnimation()
                 }
-                if ((mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) && event.pointerCount == 1) {
+                // Once a pinch has started, the remaining finger must not resume
+                // Boundary tracking after ACTION_POINTER_UP. Wait for a fresh DOWN.
+                if (multiTouchGesture && event.pointerCount == 1) {
+                    moved = true
+                    snapPreview = null
+                    snapKind = ""
+                    boundaryTraceCursor = null
+                    postInvalidateOnAnimation()
+                    return true
+                }
+                if ((mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) && event.pointerCount == 1 && !multiTouchGesture) {
                     // Advance the rail-locked cursor on every MOVE, just like Offset.
                     // Commit a vertex only on ACTION_UP; never freeze the guide between taps.
                     updateBoundaryTraceCursor(
