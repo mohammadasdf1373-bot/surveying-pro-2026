@@ -4285,11 +4285,11 @@ class PlotView(context: Context) : View(context) {
         return boundaryTracePoints.lastOrNull() ?: railPoint
     }
 
-    private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean) {
+    private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean, advance: Boolean = append) {
         boundaryCursorScreenX = cursorX(fingerX)
         boundaryCursorScreenY = cruiseCursorY(fingerY)
         val raw = world(boundaryCursorScreenX, boundaryCursorScreenY)
-        boundaryTraceCursor = nearestBoundaryPoint(raw, allowAdvance = append)
+        boundaryTraceCursor = nearestBoundaryPoint(raw, allowAdvance = advance)
         val snapped = boundaryTraceCursor
         // Boundary snap is mandatory and independent of the global Snap toggle.
         snapPreview = snapped
@@ -5923,6 +5923,14 @@ class PlotView(context: Context) : View(context) {
                 val p = screen(vertex)
                 if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
             }
+            // Live rubber-band: the yellow guide follows the snapped Offset cursor
+            // continuously, while the committed vertices remain unchanged.
+            if (!boundaryTraceClosed) {
+                boundaryTraceCursor?.let { cursor ->
+                    val p = screen(cursor)
+                    path.lineTo(p.x, p.y)
+                }
+            }
             paint.style = Paint.Style.STROKE
             paint.color = if (boundaryTraceClosed) Color.rgb(40, 235, 155) else Color.rgb(255, 195, 45)
             paint.strokeWidth = if (boundaryTraceClosed) dpLocal(2f) else (0.50 * baseScale * zoom).toFloat().coerceAtLeast(0.1f)
@@ -6473,7 +6481,15 @@ class PlotView(context: Context) : View(context) {
                     postInvalidateOnAnimation()
                 }
                 if ((mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) && event.pointerCount == 1) {
-                    updateBoundaryTraceCursor(event.x, event.y, append = mode == Mode.BOUNDARY_TRACE)
+                    // Advance the rail-locked cursor on every MOVE, just like Offset.
+                    // Commit a vertex only on ACTION_UP; never freeze the guide between taps.
+                    updateBoundaryTraceCursor(
+                        event.x, event.y,
+                        append = false,
+                        advance = mode == Mode.BOUNDARY_TRACE
+                    )
+                    postInvalidateOnAnimation()
+                    return true
                 }
                 // Exit multi-touch before object-snap search. Previously a pinch
                 // could trigger expensive candidate scans on every zoom frame.
@@ -6585,7 +6601,7 @@ class PlotView(context: Context) : View(context) {
                     splitSnapPreview = objectSnap ?: resolveSplitPick(releaseX, releaseY)
                     snapPreview = splitSnapPreview
                     if (objectSnap == null && splitSnapPreview != null) snapKind = "NEAR"
-                } else {
+                } else if (mode != Mode.BOUNDARY_TRACE && mode != Mode.BOUNDARY_PICK) {
                     splitSnapPreview = null
                     snapPreview = if (mode == Mode.POLYLINE || mode == Mode.DIMENSION || mode == Mode.ALIGN_PICK) findSnapVertex(releaseX, releaseY) else null
                 }
