@@ -4343,10 +4343,6 @@ class PlotView(context: Context) : View(context) {
 
         // Always use the current projection, including reverse finger movement.
         boundaryActiveProgress = projection.t
-        boundaryTravelDirection = when {
-            projection.t > 0.0005 -> if (active === boundaryActiveSegment) boundaryTravelDirection else 1
-            else -> boundaryTravelDirection
-        }
         boundaryLastRawScreenX = target.x
         boundaryLastRawScreenY = target.y
 
