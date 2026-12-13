@@ -11,8 +11,8 @@ android {
         applicationId = "com.surveyingpro"
         minSdk = 23
         targetSdk = 28
-        versionCode = 19
-        versionName = "0.19-dxflib-lab"
+        versionCode = 20
+        versionName = "0.20-fixed-frontage-test"
 
         externalNativeBuild {
             cmake { cppFlags += listOf("-std=c++11", "-fexceptions", "-frtti") }
