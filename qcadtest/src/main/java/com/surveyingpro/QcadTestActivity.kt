@@ -42,7 +42,7 @@ class QcadTestActivity : Activity() {
             setOnClickListener { initializeQcad() }
         })
         root.addView(Button(this).apply {
-            text = "۳) انتخاب DXF و آزمایش واردکننده واقعی"
+            text = "۳) انتخاب DXF و استخراج هندسه با QCAD"
             setOnClickListener { chooseDxf() }
         })
         setContentView(root)
@@ -81,7 +81,6 @@ class QcadTestActivity : Activity() {
         }
         report.text = "در حال راه‌اندازی Qt و هسته QCAD روی نخ اصلی Android..."
         // QCoreApplication must be created on Android's main/UI thread.
-        // Calling it from the previous worker Thread caused the app to terminate.
         try {
             initialized = QcadNative.initializeNative()
             report.text = if (initialized) {
@@ -115,15 +114,23 @@ class QcadTestActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 501 || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        report.text = "در حال کپی فایل و اجرای RDxfImporter..."
+        report.text = "در حال کپی DXF و اجرای واردکنندهٔ واقعی QCAD..."
         Thread {
             try {
                 val input = File(cacheDir, "qcad_test_input.dxf")
                 contentResolver.openInputStream(uri)!!.use { src ->
                     input.outputStream().use { dst -> src.copyTo(dst) }
                 }
-                val result = QcadNative.importProbe(input.absolutePath)
-                runOnUiThread { report.text = "گزارش واردکننده QCAD:\\n$result" }
+                val geometry = File(cacheDir, "qcad_geometry.jsonl")
+                val result = QcadNative.importToFile(input.absolutePath, geometry.absolutePath)
+                val details = buildString {
+                    appendLine("گزارش واردکننده: $result")
+                    appendLine("حجم DXF ورودی: ${input.length()} بایت")
+                    appendLine("فایل هندسه ساخته شد: ${geometry.exists()}")
+                    appendLine("حجم خروجی هندسه: ${if (geometry.exists()) geometry.length() else 0} بایت")
+                    if (geometry.exists()) appendLine("مسیر خروجی: ${geometry.absolutePath}")
+                }
+                runOnUiThread { report.text = details }
             } catch (t: Throwable) {
                 runOnUiThread { report.text = "خطای اجرای واردکننده:\\n" + android.util.Log.getStackTraceString(t) }
             }
