@@ -3045,11 +3045,9 @@ class MainActivity : Activity() {
                 )
             } else null
         } else if (experimentalManualSplitActive) {
-            val baseline = splitPointStart
-            if (baseline == null) null else SplitGeometry.fixedFrontageTargetArea(
-                polygon, splitRequestedWidth, splitTargetArea,
-                splitAxisE, splitAxisN, baseline
-            )
+            if (smartParcelBaseline.size >= 2) PolylineParcelLayoutGeometry.fixedFrontageTargetArea(
+                polygon, splitRequestedWidth, splitTargetArea, smartParcelBaseline
+            ) else null
         } else if (!splitManual) {
             SplitGeometry.equalArea(polygon, splitCount, splitAxisE, splitAxisN)
         } else if (useAzimuthArea) {
