@@ -3035,6 +3035,7 @@ class MainActivity : Activity() {
         }
         if (pieces.isNullOrEmpty() || pieces.size < 2) {
             smartParcelLayoutActive = false
+            experimentalManualSplitActive = false
             plot.mode = PlotView.Mode.POINTS
             status.text = "با این جهت یا مقادیر واردشده، تقسیم معتبر به دست نیامد؛ مرز اصلی بدون تغییر حفظ شد."
             return
@@ -3210,6 +3211,7 @@ class MainActivity : Activity() {
                     splitBoundary = null
                     splitPointStart = null
                     smartParcelLayoutActive = false
+                    experimentalManualSplitActive = false
                     plot.setSplitPickBoundary(null)
                 } else {
                     accepted.add(remainder)
