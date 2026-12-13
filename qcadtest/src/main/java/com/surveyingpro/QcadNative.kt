@@ -16,4 +16,5 @@ object QcadNative {
 
     external fun initializeNative(): Boolean
     external fun importProbe(path: String): String
+    external fun importToFile(inputPath: String, outputPath: String): String
 }
