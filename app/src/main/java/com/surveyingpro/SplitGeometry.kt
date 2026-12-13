@@ -407,7 +407,8 @@ internal object SplitGeometry {
                 val mid = (low + high) * 0.5
                 val candidate = wedge(u0, u1, v0, mid) ?: return null
                 val growsWithV = farV > baseV
-                if ((candidate.area < targetArea) == growsWithV) low = mid else high = mid
+                val moveLow = if (growsWithV) candidate.area < targetArea else candidate.area > targetArea
+                if (moveLow) low = mid else high = mid
             }
             val chosenV = (low + high) * 0.5
             val clipped = wedge(u0, u1, v0, chosenV) ?: break
