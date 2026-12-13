@@ -195,6 +195,105 @@ internal object PolylineParcelLayoutGeometry {
         } catch (_: Exception) { null }
     }
 
+    private fun pathPosition(path: List<P>, distance: Double): Pair<Int,Double>? {
+        var remaining = distance.coerceAtLeast(0.0)
+        for (i in 0 until path.lastIndex) {
+            val a=path[i]; val b=path[i+1]
+            val length=hypot(b.x-a.x,b.y-a.y)
+            if (length<=EPS) continue
+            if (remaining<=length || i==path.lastIndex-1) {
+                return i to (remaining/length).coerceIn(0.0,1.0)
+            }
+            remaining-=length
+        }
+        return null
+    }
+
+    /** Slice two corresponding paths using the same source-segment parameters. */
+    private fun correspondingSlice(source: List<P>, shifted: List<P>, from: Double, to: Double): Pair<List<P>,List<P>>? {
+        val a=pathPosition(source,from) ?: return null
+        val b=pathPosition(source,to) ?: return null
+        fun interpolate(path: List<P>, index: Int, t: Double): P {
+            val p=path[index]; val q=path[index+1]
+            return P(p.x+(q.x-p.x)*t,p.y+(q.y-p.y)*t)
+        }
+        val base=ArrayList<P>()
+        val offset=ArrayList<P>()
+        base.add(interpolate(source,a.first,a.second))
+        offset.add(interpolate(shifted,a.first,a.second))
+        for (i in a.first+1..b.first) {
+            if (i<source.size && i<=b.first) {
+                base.add(source[i])
+                offset.add(shifted[i])
+            }
+        }
+        base.add(interpolate(source,b.first,b.second))
+        offset.add(interpolate(shifted,b.first,b.second))
+        return base to offset
+    }
+
+    /**
+     * Fixed frontage width with target area per parcel. Each parcel is bounded
+     * by the exact traced baseline interval and a solved inward offset curve;
+     * bent baseline vertices are preserved and the unallocated tail remains one
+     * geometry remainder. Source CAD entities are never edited.
+     */
+    fun fixedFrontageTargetArea(
+        polygon: List<Vertex>,
+        frontage: Double,
+        targetArea: Double,
+        baseline: List<Vertex>
+    ): List<SplitGeometry.Piece>? {
+        if (!frontage.isFinite() || frontage<=EPS || !targetArea.isFinite() || targetArea<=EPS) return null
+        val (f,path)=frame(polygon,baseline) ?: return null
+        val total=pathLength(path)
+        if (total<=frontage+EPS) return null
+        val sign=inwardSign(f,path)
+        val maxDepth=max(f.maxX-f.minX,f.maxY-f.minY)*4.0+10.0
+        var remaining: Geometry=f.polygon
+        val result=ArrayList<SplitGeometry.Piece>()
+        var from=0.0
+        var guard=0
+        val areaTolerance=max(1e-5,targetArea*1e-6)
+
+        fun frontageBand(start: Double,end: Double,depth: Double): Geometry? {
+            val shifted=offsetPath(path,depth,sign)
+            val slices=correspondingSlice(path,shifted,start,end) ?: return null
+            val ring=slices.first.map { Coordinate(it.x,it.y) } +
+                slices.second.asReversed().map { Coordinate(it.x,it.y) }
+            if (ring.size<4) return null
+            val closed=ring+ring.first()
+            return try {
+                val strip=factory.createPolygon(factory.createLinearRing(closed.toTypedArray()))
+                f.polygon.intersection(strip)
+            } catch (_: Exception) { null }
+        }
+
+        while (from+frontage<=total+EPS && guard++<499) {
+            val end=from+frontage
+            val maximum=frontageBand(from,end,maxDepth) ?: return null
+            val available=try { remaining.intersection(maximum) } catch (_: Exception) { return null }
+            if (available.area<targetArea-areaTolerance) break
+            var low=0.0
+            var high=maxDepth
+            repeat(72) {
+                val mid=(low+high)*0.5
+                val band=frontageBand(from,end,mid) ?: return null
+                val clipped=try { remaining.intersection(band) } catch (_: Exception) { return null }
+                if (clipped.area<targetArea) low=mid else high=mid
+            }
+            val chosen=frontageBand(from,end,(low+high)*0.5) ?: return null
+            val pieceGeometry=try { remaining.intersection(chosen) } catch (_: Exception) { return null }
+            if (abs(pieceGeometry.area-targetArea)>max(areaTolerance,targetArea*1e-5)) break
+            result.add(makePiece(f,pieceGeometry) ?: return null)
+            remaining=try { remaining.difference(pieceGeometry) } catch (_: Exception) { return null }
+            from=end
+        }
+        if (result.isEmpty()) return null
+        makePiece(f,remaining,true)?.let { result.add(it) }
+        return if (result.size>=2 && abs(result.sumOf { it.area }-f.polygon.area)<=max(1e-5,f.polygon.area*1e-7)) result else null
+    }
+
     private fun depthFixed(f: Frame, path: List<P>, width: Double): List<SplitGeometry.Piece>? {
         val sign=inwardSign(f,path)
         val totalSpan=max(f.maxX-f.minX,f.maxY-f.minY)*2.0+1.0
