@@ -338,6 +338,7 @@ class MainActivity : Activity() {
         ))
         category("تفکیک", Color.rgb(24, 132, 92), listOf(
             "تفکیک زمین" to { startSplitCommand() },
+            "تفکیک آزمایشی (بر ثابت + مساحت هدف)" to { startExperimentalManualSplit() },
             "تفکیک هوشمند قطعات" to { startSmartParcelLayout() },
             "انتخاب باندری" to { startBoundarySelection() },
             "باندری اتوماتیک" to { startAutoBoundary() }
@@ -2653,6 +2654,7 @@ class MainActivity : Activity() {
     private var splitPointStart: Vertex? = null
     private var splitCount = 0
     private var splitManual = false
+    private var experimentalManualSplitActive = false
     private var splitRequestedWidth = 0.0
     private var splitMinimumWidth = 0.0
     private var splitTargetArea = 0.0
@@ -2701,6 +2703,14 @@ class MainActivity : Activity() {
         }, 350L)
     }
 
+    private fun startExperimentalManualSplit() {
+        experimentalManualSplitActive = true
+        smartParcelLayoutActive = false
+        splitManual = true
+        startSplitCommand()
+        status.text = "تفکیک آزمایشی: مرز زمین را انتخاب کن."
+    }
+
     private fun startSplitCommand() {
         smartParcelLayoutActive = false
         splitBoundary = null
@@ -2728,6 +2738,11 @@ class MainActivity : Activity() {
             return
         }
         splitBoundary = boundary
+        if (experimentalManualSplitActive) {
+            splitManual = true
+            beginSplitAxisPick()
+            return
+        }
         if (smartParcelLayoutActive) {
             AlertDialog.Builder(this).setTitle("روش تفکیک هوشمند")
                 .setItems(arrayOf(
@@ -2895,8 +2910,45 @@ class MainActivity : Activity() {
                     }.show()
             }
         } else {
-            if (splitManual) askManualAzimuthChoice() else calculateSplit(false)
+            if (experimentalManualSplitActive) askExperimentalFrontageArea()
+            else if (splitManual) askManualAzimuthChoice() else calculateSplit(false)
         }
+    }
+
+    private fun askExperimentalFrontageArea() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), 0)
+        }
+        val frontageInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "بر ثابت هر قطعه (متر)"
+            setTextColor(Color.BLACK)
+        }
+        val areaInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "مساحت هدف هر قطعه (مترمربع)"
+            setTextColor(Color.BLACK)
+        }
+        panel.addView(frontageInput)
+        panel.addView(areaInput)
+        AlertDialog.Builder(this).setTitle("تفکیک آزمایشی؛ بر ثابت و مساحت هدف")
+            .setView(panel)
+            .setPositiveButton("نمایش قطعات") { _, _ ->
+                val frontage = frontageInput.text.toString().replace(',', '.').toDoubleOrNull()
+                val target = areaInput.text.toString().replace(',', '.').toDoubleOrNull()
+                if (frontage == null || !frontage.isFinite() || frontage <= 0.0 ||
+                    target == null || !target.isFinite() || target <= 0.0) {
+                    status.text = "بر و مساحت هدف باید عددهای بزرگ‌تر از صفر باشند."
+                    return@setPositiveButton
+                }
+                splitRequestedWidth = frontage
+                splitTargetArea = target
+                calculateSplit(true)
+            }.setNegativeButton("لغو") { _, _ ->
+                experimentalManualSplitActive = false
+                plot.mode = PlotView.Mode.POINTS
+            }.show()
     }
 
     private fun askSmartParcelWidth(prompt: String) {
@@ -2968,6 +3020,12 @@ class MainActivity : Activity() {
                     smartParcelLayoutDirection == SmartParcelLayoutGeometry.Direction.DEPTH
                 )
             } else null
+        } else if (experimentalManualSplitActive) {
+            val baseline = splitPointStart
+            if (baseline == null) null else SplitGeometry.fixedFrontageTargetArea(
+                polygon, splitRequestedWidth, splitTargetArea,
+                splitAxisE, splitAxisN, baseline
+            )
         } else if (!splitManual) {
             SplitGeometry.equalArea(polygon, splitCount, splitAxisE, splitAxisN)
         } else if (useAzimuthArea) {
@@ -3035,6 +3093,7 @@ class MainActivity : Activity() {
             splitBoundary = null
             splitPointStart = null
             smartParcelLayoutActive = false
+            experimentalManualSplitActive = false
             plot.setSplitPickBoundary(null)
         }
 
@@ -3127,7 +3186,7 @@ class MainActivity : Activity() {
 
             panel.addView(actionButton("خیر", Color.rgb(185, 62, 67)) {
                 clearSplitReviewPanel()
-                val remainder = if (smartParcelLayoutActive) {
+                val remainder = if (smartParcelLayoutActive || experimentalManualSplitActive) {
                     val tail = pieces.drop(index)
                     if (tail.isEmpty()) null else {
                         val components = tail.flatMap { it.components.ifEmpty { listOf(it.vertices) } }
@@ -3165,6 +3224,7 @@ class MainActivity : Activity() {
                 splitBoundary = null
                 splitPointStart = null
                 smartParcelLayoutActive = false
+                experimentalManualSplitActive = false
                 plot.setSplitPickBoundary(null)
             }, LinearLayout.LayoutParams(dp(58), dp(46)))
 
