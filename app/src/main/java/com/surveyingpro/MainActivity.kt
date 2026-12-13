@@ -3072,8 +3072,8 @@ class MainActivity : Activity() {
                 val redistributedTarget = totalArea / regularCount
                 val message = "تعداد قطعات با مساحت هدف " +
                     String.format(Locale.US, "%.2f", splitTargetArea) + " مترمربع: " + regularCount +
-                    "\\nمساحت باقی‌مانده: " + String.format(Locale.US, "%.2f", remainder.area) + " مترمربع" +
-                    "\\nبر ثابت هر قطعه همان " + String.format(Locale.US, "%.2f", splitRequestedWidth) + " متر باقی می‌ماند."
+                    "\nمساحت باقی‌مانده: " + String.format(Locale.US, "%.2f", remainder.area) + " مترمربع" +
+                    "\nبر ثابت هر قطعه همان " + String.format(Locale.US, "%.2f", splitRequestedWidth) + " متر باقی می‌ماند."
                 AlertDialog.Builder(this).setTitle("تعیین تکلیف مساحت باقی‌مانده")
                     .setMessage(message)
                     .setPositiveButton("سرشکن بین قطعات") { _, _ ->
