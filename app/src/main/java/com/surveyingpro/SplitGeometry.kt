@@ -347,12 +347,6 @@ internal object SplitGeometry {
     }
 
     /**
-     * Experimental manual layout: each parcel receives a fixed frontage interval
-     * along the picked boundary. The far end of each new cut is adjusted until
-     * the clipped wedge reaches the requested area. The unallocated geometry is
-     * returned as one explicit remainder; source geometry is never modified.
-     */
-    /**
      * Fixed-frontage / target-area subdivision.
      * Each parcel occupies the next fixed interval along the selected boundary.
      * Its depth is solved independently against the actual clipped source
