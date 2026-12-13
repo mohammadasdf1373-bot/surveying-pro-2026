@@ -483,7 +483,7 @@ class MainActivity : Activity() {
         // Parcel picking reuses the automatic closed-boundary detector:
         // a single tap inside a parcel resolves the smallest enclosing ring.
         plot.onAutoBoundarySelected = { ring ->
-            boundaryInfoPanel.text = "پارسل شناسایی شد؛ " + plot.boundaryTraceStats(ring)
+            boundaryInfoPanel.text = "پارسل شناسایی شد؛ مساحت " + String.format(Locale.US, "%.2f", SplitGeometry.area(ring)) + " مترمربع"
             boundaryInfoPanel.visibility = View.VISIBLE
             onSplitBoundaryChosen(ring + ring.first())
         }
