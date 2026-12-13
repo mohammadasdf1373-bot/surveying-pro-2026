@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   qcad-android-arm64:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
       - name: Checkout QCAD port branch and pinned submodules
@@ -208,6 +208,37 @@ jobs:
           path: qcadtest/build/outputs/apk/debug/qcadtest-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Run QCAD importer on Android ARM64 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: arm64-v8a
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            APK="qcadtest/build/outputs/apk/debug/qcadtest-debug.apk"
+            adb install -r "$APK"
+            adb logcat -c
+            adb shell am force-stop com.surveyingpro.qcadtest || true
+            adb shell am start -n com.surveyingpro.qcadtest/com.surveyingpro.QcadTestActivity
+            for attempt in $(seq 1 60); do
+              RESULT="$(adb logcat -d -s QCAD_SMOKE_RESULT:I QCAD_SMOKE_RESULT:E)"
+              if echo "$RESULT" | grep -q "IMPORT_PASS"; then
+                echo "$RESULT"
+                exit 0
+              fi
+              if echo "$RESULT" | grep -Eq "LOAD_FAILED|INITIALIZE_FAILED|IMPORT_FAIL|IMPORT_EXCEPTION"; then
+                echo "$RESULT"
+                exit 1
+              fi
+              sleep 2
+            done
+            echo "Timed out waiting for QCAD importer result."
+            adb logcat -d -s QCAD_SMOKE_RESULT:I QCAD_SMOKE_RESULT:E
+            exit 1
 
       - name: Verify native QCAD library and ABI
         shell: bash
