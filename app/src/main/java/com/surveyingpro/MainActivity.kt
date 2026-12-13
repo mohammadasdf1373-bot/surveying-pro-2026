@@ -17,6 +17,7 @@ import android.webkit.JavascriptInterface
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import java.io.File
 import android.view.*
 import android.widget.*
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -192,6 +193,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Qt requires QCoreApplication to be created on Android's main thread.
+        // DXF parsing itself remains on the background import worker.
+        if (QcadNative.isAvailable()) {
+            try { QcadNative.initializeNative() } catch (_: Throwable) { /* legacy importer remains available */ }
+        }
         usb = getSystemService(USB_SERVICE) as UsbManager
 
         val root = LinearLayout(this).apply {
@@ -1059,52 +1065,162 @@ class MainActivity : Activity() {
      */
     private fun importDxf(uri: Uri) {
         val staging = GeometryStore()
-        // Keep only a small bounded batch in memory; index each batch under one
-        // GeometryStore lock instead of synchronizing once per imported entity.
-        val entityBatch = ArrayList<CadEntity>(DXF_IMPORT_BATCH_SIZE)
-        fun flushEntityBatch() {
-            if (entityBatch.isEmpty()) return
-            staging.addAll(entityBatch)
-            entityBatch.clear()
-        }
-        try {
-            val input = contentResolver.openInputStream(uri)
-                ?: throw Exception("فایل DXF خوانده نشد.")
-            val summary = input.use { stream ->
-                val result = DxfStreamReader.read(stream, onEntity = { entity ->
-                    entityBatch.add(entity)
-                    if (entityBatch.size >= DXF_IMPORT_BATCH_SIZE) flushEntityBatch()
-                }, onProgress = { bytes ->
-                    if (bytes % 1_000_000L < 40_000L) {
-                        runOnUiThread {
-                            status.text = "ورود با موتور CAD سریع… ${bytes / 1_000_000L} MB"
-                        }
-                    }
-                })
-                flushEntityBatch()
-                result
-            }
-            if (summary.importedEntities == 0) {
-                throw Exception(
-                    "موتور سریع هیچ عارضه هندسی پشتیبانی‌شده‌ای پیدا نکرد. " +
-                    "انواع شناسایی‌شده: ${summary.unsupportedTypes.take(8).joinToString().ifBlank { "نامشخص" }}"
-                )
-            }
-            runOnUiThread {
-                // DXF import is additive: keep every entity already present in this map.
-                // Only New Map calls clearDrawingState() and starts with an empty CAD store.
-                plot.appendCadGeometry(staging)
-                plot.resetView()
-                status.text = if (summary.unsupportedEntities > 0) {
-                    "ورود با موتور CAD سریع انجام شد | عوارض: ${summary.importedEntities} | " +
-                    "موارد پشتیبانی‌نشده و ردشده: ${summary.unsupportedEntities} " +
-                    "(${summary.unsupportedTypes.take(5).joinToString()})"
-                } else {
-                    "DXF با موتور CAD سریع وارد شد | عوارض: ${summary.importedEntities}"
+        var qcadEntityCount: Int? = null
+        var qcadGeometryCount: Int? = null
+        var qcadDiagnostic: String? = null
+        var qcadGeometryLoaded = false
+
+        // QCAD is now the primary geometry source when its native ARM64 runtime is present.
+        // Geometry is streamed as JSONL so a large drawing is never materialized as one JSON string.
+        if (QcadNative.isAvailable()) {
+            val nativeInput = File.createTempFile("survey-qcad-", ".dxf", cacheDir)
+            val nativeGeometry = File.createTempFile("survey-qcad-geometry-", ".jsonl", cacheDir)
+            try {
+                runOnUiThread { status.text = "در حال ورود هندسه با موتور اصلی QCAD…" }
+                contentResolver.openInputStream(uri)?.use { source ->
+                    nativeInput.outputStream().buffered().use { target -> source.copyTo(target) }
+                } ?: throw Exception("فایل DXF خوانده نشد.")
+                if (!QcadNative.initializeNative()) throw Exception("راه‌اندازی Qt/QCAD ناموفق بود.")
+                val result = JSONObject(QcadNative.importToFile(nativeInput.absolutePath, nativeGeometry.absolutePath))
+                if (!result.optBoolean("ok")) {
+                    throw Exception(result.optString("error", "ورود QCAD ناموفق بود"))
                 }
+                qcadEntityCount = result.optInt("entities")
+                qcadGeometryCount = result.optInt("geometry")
+                val nativeBatch = ArrayList<CadEntity>(DXF_IMPORT_BATCH_SIZE)
+                fun flushNativeBatch() {
+                    if (nativeBatch.isEmpty()) return
+                    staging.addAll(nativeBatch)
+                    nativeBatch.clear()
+                }
+                nativeGeometry.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        if (line.isBlank()) return@forEach
+                        val item = JSONObject(line)
+                        val xyJson = item.optJSONArray("xy") ?: return@forEach
+                        if (xyJson.length() < 4) return@forEach
+                        val xy = DoubleArray(xyJson.length()) { index -> xyJson.getDouble(index) }
+                        val loopsJson = item.optJSONArray("hatchLoops")
+                        val loops = if (loopsJson != null) {
+                            (0 until loopsJson.length()).mapNotNull { loopIndex ->
+                                val loop = loopsJson.optJSONArray(loopIndex) ?: return@mapNotNull null
+                                if (loop.length() < 6) return@mapNotNull null
+                                DoubleArray(loop.length()) { pointIndex -> loop.getDouble(pointIndex) }
+                            }
+                        } else emptyList()
+                        nativeBatch.add(
+                            CadEntity(
+                                xy = xy,
+                                closed = item.optBoolean("closed", false),
+                                layer = item.optString("layer", "0"),
+                                hatchLoops = loops,
+                                hatchSolid = item.optBoolean("hatchSolid", false),
+                                hatchPatternName = item.optString("hatchPatternName", "")
+                            )
+                        )
+                        if (nativeBatch.size >= DXF_IMPORT_BATCH_SIZE) flushNativeBatch()
+                    }
+                }
+                flushNativeBatch()
+                qcadGeometryLoaded = staging.size() > 0
+                if (qcadGeometryLoaded) {
+                    // Preserve the mature DXF text and HATCH pattern readers. QCAD supplies
+                    // the main vector geometry; this bounded pass contributes only these
+                    // compatibility entities, so lines and polylines are never duplicated.
+                    try {
+                        val compatibilityBatch = ArrayList<CadEntity>(128)
+                        fun flushCompatibilityBatch() {
+                            if (compatibilityBatch.isEmpty()) return
+                            staging.addAll(compatibilityBatch)
+                            compatibilityBatch.clear()
+                        }
+                        val compatibilityInput = contentResolver.openInputStream(uri)
+                            ?: throw Exception("فایل DXF برای حفظ متن و هاشور دوباره خوانده نشد.")
+                        compatibilityInput.use { stream ->
+                            DxfStreamReader.read(stream, onEntity = { entity ->
+                                if (entity.hatchLoops.isNotEmpty() || entity.textContent != null) {
+                                    compatibilityBatch.add(entity)
+                                    if (compatibilityBatch.size >= 128) flushCompatibilityBatch()
+                                }
+                            })
+                        }
+                        flushCompatibilityBatch()
+                    } catch (compatibilityError: Throwable) {
+                        qcadDiagnostic = "هندسه QCAD وارد شد؛ بازیابی متن/هاشور کامل نشد: " +
+                            (compatibilityError.message ?: compatibilityError.javaClass.simpleName)
+                    }
+                }
+                if (!qcadGeometryLoaded) {
+                    qcadDiagnostic = "QCAD فایل را باز کرد اما هندسه قابل‌نمایش تولید نکرد"
+                }
+            } catch (error: Throwable) {
+                qcadDiagnostic = error.message ?: error.javaClass.simpleName
+                staging.clear()
+            } finally {
+                nativeInput.delete()
+                nativeGeometry.delete()
             }
-        } catch (error: Exception) {
-            throw Exception("ورود با موتور CAD سریع ناموفق بود: ${error.message}")
+        }
+
+        var fallbackImported = 0
+        var fallbackUnsupported = 0
+        var fallbackUnsupportedTypes = emptyList<String>()
+        if (!qcadGeometryLoaded) {
+            // Keep the existing bounded importer as a safe fallback on unsupported devices
+            // and for DXF constructs that the current native adapter cannot yet emit.
+            val entityBatch = ArrayList<CadEntity>(DXF_IMPORT_BATCH_SIZE)
+            fun flushEntityBatch() {
+                if (entityBatch.isEmpty()) return
+                staging.addAll(entityBatch)
+                entityBatch.clear()
+            }
+            try {
+                val input = contentResolver.openInputStream(uri)
+                    ?: throw Exception("فایل DXF خوانده نشد.")
+                val summary = input.use { stream ->
+                    val result = DxfStreamReader.read(stream, onEntity = { entity ->
+                        entityBatch.add(entity)
+                        if (entityBatch.size >= DXF_IMPORT_BATCH_SIZE) flushEntityBatch()
+                    }, onProgress = { bytes ->
+                        if (bytes % 1_000_000L < 40_000L) {
+                            runOnUiThread {
+                                status.text = "ورود با موتور سازگار CAD… ${bytes / 1_000_000L} MB"
+                            }
+                        }
+                    })
+                    flushEntityBatch()
+                    result
+                }
+                fallbackImported = summary.importedEntities
+                fallbackUnsupported = summary.unsupportedEntities
+                fallbackUnsupportedTypes = summary.unsupportedTypes.take(5)
+                if (summary.importedEntities == 0) {
+                    throw Exception(
+                        "هیچ عارضه هندسی پشتیبانی‌شده‌ای پیدا نشد. انواع شناسایی‌شده: " +
+                            summary.unsupportedTypes.take(8).joinToString().ifBlank { "نامشخص" }
+                    )
+                }
+            } catch (error: Exception) {
+                throw Exception("ورود DXF ناموفق بود: ${error.message}")
+            }
+        }
+
+        if (staging.size() == 0) throw Exception("هیچ هندسه‌ای برای نمایش تولید نشد.")
+        runOnUiThread {
+            // DXF import is additive: never clear the active map or its previous geometry.
+            plot.appendCadGeometry(staging)
+            plot.resetView()
+            status.text = if (qcadGeometryLoaded) {
+                "ورود واقعی با QCAD انجام شد | موجودیت‌ها: ${qcadEntityCount ?: 0} | هندسه‌های منتقل‌شده: ${staging.size()}"
+            } else {
+                val qcadStatus = if (QcadNative.isAvailable()) {
+                    " | مسیر جایگزین فعال شد: ${qcadDiagnostic ?: "هندسه QCAD در دسترس نبود"}"
+                } else {
+                    " | QCAD در این دستگاه در دسترس نیست؛ موتور سازگار فعال شد"
+                }
+                "ورود با موتور سازگار CAD انجام شد | عوارض: $fallbackImported | ردشده: $fallbackUnsupported " +
+                    "(${fallbackUnsupportedTypes.joinToString()})" + qcadStatus
+            }
         }
     }
 
@@ -3676,7 +3792,11 @@ class PlotView(context: Context) : View(context) {
     fun appendCadGeometry(store: GeometryStore) {
         if (store.size() == 0) return
         cadGeometry.addAll(store.all())
+        // Imported QCAD entities change the world-space geometry cache as well
+        // as the visible spatial query. Invalidate both before rebuilding paths.
+        invalidateCadRenderCache()
         invalidateVisibleCadQuery()
+        scheduleLinePathBuild()
         invalidate()
     }
 

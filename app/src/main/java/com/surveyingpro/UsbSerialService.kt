@@ -23,6 +23,8 @@ import kotlin.concurrent.thread
 class UsbSerialService : Service() {
     companion object {
         const val ACTION_START = "com.surveyingpro.usb.START"
+        const val ACTION_WRITE_HEX = "com.surveyingpro.usb.WRITE_HEX"
+        const val EXTRA_WRITE_HEX = "usb_write_hex"
         const val ACTION_DATA = "com.surveyingpro.usb.DATA"
         const val ACTION_STATE = "com.surveyingpro.usb.STATE"
         const val EXTRA_DEVICE = "usb_device"
@@ -35,10 +37,16 @@ class UsbSerialService : Service() {
     private var serialPort: UsbSerialPort? = null
     private var reader: Thread? = null
     @Volatile private var running = false
+    private val writeLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_WRITE_HEX) {
+            val hex = intent.getStringExtra(EXTRA_WRITE_HEX).orEmpty()
+            writeHexCommand(hex)
+            return START_STICKY
+        }
         if (intent?.action != ACTION_START) return START_NOT_STICKY
         val device = if (Build.VERSION.SDK_INT >= 33) {
             intent.getParcelableExtra(EXTRA_DEVICE, UsbDevice::class.java)
@@ -91,6 +99,39 @@ class UsbSerialService : Service() {
             sendState("اتصال USB ناموفق: ${e.message ?: e.javaClass.simpleName}")
             closeSerial()
             stopSelf()
+        }
+    }
+
+    /**
+     * Sends explicitly supplied hexadecimal bytes to the connected instrument.
+     * No instrument command is hard-coded here: callers must only supply a
+     * command verified for the exact instrument firmware/protocol.
+     */
+    private fun writeHexCommand(hex: String) {
+        val port = serialPort
+        if (!running || port == null) {
+            sendState("فرمان ارسال نشد: اتصال سریال فعال نیست.")
+            return
+        }
+        val compact = hex.replace(" ", "").replace("\\n", "").replace("\\r", "")
+        if (compact.isEmpty() || compact.length % 2 != 0 ||
+            compact.length > 256 || !compact.matches(Regex("[0-9A-Fa-f]+"))) {
+            sendState("فرمان ارسال نشد: قالب HEX نامعتبر است.")
+            return
+        }
+        try {
+            val bytes = ByteArray(compact.length / 2) { index ->
+                compact.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+            }
+            synchronized(writeLock) {
+                if (!running || serialPort !== port) {
+                    throw IllegalStateException("اتصال سریال تغییر کرده است.")
+                }
+                port.write(bytes, 1000)
+            }
+            sendState("بایت‌های فرمان سریال ارسال شدند؛ پاسخ دستگاه باید جداگانه بررسی شود.")
+        } catch (e: Exception) {
+            sendState("ارسال فرمان سریال ناموفق: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 

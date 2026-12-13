@@ -1,0 +1,1 @@
+Trigger Android APK build for isolated QCAD branch. This APK still uses the existing dxflib Android JNI parser; QCAD RDxfImporter has not yet been ported into the Android APK.
