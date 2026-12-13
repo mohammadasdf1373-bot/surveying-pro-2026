@@ -33,6 +33,16 @@ class PolylineParcelLayoutGeometryTest {
         assertEquals(200.0,pieces.sumOf { it.area },1e-4)
     }
 
+    @Test fun fixedFrontageTargetAreaUsesCompleteBentBaselineAndConservesArea() {
+        val square=listOf(v(0.0,0.0),v(20.0,0.0),v(20.0,20.0),v(0.0,20.0))
+        val bentFrontage=listOf(v(0.0,0.0),v(20.0,0.0),v(20.0,20.0))
+        val pieces=PolylineParcelLayoutGeometry.fixedFrontageTargetArea(square,10.0,20.0,bentFrontage)
+        assertNotNull(pieces)
+        assertEquals(400.0,pieces!!.sumOf { it.area },1e-4)
+        assertTrue(pieces.dropLast(1).all { kotlin.math.abs(it.area-20.0)<1e-3 })
+        assertTrue(pieces.last().isRemainder)
+    }
+
     @Test fun targetAreaAlongFrontageConservesWholeParcel() {
         val path=listOf(v(0.0,0.0),v(20.0,0.0))
         val pieces=PolylineParcelLayoutGeometry.targetArea(rectangle,50.0,0.0,path,false)
