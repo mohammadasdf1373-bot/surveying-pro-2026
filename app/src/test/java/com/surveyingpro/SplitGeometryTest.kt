@@ -45,6 +45,28 @@ class SplitGeometryTest {
         assertEquals(SplitGeometry.area(uShape), pieces.sumOf { it.area }, 1e-5)
     }
 
+    @Test fun fixedFrontageTargetAreaKeepsThreeMeterFrontageAndSolvesTwentySquareMeterDepth() {
+        val rectangle = listOf(v(0.0, 0.0), v(29.0, 0.0), v(29.0, 10.0), v(0.0, 10.0))
+        val pieces = SplitGeometry.fixedFrontageTargetArea(rectangle, 3.0, 20.0, 1.0, 0.0, v(0.0, 0.0))
+        assertNotNull(pieces)
+        val result = pieces!!
+        assertEquals(10, result.size) // nine target parcels plus one remainder
+        result.dropLast(1).forEach { assertEquals(20.0, it.area, 1e-4) }
+        assertTrue(result.last().isRemainder)
+        assertEquals(110.0, result.last().area, 1e-4)
+        assertEquals(290.0, result.sumOf { it.area }, 1e-4)
+    }
+
+    @Test fun fixedFrontageTargetAreaClipsIrregularBoundaryAndPreservesRemainder() {
+        val pieces = SplitGeometry.fixedFrontageTargetArea(uShape, 4.0, 15.0, 1.0, 0.0, v(0.0, 0.0))
+        assertNotNull(pieces)
+        val result = pieces!!
+        assertTrue(result.size >= 2)
+        result.dropLast(1).forEach { assertEquals(15.0, it.area, 1e-4) }
+        assertTrue(result.last().isRemainder)
+        assertEquals(SplitGeometry.area(uShape), result.sumOf { it.area }, 1e-4)
+    }
+
     @Test fun targetAreaZeroMinimumWidthMeansNoWidthRestriction() {
         val pieces = SplitGeometry.targetArea(uShape, 24.0, 0.0, 1.0, 0.0)
         assertNotNull(pieces)
