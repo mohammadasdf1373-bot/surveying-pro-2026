@@ -195,6 +195,35 @@ internal object PolylineParcelLayoutGeometry {
         } catch (_: Exception) { null }
     }
 
+    // Offset only the current frontage interval. Its two ends use the
+    // interval's own segment normals; interior bends use a bounded miter join.
+    private fun offsetInterval(points: List<P>, distance: Double, sign: Double): List<P> {
+        if (points.size < 2 || distance <= EPS) return points
+        fun normal(a:P,b:P):P {
+            val len=hypot(b.x-a.x,b.y-a.y).coerceAtLeast(EPS)
+            return P(-(b.y-a.y)/len*sign,(b.x-a.x)/len*sign)
+        }
+        return points.indices.map { i ->
+            val n = when(i) {
+                0 -> normal(points[0],points[1])
+                points.lastIndex -> normal(points[i-1],points[i])
+                else -> {
+                    val n1=normal(points[i-1],points[i])
+                    val n2=normal(points[i],points[i+1])
+                    var x=n1.x+n2.x; var y=n1.y+n2.y
+                    val len=hypot(x,y)
+                    if(len<=EPS) n1 else {
+                        x/=len; y/=len
+                        val denom=abs(x*n2.x+y*n2.y).coerceAtLeast(0.25)
+                        val scale=min(distance/denom,distance*4.0)
+                        return@map P(points[i].x+x*scale,points[i].y+y*scale)
+                    }
+                }
+            }
+            P(points[i].x+n.x*distance,points[i].y+n.y*distance)
+        }
+    }
+
     private fun pathPosition(path: List<P>, distance: Double): Pair<Int,Double>? {
         var remaining = distance.coerceAtLeast(0.0)
         for (i in 0 until path.lastIndex) {
@@ -257,10 +286,14 @@ internal object PolylineParcelLayoutGeometry {
         val areaTolerance=max(1e-5,targetArea*1e-6)
 
         fun frontageBand(start: Double,end: Double,depth: Double): Geometry? {
-            val shifted=offsetPath(path,depth,sign)
-            val slices=correspondingSlice(path,shifted,start,end) ?: return null
-            val ring=slices.first.map { Coordinate(it.x,it.y) } +
-                slices.second.asReversed().map { Coordinate(it.x,it.y) }
+            val positionStart=pathPosition(path,start) ?: return null
+            val positionEnd=pathPosition(path,end) ?: return null
+            val slice=correspondingSlice(path,path,start,end) ?: return null
+            val sourceInterval=slice.first
+            if(sourceInterval.size<2) return null
+            val shifted=offsetInterval(sourceInterval,depth,sign)
+            val ring=sourceInterval.map { Coordinate(it.x,it.y) } +
+                shifted.asReversed().map { Coordinate(it.x,it.y) }
             if (ring.size<4) return null
             val closed=ring+ring.first()
             return try {
