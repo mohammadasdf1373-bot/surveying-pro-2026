@@ -3032,7 +3032,7 @@ class MainActivity : Activity() {
     }
 
 
-    private fun calculateSplit(useAzimuthArea: Boolean) {
+    private fun calculateSplit(useAzimuthArea: Boolean, remainderDecisionHandled: Boolean = false) {
         val polygon = splitBoundary ?: return
         val pieces = if (smartParcelLayoutActive) {
             if (smartParcelBaseline.size >= 2) {
@@ -3061,6 +3061,38 @@ class MainActivity : Activity() {
             plot.mode = PlotView.Mode.POINTS
             status.text = "با این جهت یا مقادیر واردشده، تقسیم معتبر به دست نیامد؛ مرز اصلی بدون تغییر حفظ شد."
             return
+        }
+
+        // Keep the requested frontage fixed and ask how to handle any leftover area.
+        if (experimentalManualSplitActive && !remainderDecisionHandled) {
+            val regularCount = pieces.count { !it.isRemainder }
+            val remainder = pieces.lastOrNull()?.takeIf { it.isRemainder }
+            if (remainder != null && regularCount > 0) {
+                val totalArea = SplitGeometry.area(polygon)
+                val redistributedTarget = totalArea / regularCount
+                val message = "تعداد قطعات با مساحت هدف " +
+                    String.format(Locale.US, "%.2f", splitTargetArea) + " مترمربع: " + regularCount +
+                    "\\nمساحت باقی‌مانده: " + String.format(Locale.US, "%.2f", remainder.area) + " مترمربع" +
+                    "\\nبر ثابت هر قطعه همان " + String.format(Locale.US, "%.2f", splitRequestedWidth) + " متر باقی می‌ماند."
+                AlertDialog.Builder(this).setTitle("تعیین تکلیف مساحت باقی‌مانده")
+                    .setMessage(message)
+                    .setPositiveButton("سرشکن بین قطعات") { _, _ ->
+                        if (redistributedTarget.isFinite() && redistributedTarget > 0.0) {
+                            splitTargetArea = redistributedTarget
+                            calculateSplit(true, true)
+                        } else {
+                            status.text = "سرشکن کردن مساحت باقی‌مانده ممکن نشد؛ مرز اصلی تغییر نکرد."
+                        }
+                    }
+                    .setNegativeButton("یک قطعه مستقل") { _, _ -> calculateSplit(true, true) }
+                    .setNeutralButton("لغو") { _, _ ->
+                        smartParcelLayoutActive = false
+                        experimentalManualSplitActive = false
+                        plot.mode = PlotView.Mode.POINTS
+                    }
+                    .show()
+                return
+            }
         }
 
         // Nothing is written to the drawing until the user has reviewed every
@@ -3105,7 +3137,8 @@ class MainActivity : Activity() {
                 val m = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
                 "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
                     " مترمربع، طول " + String.format(Locale.US, "%.2f", m?.length ?: 0.0) +
-                    " متر، عرض " + String.format(Locale.US, "%.2f", m?.width ?: 0.0) +
+                    " متر، " + (if (experimentalManualSplitActive && !piece.isRemainder) "بر ثابت " else "عرض ") +
+                    String.format(Locale.US, "%.2f", if (experimentalManualSplitActive && !piece.isRemainder) splitRequestedWidth else m?.width ?: 0.0) +
                     " متر، محیط " + String.format(Locale.US, "%.2f", piece.length) + " متر" +
                     if (piece.isRemainder) " (باقی‌مانده)" else ""
             }.joinToString("\n")
@@ -3133,7 +3166,9 @@ class MainActivity : Activity() {
             val measures = SplitGeometry.measurements(candidate, splitAxisE, splitAxisN)
             val areaText = String.format(Locale.US, "%.2f", candidate.area)
             val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
-            val widthText = String.format(Locale.US, "%.2f", measures?.width ?: 0.0)
+            val reviewWidth = if (experimentalManualSplitActive && !candidate.isRemainder)
+                splitRequestedWidth else measures?.width ?: 0.0
+            val widthText = String.format(Locale.US, "%.2f", reviewWidth)
 
             // Cardinal side report is derived from each actual edge in survey
             // East/North coordinates. Each edge length is retained separately.
