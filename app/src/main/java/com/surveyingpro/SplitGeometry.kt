@@ -352,6 +352,14 @@ internal object SplitGeometry {
      * the clipped wedge reaches the requested area. The unallocated geometry is
      * returned as one explicit remainder; source geometry is never modified.
      */
+    /**
+     * Fixed-frontage / target-area subdivision.
+     * Each parcel occupies the next fixed interval along the selected boundary.
+     * Its depth is solved independently against the actual clipped source
+     * polygon. The baseline endpoint at the end of each frontage interval stays
+     * fixed while the opposite endpoint of the depth cut moves inward.
+     * Unallocated geometry is preserved as one explicit remainder.
+     */
     fun fixedFrontageTargetArea(
         polyInput: List<Vertex>,
         frontage: Double,
@@ -370,56 +378,53 @@ internal object SplitGeometry {
         val baseV = if (toMin <= toMax) c.minV else c.maxV
         val farV = if (toMin <= toMax) c.maxV else c.minV
         val boundaryTolerance = max(0.05, (c.maxV - c.minV) * 0.02)
-        if (min(toMin, toMax) > boundaryTolerance || startU >= c.maxU - EPS) return null
+        if (min(toMin, toMax) > boundaryTolerance || startU < c.minU - boundaryTolerance ||
+            startU >= c.maxU - EPS) return null
 
         var u0 = startU.coerceIn(c.minU, c.maxU)
-        var v0 = farV
         var consumed: Geometry? = null
         val pieces = ArrayList<Piece>()
-        val areaTolerance = max(1e-6, targetArea * 1e-7)
+        val areaTolerance = max(1e-5, targetArea * 1e-6)
+        val remainingTolerance = max(1e-7, (c.maxU - c.minU) * 1e-8)
 
-        fun wedge(uStart: Double, uEnd: Double, vStart: Double, vEnd: Double): Geometry? {
-            if (uEnd - uStart <= EPS) return null
-            val coords = arrayOf(
-                Coordinate(uStart, baseV),
-                Coordinate(uEnd, baseV),
-                Coordinate(uEnd, vEnd),
-                Coordinate(uStart, vStart),
-                Coordinate(uStart, baseV)
-            )
-            return try {
-                val shape = factory.createPolygon(coords)
-                if (!shape.isValid || shape.area <= EPS) null else c.geometry.intersection(shape)
-            } catch (_: Exception) { null }
+        fun frontageDepth(uStart: Double, uEnd: Double, depthV: Double): Geometry? {
+            if (uEnd - uStart <= EPS || abs(depthV - baseV) <= EPS) return null
+            val lowV = min(baseV, depthV)
+            val highV = max(baseV, depthV)
+            val rectangle = factory.createPolygon(arrayOf(
+                Coordinate(uStart, lowV),
+                Coordinate(uEnd, lowV),
+                Coordinate(uEnd, highV),
+                Coordinate(uStart, highV),
+                Coordinate(uStart, lowV)
+            ))
+            return try { c.geometry.intersection(rectangle) } catch (_: Exception) { null }
         }
 
-        while (u0 < c.maxU - EPS && pieces.size < MAX_PIECES - 1) {
+        while (u0 < c.maxU - remainingTolerance && pieces.size < MAX_PIECES - 1) {
             val u1 = min(c.maxU, u0 + frontage)
-            if (u1 - u0 <= EPS) break
-            val smallest = wedge(u0, u1, v0, baseV) ?: break
-            val largest = wedge(u0, u1, v0, farV) ?: break
-            if (smallest.area > targetArea + areaTolerance ||
-                largest.area < targetArea - areaTolerance) break
+            if (u1 - u0 < frontage - remainingTolerance) break
+            val maximum = frontageDepth(u0, u1, farV) ?: break
+            if (maximum.area < targetArea - areaTolerance) break
 
             var low = min(baseV, farV)
             var high = max(baseV, farV)
             repeat(72) {
                 val mid = (low + high) * 0.5
-                val candidate = wedge(u0, u1, v0, mid) ?: return null
-                val growsWithV = farV > baseV
-                val moveLow = if (growsWithV) candidate.area < targetArea else candidate.area > targetArea
-                if (moveLow) low = mid else high = mid
+                val candidate = frontageDepth(u0, u1, mid) ?: return null
+                val growsTowardHigh = farV > baseV
+                if ((candidate.area < targetArea) == growsTowardHigh) low = mid else high = mid
             }
-            val chosenV = (low + high) * 0.5
-            val clipped = wedge(u0, u1, v0, chosenV) ?: break
+            val chosenDepth = (low + high) * 0.5
+            val clipped = frontageDepth(u0, u1, chosenDepth) ?: break
             val piece = makePiece(c, clipped) ?: break
-            if (abs(piece.area - targetArea) > max(1e-4, targetArea * 1e-5)) break
+            if (abs(piece.area - targetArea) > max(areaTolerance, targetArea * 1e-5)) break
+
             pieces.add(piece)
             consumed = try {
                 if (consumed == null) clipped else consumed.union(clipped)
             } catch (_: Exception) { return null }
             u0 = u1
-            v0 = chosenV
         }
 
         if (pieces.isEmpty()) return null
