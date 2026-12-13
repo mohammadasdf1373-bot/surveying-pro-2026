@@ -338,7 +338,6 @@ class MainActivity : Activity() {
         ))
         category("تفکیک", Color.rgb(24, 132, 92), listOf(
             "تفکیک زمین" to { startSplitCommand() },
-            "تفکیک آزمایشی (بر ثابت + مساحت هدف)" to { startExperimentalManualSplit() },
             "تفکیک هوشمند قطعات" to { startSmartParcelLayout() },
             "انتخاب باندری" to { startBoundarySelection() },
             "باندری اتوماتیک" to { startAutoBoundary() }
@@ -2794,9 +2793,20 @@ class MainActivity : Activity() {
     }
 
     private fun askManualAzimuthChoice() {
-        AlertDialog.Builder(this).setTitle("تقسیم بر اساس آزیموت؟")
-            .setItems(arrayOf("بله", "خیر")) { _, which ->
-                if (which == 0) askManualAzimuthParameters() else askManualWidth()
+        AlertDialog.Builder(this).setTitle("روش تفکیک دستی")
+            .setItems(arrayOf(
+                "تقسیم بر اساس آزیموت و مساحت",
+                "تقسیم با عرض ثابت",
+                "تفکیک آزمایشی: بر ثابت + مساحت هدف"
+            )) { _, which ->
+                when (which) {
+                    0 -> askManualAzimuthParameters()
+                    1 -> askManualWidth()
+                    2 -> {
+                        experimentalManualSplitActive = true
+                        askExperimentalFrontageArea()
+                    }
+                }
             }.setNegativeButton("لغو") { _, _ -> plot.mode = PlotView.Mode.POINTS }.show()
     }
 
