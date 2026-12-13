@@ -480,6 +480,13 @@ class MainActivity : Activity() {
             boundaryCancelButton.visibility = View.GONE
             boundaryUndoButton.visibility = View.GONE
         }
+        // Parcel picking reuses the automatic closed-boundary detector:
+        // a single tap inside a parcel resolves the smallest enclosing ring.
+        plot.onAutoBoundarySelected = { ring ->
+            boundaryInfoPanel.text = "پارسل شناسایی شد؛ " + plot.boundaryTraceStats(ring)
+            boundaryInfoPanel.visibility = View.VISIBLE
+            onSplitBoundaryChosen(ring + ring.first())
+        }
         plot.onSplitPointTap = { vertex -> onSplitPointChosen(vertex) }
         plot.onSplitBaselineCompleted = { path -> onSmartBaselineCompleted(path) }
         plot.onSplitBaselineMessage = { message -> status.text = message }
@@ -2694,12 +2701,12 @@ class MainActivity : Activity() {
         smartParcelBaseline = emptyList()
         splitBoundary = null
         splitPointStart = null
-        status.text = "تفکیک هوشمند: انتخاب مرز زمین..."
-        plot.postDelayed({
-            plot.mode = PlotView.Mode.SPLIT_SELECT
-            status.text = "کادر انتخاب را دور یک مرز بسته بکش."
-            plot.invalidate()
-        }, 350L)
+        boundaryCancelButton.visibility = View.GONE
+        boundaryUndoButton.visibility = View.GONE
+        boundaryInfoPanel.text = "تشخیص پارسل: داخل محدوده زمین کلیک کن"
+        boundaryInfoPanel.visibility = View.VISIBLE
+        plot.startAutoBoundaryPick()
+        status.text = "داخل پارسل موردنظر کلیک کن؛ کوچک‌ترین مرز بسته‌ای که نقطه را دربر می‌گیرد انتخاب می‌شود."
     }
 
     private fun startExperimentalManualSplit() {
@@ -2714,12 +2721,12 @@ class MainActivity : Activity() {
         smartParcelLayoutActive = false
         splitBoundary = null
         splitPointStart = null
-        status.text = "آماده‌سازی ابزار تفکیک..."
-        plot.postDelayed({
-            plot.mode = PlotView.Mode.SPLIT_SELECT
-            status.text = "با کشیدن کادر، محدوده بسته مبنای تفکیک را انتخاب کن."
-            plot.invalidate()
-        }, 500L)
+        boundaryCancelButton.visibility = View.GONE
+        boundaryUndoButton.visibility = View.GONE
+        boundaryInfoPanel.text = "تشخیص پارسل: داخل محدوده زمین کلیک کن"
+        boundaryInfoPanel.visibility = View.VISIBLE
+        plot.startAutoBoundaryPick()
+        status.text = "داخل پارسل موردنظر کلیک کن؛ مرز بسته واقعی آن به‌صورت باندری مستقل ساخته و برای تفکیک انتخاب می‌شود."
     }
 
     private fun onSplitBoundaryChosen(raw: List<Vertex>) {
@@ -4295,6 +4302,7 @@ class PlotView(context: Context) : View(context) {
     var onBoundaryTraceCancelled: (() -> Unit)? = null
     var onBoundaryTraceMessage: ((String) -> Unit)? = null
     var onAutoBoundaryResult: ((String) -> Unit)? = null
+    var onAutoBoundarySelected: ((List<Vertex>) -> Unit)? = null
     private val boundaryTracePoints = mutableListOf<Vertex>()
     private var boundaryTraceCursor: Vertex? = null
     private data class BoundaryTraceSegment(val a: Vertex, val b: Vertex, val owner: String, val index: Int)
@@ -5045,6 +5053,7 @@ class PlotView(context: Context) : View(context) {
         scheduleLinePathBuild()
         mode = Mode.POINTS
         onAutoBoundaryResult?.invoke("باندری اتوماتیک ساخته شد؛ " + boundaryTraceStats(selected))
+        onAutoBoundarySelected?.invoke(selected)
         invalidate()
     }
 
