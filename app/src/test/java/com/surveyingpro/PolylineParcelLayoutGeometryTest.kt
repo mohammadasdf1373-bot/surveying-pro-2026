@@ -86,6 +86,9 @@ class PolylineParcelLayoutGeometryTest {
         assertEquals(152.0,pieces!!.sumOf { it.area },1e-4)
         assertTrue(pieces.dropLast(1).all { kotlin.math.abs(it.area-12.0)<1e-3 })
         assertTrue(pieces.last().isRemainder)
+        // Every accepted parcel and the remainder must be one connected
+        // polygon; disconnected islands must never be reported as one parcel.
+        assertTrue(pieces.all { it.components.size == 1 })
     }
 
 }
