@@ -339,6 +339,7 @@ class MainActivity : Activity() {
         category("تفکیک", Color.rgb(24, 132, 92), listOf(
             "تفکیک زمین" to { startSplitCommand() },
             "تفکیک هوشمند قطعات" to { startSmartParcelLayout() },
+            "پارسل‌بندی" to { startParcelBanding() },
             "انتخاب باندری" to { startBoundarySelection() },
             "باندری اتوماتیک" to { startAutoBoundary() }
         ))
@@ -2661,6 +2662,8 @@ class MainActivity : Activity() {
     private var splitCount = 0
     private var splitManual = false
     private var experimentalManualSplitActive = false
+    // Isolated Parcel Banding workflow; legacy split state remains independent.
+    private var parcelBandingActive = false
     private var splitRequestedWidth = 0.0
     private var splitMinimumWidth = 0.0
     private var splitTargetArea = 0.0
@@ -2717,6 +2720,24 @@ class MainActivity : Activity() {
         status.text = "تفکیک آزمایشی: مرز زمین را انتخاب کن."
     }
 
+    private fun startParcelBanding() {
+        parcelBandingActive = true
+        plot.parcelBandingCursor = true
+        smartParcelLayoutActive = false
+        experimentalManualSplitActive = false
+        splitManual = true
+        splitBoundary = null
+        splitPointStart = null
+        smartParcelBaseline = emptyList()
+        plot.setSplitPickBoundary(null)
+        boundaryCancelButton.visibility = View.GONE
+        boundaryUndoButton.visibility = View.GONE
+        boundaryInfoPanel.text = "پارسل‌بندی: داخل محدوده بسته زمین لمس کن"
+        boundaryInfoPanel.visibility = View.VISIBLE
+        plot.startAutoBoundaryPick()
+        status.text = "پارسل‌بندی مستقل فعال شد؛ ابتدا داخل مرز بسته زمین لمس کن."
+    }
+
     private fun startSplitCommand() {
         smartParcelLayoutActive = false
         splitBoundary = null
@@ -2744,6 +2765,11 @@ class MainActivity : Activity() {
             return
         }
         splitBoundary = boundary
+        if (parcelBandingActive) {
+            beginSplitAxisPick()
+            status.text = "دو نقطه برای تعیین آزیموت جهت پارسل‌بندی انتخاب کن."
+            return
+        }
         if (experimentalManualSplitActive) {
             splitManual = true
             beginSplitAxisPick()
@@ -2848,7 +2874,7 @@ class MainActivity : Activity() {
         splitPointStart = null
         if (smartParcelLayoutActive || experimentalManualSplitActive) {
             plot.startSplitBaselineDrawing()
-            status.text = "کروزِر را روی بر قرار بده؛ مرکز آن ۱۷۰ پیکسل بالاتر از انگشت است. بدون برداشتن انگشت مسیر زرد را دنبال کن؛ با رها کردن انگشت همان مسیر مبنای تفکیک می‌شود."
+            status.text = "نقاط آزیموت جهت تفکیک را انتخاب کن؛ مرکز کروزِر ۱۷۰ پیکسل بالاتر از انگشت است. با یک حرکت پیوسته روی خط یا پلی‌لاین مبنا برو و برای ثبت مسیر انگشت را رها کن."
             return
         }
         plot.setSplitPickBoundary(splitBoundary)
@@ -2870,7 +2896,9 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("تأیید مسیر مبنای تفکیک")
             .setMessage("مسیر دنبال‌شده با کروزِر، شامل ${path.size} رأس و طول واقعی ${String.format(Locale.US, "%.2f", length)} متر ثبت شود؟ تمام شکستگی‌ها حفظ می‌شوند.")
             .setPositiveButton("تأیید مسیر") { _, _ ->
-                if (experimentalManualSplitActive) {
+                if (parcelBandingActive) {
+                    askParcelBandingParameters()
+                } else if (experimentalManualSplitActive) {
                     askExperimentalFrontageArea()
                 } else if (smartParcelLayoutMethod == 0) {
                     smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.FRONTAGE
@@ -2891,6 +2919,7 @@ class MainActivity : Activity() {
             .setNeutralButton("لغو") { _, _ ->
                 smartParcelLayoutActive = false
                 experimentalManualSplitActive = false
+                if (parcelBandingActive) cancelParcelBanding()
                 smartParcelBaseline = emptyList()
                 plot.mode = PlotView.Mode.POINTS
             }
@@ -2911,6 +2940,11 @@ class MainActivity : Activity() {
         if (hypot(dx, dy) <= 1e-8) { status.text = "نقطه شروع و پایان باید متفاوت باشند."; return }
         splitAxisE = dx
         splitAxisN = dy
+        if (parcelBandingActive) {
+            plot.startSplitBaselineDrawing()
+            status.text = "آزیموت ثبت شد؛ نقطه شروع را روی LINE/POLYLINE مبنا قرار بده و مسیر را با حرکت انگشت دنبال کن."
+            return
+        }
         if (smartParcelLayoutActive) {
             if (smartParcelLayoutMethod == 0) {
                 smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.FRONTAGE
@@ -2937,6 +2971,27 @@ class MainActivity : Activity() {
             if (experimentalManualSplitActive) askExperimentalFrontageArea()
             else if (splitManual) askManualAzimuthChoice() else calculateSplit(false)
         }
+    }
+
+    private fun askParcelBandingParameters() {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
+        val frontage = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; hint = "عرض ثابت هر قطعه (متر)"; setTextColor(Color.BLACK) }
+        val area = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; hint = "مساحت هدف هر قطعه (مترمربع)"; setTextColor(Color.BLACK) }
+        panel.addView(frontage); panel.addView(area)
+        AlertDialog.Builder(this).setTitle("پارامترهای پارسل‌بندی").setView(panel)
+            .setPositiveButton("ساخت پیش‌نمایش") { _, _ ->
+                val w = frontage.text.toString().replace(',', '.').toDoubleOrNull()
+                val a = area.text.toString().replace(',', '.').toDoubleOrNull()
+                if (w == null || !w.isFinite() || w <= 0.0 || a == null || !a.isFinite() || a <= 0.0) { status.text = "عرض ثابت و مساحت هدف باید بزرگ‌تر از صفر باشند."; return@setPositiveButton }
+                splitRequestedWidth = w; splitTargetArea = a; calculateSplit(true)
+            }.setNegativeButton("لغو") { _, _ -> cancelParcelBanding() }.show()
+    }
+
+    private fun cancelParcelBanding() {
+        parcelBandingActive = false; plot.parcelBandingCursor = false; splitBoundary = null; splitPointStart = null; smartParcelBaseline = emptyList()
+        plot.setSplitPickBoundary(null); plot.splitReviewPiece = null; clearSplitReviewPanel(); plot.mode = PlotView.Mode.POINTS
+        boundaryInfoPanel.visibility = View.GONE
+        status.text = "پارسل‌بندی لغو شد؛ نقشه اصلی بدون تغییر ماند."
     }
 
     private fun askExperimentalFrontageArea() {
@@ -3032,9 +3087,11 @@ class MainActivity : Activity() {
     }
 
 
-    private fun calculateSplit(useAzimuthArea: Boolean) {
+    private fun calculateSplit(useAzimuthArea: Boolean, remainderDecisionHandled: Boolean = false) {
         val polygon = splitBoundary ?: return
-        val pieces = if (smartParcelLayoutActive) {
+        val pieces = if (parcelBandingActive) {
+            if (smartParcelBaseline.size >= 2) PolylineParcelLayoutGeometry.fixedFrontageTargetArea(polygon, splitRequestedWidth, splitTargetArea, smartParcelBaseline) else null
+        } else if (smartParcelLayoutActive) {
             if (smartParcelBaseline.size >= 2) {
                 if (useAzimuthArea) PolylineParcelLayoutGeometry.targetArea(
                     polygon, splitTargetArea, splitMinimumWidth, smartParcelBaseline,
@@ -3058,15 +3115,49 @@ class MainActivity : Activity() {
         if (pieces.isNullOrEmpty() || pieces.size < 2) {
             smartParcelLayoutActive = false
             experimentalManualSplitActive = false
+            if (parcelBandingActive) cancelParcelBanding()
             plot.mode = PlotView.Mode.POINTS
             status.text = "با این جهت یا مقادیر واردشده، تقسیم معتبر به دست نیامد؛ مرز اصلی بدون تغییر حفظ شد."
             return
+        }
+
+        // Keep the requested frontage fixed and ask how to handle any leftover area.
+        if ((experimentalManualSplitActive || parcelBandingActive) && !remainderDecisionHandled) {
+            val regularCount = pieces.count { !it.isRemainder }
+            val remainder = pieces.lastOrNull()?.takeIf { it.isRemainder }
+            if (remainder != null && regularCount > 0) {
+                val totalArea = SplitGeometry.area(polygon)
+                val redistributedTarget = totalArea / regularCount
+                val message = "تعداد قطعات با مساحت هدف " +
+                    String.format(Locale.US, "%.2f", splitTargetArea) + " مترمربع: " + regularCount +
+                    "\nمساحت باقی‌مانده: " + String.format(Locale.US, "%.2f", remainder.area) + " مترمربع" +
+                    "\nبر ثابت هر قطعه همان " + String.format(Locale.US, "%.2f", splitRequestedWidth) + " متر باقی می‌ماند."
+                AlertDialog.Builder(this).setTitle("تعیین تکلیف مساحت باقی‌مانده")
+                    .setMessage(message)
+                    .setPositiveButton("سرشکن بین قطعات") { _, _ ->
+                        if (redistributedTarget.isFinite() && redistributedTarget > 0.0) {
+                            splitTargetArea = redistributedTarget
+                            calculateSplit(true, true)
+                        } else {
+                            status.text = "سرشکن کردن مساحت باقی‌مانده ممکن نشد؛ مرز اصلی تغییر نکرد."
+                        }
+                    }
+                    .setNegativeButton("یک قطعه مستقل") { _, _ -> calculateSplit(true, true) }
+                    .setNeutralButton("لغو") { _, _ ->
+                        smartParcelLayoutActive = false
+                        experimentalManualSplitActive = false
+                        plot.mode = PlotView.Mode.POINTS
+                    }
+                    .show()
+                return
+            }
         }
 
         // Nothing is written to the drawing until the user has reviewed every
         // proposed parcel. A rejection converts the entire unaccepted tail into
         // one final parcel, while previously accepted parcels remain unchanged.
         val accepted = ArrayList<SplitGeometry.Piece>()
+        val rejected = ArrayList<SplitGeometry.Piece>()
 
         val commitPieces: (List<SplitGeometry.Piece>) -> Unit = { result ->
             val template = polygon.first()
@@ -3105,7 +3196,8 @@ class MainActivity : Activity() {
                 val m = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
                 "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
                     " مترمربع، طول " + String.format(Locale.US, "%.2f", m?.length ?: 0.0) +
-                    " متر، عرض " + String.format(Locale.US, "%.2f", m?.width ?: 0.0) +
+                    " متر، " + (if ((experimentalManualSplitActive || parcelBandingActive) && !piece.isRemainder) "بر ثابت " else "عرض ") +
+                    String.format(Locale.US, "%.2f", if ((experimentalManualSplitActive || parcelBandingActive) && !piece.isRemainder) splitRequestedWidth else m?.width ?: 0.0) +
                     " متر، محیط " + String.format(Locale.US, "%.2f", piece.length) + " متر" +
                     if (piece.isRemainder) " (باقی‌مانده)" else ""
             }.joinToString("\n")
@@ -3117,6 +3209,8 @@ class MainActivity : Activity() {
             splitPointStart = null
             smartParcelLayoutActive = false
             experimentalManualSplitActive = false
+            parcelBandingActive = false
+            plot.parcelBandingCursor = false
             plot.setSplitPickBoundary(null)
         }
 
@@ -3124,7 +3218,11 @@ class MainActivity : Activity() {
             clearSplitReviewPanel()
             plot.splitReviewPiece = null
             if (index >= pieces.size) {
-                commitPieces(accepted)
+                if (parcelBandingActive && rejected.isNotEmpty()) {
+                    val components = rejected.flatMap { it.components.ifEmpty { listOf(it.vertices) } }
+                    val rest = SplitGeometry.Piece(components.first(), rejected.sumOf { it.area }, rejected.sumOf { it.length }, true, components)
+                    commitPieces(accepted + rest)
+                } else commitPieces(accepted)
                 return
             }
             val candidate = pieces[index]
@@ -3133,7 +3231,9 @@ class MainActivity : Activity() {
             val measures = SplitGeometry.measurements(candidate, splitAxisE, splitAxisN)
             val areaText = String.format(Locale.US, "%.2f", candidate.area)
             val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
-            val widthText = String.format(Locale.US, "%.2f", measures?.width ?: 0.0)
+            val reviewWidth = if ((experimentalManualSplitActive || parcelBandingActive) && !candidate.isRemainder)
+                splitRequestedWidth else measures?.width ?: 0.0
+            val widthText = String.format(Locale.US, "%.2f", reviewWidth)
 
             // Cardinal side report is derived from each actual edge in survey
             // East/North coordinates. Each edge length is retained separately.
@@ -3201,14 +3301,15 @@ class MainActivity : Activity() {
                     setOnClickListener { onClick() }
                 }
 
-            panel.addView(actionButton("بله", Color.rgb(35, 145, 92)) {
+            panel.addView(actionButton("تأیید تفکیک", Color.rgb(35, 145, 92)) {
                 clearSplitReviewPanel()
                 accepted.add(candidate)
                 reviewNext(index + 1)
             }, LinearLayout.LayoutParams(dp(58), dp(46)).apply { leftMargin = dp(4) })
 
-            panel.addView(actionButton("خیر", Color.rgb(185, 62, 67)) {
+            panel.addView(actionButton("رد تفکیک", Color.rgb(185, 62, 67)) {
                 clearSplitReviewPanel()
+                if (parcelBandingActive) { rejected.add(candidate); reviewNext(index + 1); return@actionButton }
                 val remainder = if (smartParcelLayoutActive || experimentalManualSplitActive) {
                     val tail = pieces.drop(index)
                     if (tail.isEmpty()) null else {
@@ -4276,6 +4377,7 @@ class PlotView(context: Context) : View(context) {
     var mode = Mode.POINTS
     var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
+    var parcelBandingCursor = false
     var showSegmentLengths = false
     var onPointTap: ((SurveyPoint) -> Unit)? = null
     var onFreeTap: ((Vertex) -> Unit)? = null
@@ -4335,11 +4437,22 @@ class PlotView(context: Context) : View(context) {
     var onSplitBaselineMessage: ((String) -> Unit)? = null
     private val splitBaselinePoints = mutableListOf<Vertex>()
     private var splitBaselineCursor: Vertex? = null
+    // First gesture only positions the cursor; ACTION_UP locks the start vertex.
+    private var splitBaselineStartLocked = false
+    // The second gesture is armed only after a deliberate 500 ms press.
+    private var splitBaselineTraceArmed = false
+    private var splitBaselineTraceStartRunnable: Runnable? = null
+    // Screen-space cursor remains visible and finger-controlled even when no rail is snapped.
+    private var splitBaselinePointerActive = false
     private var splitBaselineActiveSegment: BoundaryTraceSegment? = null
     private var splitBaselineLastScreenX = 0f
     private var splitBaselineLastScreenY = 0f
     private var splitBaselineCursorScreenX = 0f
     private var splitBaselineCursorScreenY = 0f
+    // One-way rail tracing state; previously traversed segments cannot be revisited.
+    private var splitBaselineTravelDirection = 0
+    private var splitBaselineLastProjectionT = 0.0
+    private val splitBaselineVisitedSegments = HashSet<String>()
     private var splitPickBoundary: List<Vertex>? = null
     private var splitSnapPreview: Vertex? = null
 
@@ -4630,7 +4743,7 @@ class PlotView(context: Context) : View(context) {
      * move the guide backwards too. At a real shared endpoint, the next segment
      * is selected from the actual screen-space finger movement direction.
      */
-    private fun nearestBoundaryPoint(point: Vertex, allowAdvance: Boolean = false): Vertex? {
+    private fun nearestBoundaryPoint(point: Vertex, allowAdvance: Boolean = false, maxDistanceDp: Float = 38f): Vertex? {
         val target = screen(point)
         if (boundaryActiveSegment == null) {
             val best = boundaryTraceSegmentsNear(point)
@@ -4774,7 +4887,7 @@ class PlotView(context: Context) : View(context) {
         boundaryActiveProgress = projection.t
         boundaryLastRawScreenX = target.x
         boundaryLastRawScreenY = target.y
-        return if (projection.distancePx <= dpLocal(38f)) projection.point else null
+        return if (projection.distancePx <= dpLocal(maxDistanceDp)) projection.point else null
     }
 
     private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean, advance: Boolean = append) {
@@ -6979,13 +7092,14 @@ class PlotView(context: Context) : View(context) {
 
         if (mode == Mode.SPLIT_START || mode == Mode.SPLIT_END) {
             val cx = cursorX(pointerX)
-            val cy = cursorY(pointerY)
+            val cy = if (parcelBandingCursor) splitBaselineCursorY(pointerY) else cursorY(pointerY)
             val snapped = splitSnapPreview
             val target = snapped?.let { screen(it) } ?: PointF(cx, cy)
+            val cursorRadius = if (parcelBandingCursor) (0.15 * baseScale * zoom).toFloat() else dpLocal(18f)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(1.8f)
             paint.color = Color.rgb(0, 220, 190)
-            canvas.drawCircle(target.x, target.y, dpLocal(18f), paint)
+            canvas.drawCircle(target.x, target.y, cursorRadius, paint)
             canvas.drawLine(target.x - dpLocal(23f), target.y, target.x + dpLocal(23f), target.y, paint)
             canvas.drawLine(target.x, target.y - dpLocal(23f), target.x, target.y + dpLocal(23f), paint)
             if (snapped != null) {
@@ -6995,12 +7109,15 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.STROKE
         }
 
-        // Smart parcel baseline: a continuous yellow freehand path with a start ring and direction arrow.
-        if (mode == Mode.SPLIT_BASELINE && splitBaselinePoints.isNotEmpty()) {
+        // Smart parcel baseline: draw the user's screen-space cursor independently
+        // from rail snapping. The cursor must remain visible even while it is off LINE/POLYLINE.
+        if (mode == Mode.SPLIT_BASELINE) {
             val pathPoints = splitBaselinePoints.toMutableList()
-            splitBaselineCursor?.let { cursor ->
-                val last = pathPoints.lastOrNull()
-                if (last == null || hypot(cursor.e-last.e, cursor.n-last.n) > 1e-5) pathPoints.add(cursor)
+            if (!splitBaselineStartLocked || splitBaselineTraceArmed) {
+                splitBaselineCursor?.let { cursor ->
+                    val last = pathPoints.lastOrNull()
+                    if (last == null || hypot(cursor.e-last.e, cursor.n-last.n) > 1e-5) pathPoints.add(cursor)
+                }
             }
             if (pathPoints.size >= 2) {
                 val path = Path()
@@ -7027,20 +7144,42 @@ class PlotView(context: Context) : View(context) {
                 paint.style = Paint.Style.FILL
                 canvas.drawPath(arrow, paint)
             }
-            val start = screen(pathPoints.first())
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(255, 190, 25)
-            canvas.drawCircle(start.x, start.y, dpLocal(11f), paint)
-            paint.color = Color.WHITE
-            canvas.drawCircle(start.x, start.y, dpLocal(4f), paint)
-            splitBaselineCursor?.let { cursor ->
-                val p = screen(cursor)
-                val radius = (0.30 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
+            pathPoints.firstOrNull()?.let { first ->
+                val start = screen(first)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.rgb(255, 190, 25)
+                canvas.drawCircle(start.x, start.y, dpLocal(11f), paint)
+                paint.color = Color.WHITE
+                canvas.drawCircle(start.x, start.y, dpLocal(4f), paint)
+            }
+
+            if (splitBaselinePointerActive) {
+                // This is the actual controlled target: finger X and the established
+                // 170 px upward cursor offset. Do not replace it with a snapped point.
+                val cursorX = splitBaselineCursorScreenX
+                val cursorY = splitBaselineCursorScreenY
+                val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(1f))
                 paint.style = Paint.Style.STROKE
                 paint.color = Color.rgb(255, 226, 70)
                 paint.strokeWidth = dpLocal(2f)
-                canvas.drawCircle(p.x, p.y, radius, paint)
-                canvas.drawCircle(p.x, p.y, dpLocal(3f), paint)
+                canvas.drawCircle(cursorX, cursorY, radius, paint)
+                // Large screen-space crosshair makes the cursor controllable and visible
+                // even when it is not currently over a source LINE/POLYLINE.
+                val arm = dpLocal(23f)
+                canvas.drawLine(cursorX-arm, cursorY, cursorX+arm, cursorY, paint)
+                canvas.drawLine(cursorX, cursorY-arm, cursorX, cursorY+arm, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(cursorX, cursorY, dpLocal(3f), paint)
+
+                // Show the projected rail point separately; it must never pull the
+                // visible cursor away from the position controlled by the user's finger.
+                splitBaselineCursor?.let { snapped ->
+                    val snapPoint = screen(snapped)
+                    paint.style = Paint.Style.STROKE
+                    paint.color = Color.rgb(0, 235, 190)
+                    paint.strokeWidth = dpLocal(2f)
+                    canvas.drawCircle(snapPoint.x, snapPoint.y, dpLocal(7f), paint)
+                }
             }
             paint.style = Paint.Style.STROKE
         }
@@ -7193,13 +7332,28 @@ class PlotView(context: Context) : View(context) {
     }
 
     fun startSplitBaselineDrawing() {
+        boundaryActiveSegment = null
+        boundaryStartProgress = 0.0
+        boundaryActiveProgress = 0.0
+        boundaryTravelDirection = 0
+        boundaryPendingJunction = null
+        boundaryLastRawScreenX = 0f
+        boundaryLastRawScreenY = 0f
         splitBaselinePoints.clear()
         splitBaselineCursor = null
+        splitBaselineStartLocked = false
+        splitBaselineTraceArmed = false
+        splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+        splitBaselineTraceStartRunnable = null
+        splitBaselinePointerActive = false
         splitBaselineActiveSegment = null
         splitBaselineLastScreenX = 0f
         splitBaselineLastScreenY = 0f
         splitBaselineCursorScreenX = 0f
         splitBaselineCursorScreenY = 0f
+        splitBaselineTravelDirection = 0
+        splitBaselineLastProjectionT = 0.0
+        splitBaselineVisitedSegments.clear()
         multiTouchGesture = false
         // Reuse the same source-rail cache as Boundary: only real LINE/POLYLINE
         // segments are eligible. The cursor is never allowed to fall back to world().
@@ -7209,45 +7363,38 @@ class PlotView(context: Context) : View(context) {
         invalidate()
     }
 
+    /**
+     * Parcel banding deliberately reuses the same finger-driven rail tracker as
+     * the Offset/Boundary guide. The finger position is projected on every MOVE;
+     * direction is reversible, and a connected next segment is selected from
+     * the actual finger movement at a real junction.
+     */
     private fun splitBaselineProject(x: Float, y: Float): BoundaryTraceProjection? {
         val target = PointF(x, y)
-        val active = splitBaselineActiveSegment
-        val candidates = if (active == null) {
-            boundaryCachedSegments
-        } else {
-            boundaryCachedSegments.filter { candidate ->
-                val sharesRealEndpoint =
-                    sameBoundaryNode(candidate.a, active.a) ||
-                    sameBoundaryNode(candidate.a, active.b) ||
-                    sameBoundaryNode(candidate.b, active.a) ||
-                    sameBoundaryNode(candidate.b, active.b)
-                // Consecutive vertices of one POLYLINE, or separate LINE entities
-                // whose endpoints truly coincide, are both valid continuations.
-                sharesRealEndpoint &&
-                    (candidate.owner != active.owner ||
-                     kotlin.math.abs(candidate.index - active.index) <= 1)
-            } + active
-        }
-        val best = candidates.distinct().mapNotNull { projectBoundarySegment(it, target) }
-            .filter { it.distancePx <= dpLocal(48f) }
-            .minByOrNull { it.distancePx } ?: return null
+        val raw = world(x, y)
 
-        val previous = splitBaselineActiveSegment
-        if (previous != null && best.segment !== previous) {
-            // Insert the actual shared source vertex at every segment transition;
-            // this preserves the original kink instead of drawing a shortcut.
-            val junction = listOf(previous.a, previous.b).firstOrNull { p ->
-                sameBoundaryNode(p, best.segment.a) || sameBoundaryNode(p, best.segment.b)
-            }
-            if (junction != null) {
-                val last = splitBaselinePoints.lastOrNull()
-                if (last == null || hypot(last.e-junction.e, last.n-junction.n) > 1e-5) {
-                    splitBaselinePoints.add(junction)
+        // Before the start point is locked, every cursor frame is a fresh pick.
+        // Do not inherit an active segment from a previous gesture/tool and do
+        // not let the first touch become trapped on the first acquired segment.
+        if (!splitBaselineStartLocked) {
+            val best = boundaryTraceSegmentsNear(raw)
+                .asSequence()
+                .mapNotNull { projectBoundarySegment(it, target) }
+                .filter { it.distancePx <= dpLocal(48f) }
+                .minByOrNull { it.distancePx } ?: run {
+                    splitBaselineActiveSegment = null
+                    return null
                 }
-            }
+            splitBaselineActiveSegment = best.segment
+            return best
         }
-        splitBaselineActiveSegment = best.segment
-        return best
+
+        // Once the start is confirmed, continue along connected LINE/POLYLINE
+        // segments with the same reversible, finger-driven rail tracker as Offset.
+        val snapped = nearestBoundaryPoint(raw, allowAdvance = true, maxDistanceDp = 76f) ?: return null
+        val active = boundaryActiveSegment ?: return null
+        val projection = projectBoundarySegment(active, target) ?: return null
+        return projection.copy(point = snapped)
     }
 
     // Match the Offset cursor: the map acquisition point stays 170 screen pixels above the finger.
@@ -7260,8 +7407,13 @@ class PlotView(context: Context) : View(context) {
         splitBaselineCursorScreenY = cursorScreenY
         val projection = splitBaselineProject(cursorScreenX, cursorScreenY)
         if (projection == null) {
-            splitBaselineCursor = splitBaselinePoints.lastOrNull()
-            onSplitBaselineMessage?.invoke("مرکز کروزِر را روی خط بر نگه دار؛ مسیر فقط روی LINE/POLYLINE موجود دنبال می‌شود.")
+            // While tracing, a brief deviation around a vertex must not erase the
+            // last valid cursor or discard the active rail. Keep the tracker alive
+            // so the next MOVE can reacquire the connected LINE/POLYLINE segment.
+            if (!splitBaselineStartLocked) {
+                splitBaselineCursor = null
+                splitBaselineActiveSegment = null
+            }
             onSnapOverlayInvalidated?.invoke()
             postInvalidateOnAnimation()
             return
@@ -7291,23 +7443,33 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 pointerX = event.x
                 if (mode == Mode.SPLIT_BASELINE) {
+                    splitBaselinePointerActive = true
                     pointerY = event.y
                     multiTouchGesture = false
-                    splitBaselinePoints.clear()
-                    splitBaselineActiveSegment = null
-                    val cursorScreenX = cursorX(event.x)
-                    val cursorScreenY = splitBaselineCursorY(event.y)
-                    splitBaselineCursorScreenX = cursorScreenX
-                    splitBaselineCursorScreenY = cursorScreenY
-                    val projection = splitBaselineProject(cursorScreenX, cursorScreenY)
-                    if (projection == null) {
+                    // Do not commit the start point on DOWN. The cursor is only a
+                    // preview until the user releases the finger.
+                    if (!splitBaselineStartLocked) {
+                        splitBaselinePoints.clear()
                         splitBaselineCursor = null
-                        onSplitBaselineMessage?.invoke("مرکز کروزِر را روی LINE یا POLYLINE بر قرار بده؛ محل لمس به‌تنهایی ملاک انتخاب نیست.")
-                    } else {
-                        splitBaselinePoints.add(projection.point)
-                        splitBaselineCursor = projection.point
-                        splitBaselineLastScreenX = cursorScreenX
-                        splitBaselineLastScreenY = cursorScreenY
+                        splitBaselineActiveSegment = null
+                        splitBaselineTravelDirection = 0
+                        splitBaselineLastProjectionT = 0.0
+                        splitBaselineVisitedSegments.clear()
+                    }
+                    updateSplitBaselineRail(event.x, event.y, append = false)
+                    if (splitBaselineStartLocked) {
+                        splitBaselineTraceArmed = false
+                        splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        val arm = Runnable {
+                            if (mode == Mode.SPLIT_BASELINE && splitBaselineStartLocked && splitBaselinePointerActive) {
+                                splitBaselineTraceArmed = true
+                                updateSplitBaselineRail(pointerX, pointerY, append = false)
+                                onSplitBaselineMessage?.invoke("ترسیم خط راهنما فعال شد؛ انگشت را روی مسیر حرکت بده.")
+                                postInvalidateOnAnimation()
+                            }
+                        }
+                        splitBaselineTraceStartRunnable = arm
+                        longPressHandler.postDelayed(arm, 500L)
                     }
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
@@ -7389,6 +7551,9 @@ class PlotView(context: Context) : View(context) {
                     splitBaselinePoints.clear()
                     splitBaselineCursor = null
                     splitBaselineActiveSegment = null
+                    splitBaselineTravelDirection = 0
+                    splitBaselineLastProjectionT = 0.0
+                    splitBaselineVisitedSegments.clear()
                 }
                 moved = true
                 boxSelecting = false
@@ -7418,7 +7583,7 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 if (mode == Mode.SPLIT_BASELINE && event.pointerCount == 1 && !multiTouchGesture) {
-                    updateSplitBaselineRail(event.x, event.y, append = true)
+                    updateSplitBaselineRail(event.x, event.y, append = splitBaselineStartLocked && splitBaselineTraceArmed)
                     return true
                 }
                 if (mode == Mode.CURSOR && event.pointerCount == 1) {
@@ -7531,16 +7696,66 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 hidePolylineMagnifier()
                 if (mode == Mode.SPLIT_BASELINE && !multiTouchGesture) {
+                    if (splitBaselineStartLocked && !splitBaselineTraceArmed) {
+                        splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        splitBaselineTraceStartRunnable = null
+                        splitBaselinePointerActive = false
+                        onSplitBaselineMessage?.invoke("برای شروع خط راهنما، لمس دوم را حداقل نیم‌ثانیه نگه دار؛ سپس حرکت بده.")
+                        invalidate()
+                        return true
+                    }
+                    splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+                    splitBaselineTraceStartRunnable = null
+                    if (!splitBaselineStartLocked) {
+                        // First release locks exactly the cursor position selected
+                        // by the user. It does not finish the guide-line gesture.
+                        updateSplitBaselineRail(event.x, event.y, append = false)
+                        val start = splitBaselineCursor
+                        if (start == null) {
+                            onSplitBaselineMessage?.invoke("کروز را روی LINE یا POLYLINE ببر و بعد انگشتت را رها کن.")
+                        } else {
+                            splitBaselinePoints.clear()
+                            splitBaselinePoints.add(start)
+
+                            // Seed the shared rail tracker from the exact segment
+                            // selected by the user. The tracing gesture therefore
+                            // starts at the chosen point instead of stale tool state.
+                            val selectedSegment = splitBaselineActiveSegment
+                            val selectedProjection = selectedSegment?.let {
+                                projectBoundarySegment(it, PointF(splitBaselineCursorScreenX, splitBaselineCursorScreenY))
+                            }
+                            if (selectedSegment != null && selectedProjection != null) {
+                                boundaryActiveSegment = selectedSegment
+                                boundaryStartProgress = selectedProjection.t
+                                boundaryActiveProgress = selectedProjection.t
+                                boundaryTravelDirection = 0
+                                boundaryPendingJunction = null
+                                boundaryLastRawScreenX = splitBaselineCursorScreenX
+                                boundaryLastRawScreenY = splitBaselineCursorScreenY
+                            } else {
+                                boundaryActiveSegment = null
+                            }
+                            splitBaselineStartLocked = true
+                            splitBaselineTraceArmed = false
+                            onSplitBaselineMessage?.invoke("نقطه شروع ثبت شد؛ برای آغاز خط راهنما لمس بعدی را نیم‌ثانیه نگه دار، سپس حرکت بده.")
+                        }
+                        onSnapOverlayInvalidated?.invoke()
+                        invalidate()
+                        return true
+                    }
                     updateSplitBaselineRail(event.x, event.y, append = true)
                     val completed = splitBaselinePoints.toList()
                     splitBaselinePoints.clear()
                     splitBaselineCursor = null
                     splitBaselineActiveSegment = null
+                    splitBaselineStartLocked = false
+                    splitBaselineTraceArmed = false
+                    splitBaselinePointerActive = false
                     mode = Mode.POINTS
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
                     if (completed.size >= 2) onSplitBaselineCompleted?.invoke(completed)
-                    else onSplitBaselineMessage?.invoke("مسیر مبنا ثبت نشد؛ باید روی یک LINE یا POLYLINE متصل حرکت کنی.")
+                    else onSplitBaselineMessage?.invoke("مسیر مبنا ثبت نشد؛ بعد از انتخاب نقطه شروع، روی LINE یا POLYLINE حرکت کن.")
                     return true
                 }
                 if (mode == Mode.CURSOR) {
@@ -7567,7 +7782,8 @@ class PlotView(context: Context) : View(context) {
                 if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) {
                     updateBoundaryTraceCursor(event.x, event.y, append = mode == Mode.BOUNDARY_TRACE)
                 }
-                val releaseY = if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y)
+                val releaseY = if (splitPicking && parcelBandingCursor) splitBaselineCursorY(event.y)
+                    else if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y)
                     else if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) cruiseCursorY(event.y) else event.y
                 if (splitPicking) {
                     val objectSnap = findSnapVertex(releaseX, releaseY)

@@ -3,6 +3,7 @@ package com.surveyingpro
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.GeometryCollection
 import org.locationtech.jts.geom.Polygon
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -70,13 +71,33 @@ internal object PolylineParcelLayoutGeometry {
     private fun world(f: Frame, p: Coordinate): Vertex =
         Vertex(p.x*f.ux+p.y*f.nx, p.x*f.uy+p.y*f.ny, f.template.h, f.template.color, f.template.layer)
 
+    private fun polygonComponentCount(geometry: Geometry): Int {
+        return when (geometry) {
+            is Polygon -> 1
+            is GeometryCollection -> (0 until geometry.numGeometries).sumOf { polygonComponentCount(geometry.getGeometryN(it)) }
+            else -> 0
+        }
+    }
+
     private fun makePiece(f: Frame, geometry: Geometry, remainder: Boolean = false): SplitGeometry.Piece? {
-        if (geometry.isEmpty || geometry.area <= EPS) return null
+        // A parcel must be one connected polygon. Do not silently package two
+        // disconnected islands into one "parcel" just because their areas add up.
+        // JTS may return MultiPolygon after clipping a concave boundary; that is
+        // a topology change which needs a different cut, not a drawable bridge.
+        if (geometry.isEmpty || geometry.area <= EPS || !geometry.isValid) return null
+        if (polygonComponentCount(geometry) != 1) return null
         val rings = ArrayList<List<Vertex>>()
         fun collect(g: Geometry) {
             if (g is Polygon) {
-                val ring = g.exteriorRing.coordinates.dropLast(1).map { world(f,it) }
-                if (ring.size >= 3 && SplitGeometry.area(ring) > EPS) rings.add(ring)
+                // Keep the exterior and every interior boundary ring. Dropping
+                // interior rings preserves the numeric area but changes the
+                // actual parcel boundary shown/exported to CAD.
+                val exterior = g.exteriorRing.coordinates.dropLast(1).map { world(f,it) }
+                if (exterior.size >= 3 && SplitGeometry.area(exterior) > EPS) rings.add(exterior)
+                for (i in 0 until g.numInteriorRing) {
+                    val hole = g.getInteriorRingN(i).coordinates.dropLast(1).map { world(f,it) }
+                    if (hole.size >= 3 && SplitGeometry.area(hole) > EPS) rings.add(hole)
+                }
             } else {
                 for (i in 0 until g.numGeometries) {
                     val child = g.getGeometryN(i)
@@ -277,6 +298,107 @@ internal object PolylineParcelLayoutGeometry {
         val (f,path)=frame(polygon,baseline) ?: return null
         val total=pathLength(path)
         if (total<=frontage+EPS) return null
+
+        // Straight frontage mode: keep each interval on the selected baseline fixed,
+        // but solve the opposite endpoint along the far parcel boundary from target area.
+        // This creates trapezoidal parcels (not constant-width offset strips).
+        if (path.size == 2) {
+            val sign = inwardSign(f, path)
+            val ring = f.polygon.exteriorRing.coordinates.dropLast(1)
+            val minFarX = ring.minOf { it.x }
+            val maxFarX = ring.maxOf { it.x }
+            // Sample the far-side envelope from every real exterior edge. The
+            // candidate parcel is still intersected with the complete source
+            // polygon, so concavities and notches remain clipped to true geometry.
+            fun farAt(x: Double): P? {
+                if (x < minFarX-EPS || x > maxFarX+EPS) return null
+                val candidates = ArrayList<P>()
+                for (i in ring.indices) {
+                    val a = P(ring[i].x, ring[i].y)
+                    val b = P(ring[(i + 1) % ring.size].x, ring[(i + 1) % ring.size].y)
+                    val dx = b.x-a.x
+                    if (abs(dx) <= EPS) {
+                        if (abs(x-a.x) <= EPS) {
+                            candidates.add(a)
+                            candidates.add(b)
+                        }
+                    } else if (x >= min(a.x,b.x)-EPS && x <= max(a.x,b.x)+EPS) {
+                        val t = ((x-a.x)/dx).coerceIn(0.0,1.0)
+                        candidates.add(P(x,a.y+(b.y-a.y)*t))
+                    }
+                }
+                return candidates.maxByOrNull { it.y*sign }
+            }
+            if (ring.size >= 3) {
+                val startX = path.first().x
+                val endX = path.last().x
+                val startFar = farAt(startX)
+                if (startFar != null && endX > startX+EPS && maxFarX > startFar.x+EPS) {
+                    var remaining: Geometry = f.polygon
+                    val result = ArrayList<SplitGeometry.Piece>()
+                    var from = 0.0
+                    var farFrom = startFar.x
+                    var guard = 0
+                    val tolerance = max(1e-5, targetArea*1e-6)
+
+                    fun trapezoid(start: Double, end: Double): Geometry? {
+                        val p0 = station(path, from)?.point ?: return null
+                        val p1 = station(path, from+frontage)?.point ?: return null
+                        val q0 = farAt(start) ?: return null
+                        val q1 = farAt(end) ?: return null
+                        val coords = arrayOf(
+                            Coordinate(p0.x,p0.y), Coordinate(p1.x,p1.y),
+                            Coordinate(q1.x,q1.y), Coordinate(q0.x,q0.y),
+                            Coordinate(p0.x,p0.y)
+                        )
+                        return try {
+                            val candidate = factory.createPolygon(coords)
+                            if (!candidate.isValid || candidate.area <= EPS) null else remaining.intersection(candidate)
+                        } catch (_: Exception) { null }
+                    }
+
+                    while (from+frontage <= total+EPS && farFrom < maxFarX-EPS && guard++ < 499) {
+                        val maximum = trapezoid(farFrom,maxFarX) ?: break
+                        if (maximum.area < targetArea-tolerance) break
+                        var low = farFrom
+                        var high = maxFarX
+                        var searchValid = true
+                        repeat(72) {
+                            if (!searchValid) return@repeat
+                            val mid = (low+high)*0.5
+                            val candidate = trapezoid(farFrom,mid)
+                            // A concave boundary can make the envelope chord
+                            // self-intersect or split into islands. Abandon this
+                            // shortcut and use the clipped normal-depth solver.
+                            if (candidate == null || !candidate.isValid) {
+                                searchValid = false
+                                return@repeat
+                            }
+                            if (candidate.area < targetArea) low = mid else high = mid
+                        }
+                        if (!searchValid) break
+                        val farTo = (low+high)*0.5
+                        val pieceGeometry = trapezoid(farFrom,farTo) ?: break
+                        if (abs(pieceGeometry.area-targetArea) > max(tolerance,targetArea*1e-5)) break
+                        // Do not fail the whole command when this special
+                        // trapezoid candidate is disconnected; fall back to the
+                        // general clipped-depth solver below.
+                        val piece = makePiece(f,pieceGeometry) ?: break
+                        result.add(piece)
+                        remaining = try { remaining.difference(pieceGeometry) } catch (_: Exception) { return null }
+                        farFrom = farTo
+                        from += frontage
+                    }
+                    if (result.isNotEmpty()) {
+                        val tailArea = remaining.area
+                        if (tailArea > max(tolerance,f.polygon.area*1e-7)) {
+                            makePiece(f,remaining,abs(tailArea-targetArea)>max(tolerance,targetArea*1e-5))?.let { result.add(it) }
+                        }
+                        return if (result.size>=2 && abs(result.sumOf { it.area }-f.polygon.area)<=max(1e-5,f.polygon.area*1e-7)) result else null
+                    }
+                }
+            }
+        }
         val sign=inwardSign(f,path)
         val maxDepth=max(f.maxX-f.minX,f.maxY-f.minY)*4.0+10.0
         var remaining: Geometry=f.polygon
@@ -323,7 +445,12 @@ internal object PolylineParcelLayoutGeometry {
             from=end
         }
         if (result.isEmpty()) return null
-        makePiece(f,remaining,true)?.let { result.add(it) }
+        val tailArea = remaining.area
+        val tailTolerance = max(areaTolerance, max(1e-5, f.polygon.area*1e-7))
+        if (tailArea > tailTolerance) {
+            val tailIsRemainder = abs(tailArea-targetArea) > max(areaTolerance,targetArea*1e-5)
+            makePiece(f,remaining,tailIsRemainder)?.let { result.add(it) }
+        }
         return if (result.size>=2 && abs(result.sumOf { it.area }-f.polygon.area)<=max(1e-5,f.polygon.area*1e-7)) result else null
     }
 
