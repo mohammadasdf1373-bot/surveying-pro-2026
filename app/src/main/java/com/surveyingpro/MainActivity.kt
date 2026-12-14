@@ -7326,16 +7326,21 @@ class PlotView(context: Context) : View(context) {
         val candidates = if (active == null) {
             boundaryCachedSegments
         } else {
-            val exit = if (splitBaselineTravelDirection >= 0) active.b else active.a
+            val exits = when {
+                splitBaselineTravelDirection > 0 -> listOf(active.b)
+                splitBaselineTravelDirection < 0 -> listOf(active.a)
+                // If the user begins at (or very near) a vertex, the first move
+                // may not establish a direction on the starting segment.
+                else -> listOf(active.a, active.b)
+            }
             boundaryCachedSegments.filter { candidate ->
                 val key = "${candidate.owner}#${candidate.index}"
                 if (candidate === active || key in splitBaselineVisitedSegments) return@filter false
-                val entersAtA = sameBoundaryNode(candidate.a, exit)
-                val entersAtB = sameBoundaryNode(candidate.b, exit)
                 // Continue by topology, not by entity ordering: a source path may
                 // cross from one LINE entity to another, or between POLYLINE segments.
-                // A shared endpoint is the only permitted transition.
-                splitBaselineTravelDirection != 0 && (entersAtA || entersAtB)
+                exits.any { exit ->
+                    sameBoundaryNode(candidate.a, exit) || sameBoundaryNode(candidate.b, exit)
+                }
             } + active
         }
         val best = candidates.distinct().mapNotNull { projectBoundarySegment(it, target) }
@@ -7346,10 +7351,15 @@ class PlotView(context: Context) : View(context) {
                     splitBaselineTravelDirection == 0 ||
                         (projection.t - splitBaselineLastProjectionT) * splitBaselineTravelDirection >= -0.002
                 } else {
-                    val exit = if (splitBaselineTravelDirection >= 0) previous.b else previous.a
+                    val exit = when {
+                        splitBaselineTravelDirection > 0 -> previous.b
+                        splitBaselineTravelDirection < 0 -> previous.a
+                        sameBoundaryNode(projection.segment.a, previous.a) ||
+                            sameBoundaryNode(projection.segment.b, previous.a) -> previous.a
+                        else -> previous.b
+                    }
                     // Do not require the cursor to be within the first 20% of the
                     // next segment. Fast finger movement can skip that narrow window.
-                    // The segment must still share the active endpoint (candidate filter).
                     sameBoundaryNode(projection.segment.a, exit) ||
                         sameBoundaryNode(projection.segment.b, exit)
                 }
@@ -7366,8 +7376,14 @@ class PlotView(context: Context) : View(context) {
                 delta * splitBaselineTravelDirection < -0.002) return null
         } else if (previous != null) {
             splitBaselineVisitedSegments.add("${previous.owner}#${previous.index}")
-            val entryAtA = sameBoundaryNode(best.segment.a,
-                if (splitBaselineTravelDirection >= 0) previous.b else previous.a)
+            val exit = when {
+                splitBaselineTravelDirection > 0 -> previous.b
+                splitBaselineTravelDirection < 0 -> previous.a
+                sameBoundaryNode(best.segment.a, previous.a) ||
+                    sameBoundaryNode(best.segment.b, previous.a) -> previous.a
+                else -> previous.b
+            }
+            val entryAtA = sameBoundaryNode(best.segment.a, exit)
             val junction = if (entryAtA) best.segment.a else best.segment.b
             splitBaselineTravelDirection = if (entryAtA) 1 else -1
             val last = splitBaselinePoints.lastOrNull()
