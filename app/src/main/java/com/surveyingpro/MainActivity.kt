@@ -2871,7 +2871,7 @@ class MainActivity : Activity() {
 
     private fun beginSplitAxisPick() {
         splitPointStart = null
-        if (smartParcelLayoutActive || experimentalManualSplitActive || parcelBandingActive) {
+        if (smartParcelLayoutActive || experimentalManualSplitActive) {
             plot.startSplitBaselineDrawing()
             status.text = "نقاط آزیموت جهت تفکیک را انتخاب کن؛ مرکز کروزِر ۱۷۰ پیکسل بالاتر از انگشت است. با یک حرکت پیوسته روی خط یا پلی‌لاین مبنا برو و برای ثبت مسیر انگشت را رها کن."
             return
