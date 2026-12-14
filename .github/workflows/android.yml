@@ -1,5 +1,6 @@
 name: Build Surveying Pro APK
 # Build isolated Parcel Banding changes; keep the production CAD engine unchanged
+# Rebuild trigger for the parcel guide cursor fix (commit 4e33c095).
 # CI builds the full app, including the v644-based Cruise Paweh drawing tabs.
 
 on:
