@@ -323,7 +323,12 @@ internal object PolylineParcelLayoutGeometry {
             from=end
         }
         if (result.isEmpty()) return null
-        makePiece(f,remaining,true)?.let { result.add(it) }
+        val tailArea = remaining.area
+        val tailTolerance = max(areaTolerance, max(1e-5, f.polygon.area*1e-7))
+        if (tailArea > tailTolerance) {
+            val tailIsRemainder = abs(tailArea-targetArea) > max(areaTolerance,targetArea*1e-5)
+            makePiece(f,remaining,tailIsRemainder)?.let { result.add(it) }
+        }
         return if (result.size>=2 && abs(result.sumOf { it.area }-f.polygon.area)<=max(1e-5,f.polygon.area*1e-7)) result else null
     }
 

@@ -43,6 +43,17 @@ class PolylineParcelLayoutGeometryTest {
         assertTrue(pieces.last().isRemainder)
     }
 
+    @Test fun fixedFrontageTargetAreaRedistributedTailProducesEqualFullParcels() {
+        val rectangle=listOf(v(0.0,0.0),v(20.0,0.0),v(20.0,10.0),v(0.0,10.0))
+        val straightFrontage=listOf(v(0.0,0.0),v(20.0,0.0))
+        val pieces=PolylineParcelLayoutGeometry.fixedFrontageTargetArea(rectangle,10.0,100.0,straightFrontage)
+        assertNotNull(pieces)
+        assertEquals(2,pieces!!.size)
+        assertEquals(200.0,pieces.sumOf { it.area },1e-4)
+        assertTrue(pieces.all { kotlin.math.abs(it.area-100.0)<1e-3 })
+        assertTrue(pieces.none { it.isRemainder })
+    }
+
     @Test fun targetAreaAlongFrontageConservesWholeParcel() {
         val path=listOf(v(0.0,0.0),v(20.0,0.0))
         val pieces=PolylineParcelLayoutGeometry.targetArea(rectangle,50.0,0.0,path,false)
