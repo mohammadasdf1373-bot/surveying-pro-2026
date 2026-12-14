@@ -4740,7 +4740,7 @@ class PlotView(context: Context) : View(context) {
      * move the guide backwards too. At a real shared endpoint, the next segment
      * is selected from the actual screen-space finger movement direction.
      */
-    private fun nearestBoundaryPoint(point: Vertex, allowAdvance: Boolean = false): Vertex? {
+    private fun nearestBoundaryPoint(point: Vertex, allowAdvance: Boolean = false, maxDistanceDp: Float = 38f): Vertex? {
         val target = screen(point)
         if (boundaryActiveSegment == null) {
             val best = boundaryTraceSegmentsNear(point)
@@ -4884,7 +4884,7 @@ class PlotView(context: Context) : View(context) {
         boundaryActiveProgress = projection.t
         boundaryLastRawScreenX = target.x
         boundaryLastRawScreenY = target.y
-        return if (projection.distancePx <= dpLocal(38f)) projection.point else null
+        return if (projection.distancePx <= dpLocal(maxDistanceDp)) projection.point else null
     }
 
     private fun updateBoundaryTraceCursor(fingerX: Float, fingerY: Float, append: Boolean, advance: Boolean = append) {
@@ -7383,7 +7383,7 @@ class PlotView(context: Context) : View(context) {
 
         // Once the start is confirmed, continue along connected LINE/POLYLINE
         // segments with the same reversible, finger-driven rail tracker as Offset.
-        val snapped = nearestBoundaryPoint(raw, allowAdvance = true) ?: return null
+        val snapped = nearestBoundaryPoint(raw, allowAdvance = true, maxDistanceDp = 76f) ?: return null
         val active = boundaryActiveSegment ?: return null
         val projection = projectBoundarySegment(active, target) ?: return null
         return projection.copy(point = snapped)
@@ -7399,8 +7399,13 @@ class PlotView(context: Context) : View(context) {
         splitBaselineCursorScreenY = cursorScreenY
         val projection = splitBaselineProject(cursorScreenX, cursorScreenY)
         if (projection == null) {
-            splitBaselineCursor = null
-            splitBaselineActiveSegment = null
+            // While tracing, a brief deviation around a vertex must not erase the
+            // last valid cursor or discard the active rail. Keep the tracker alive
+            // so the next MOVE can reacquire the connected LINE/POLYLINE segment.
+            if (!splitBaselineStartLocked) {
+                splitBaselineCursor = null
+                splitBaselineActiveSegment = null
+            }
             onSnapOverlayInvalidated?.invoke()
             postInvalidateOnAnimation()
             return
