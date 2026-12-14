@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# Build isolated Parcel Banding changes without touching the production CAD engine
+# Build isolated Parcel Banding changes; keep the production CAD engine unchanged
 # CI builds the full app, including the v644-based Cruise Paweh drawing tabs.
 
 on:
