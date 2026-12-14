@@ -339,6 +339,7 @@ class MainActivity : Activity() {
         category("تفکیک", Color.rgb(24, 132, 92), listOf(
             "تفکیک زمین" to { startSplitCommand() },
             "تفکیک هوشمند قطعات" to { startSmartParcelLayout() },
+            "پارسل‌بندی" to { startParcelBanding() },
             "انتخاب باندری" to { startBoundarySelection() },
             "باندری اتوماتیک" to { startAutoBoundary() }
         ))
@@ -2661,6 +2662,8 @@ class MainActivity : Activity() {
     private var splitCount = 0
     private var splitManual = false
     private var experimentalManualSplitActive = false
+    // Isolated Parcel Banding workflow; legacy split state remains independent.
+    private var parcelBandingActive = false
     private var splitRequestedWidth = 0.0
     private var splitMinimumWidth = 0.0
     private var splitTargetArea = 0.0
@@ -2717,6 +2720,23 @@ class MainActivity : Activity() {
         status.text = "تفکیک آزمایشی: مرز زمین را انتخاب کن."
     }
 
+    private fun startParcelBanding() {
+        parcelBandingActive = true
+        smartParcelLayoutActive = false
+        experimentalManualSplitActive = false
+        splitManual = true
+        splitBoundary = null
+        splitPointStart = null
+        smartParcelBaseline = emptyList()
+        plot.setSplitPickBoundary(null)
+        boundaryCancelButton.visibility = View.GONE
+        boundaryUndoButton.visibility = View.GONE
+        boundaryInfoPanel.text = "پارسل‌بندی: داخل محدوده بسته زمین لمس کن"
+        boundaryInfoPanel.visibility = View.VISIBLE
+        plot.startAutoBoundaryPick()
+        status.text = "پارسل‌بندی مستقل فعال شد؛ ابتدا داخل مرز بسته زمین لمس کن."
+    }
+
     private fun startSplitCommand() {
         smartParcelLayoutActive = false
         splitBoundary = null
@@ -2744,6 +2764,11 @@ class MainActivity : Activity() {
             return
         }
         splitBoundary = boundary
+        if (parcelBandingActive) {
+            beginSplitAxisPick()
+            status.text = "دو نقطه برای تعیین آزیموت جهت پارسل‌بندی انتخاب کن."
+            return
+        }
         if (experimentalManualSplitActive) {
             splitManual = true
             beginSplitAxisPick()
@@ -2846,7 +2871,7 @@ class MainActivity : Activity() {
 
     private fun beginSplitAxisPick() {
         splitPointStart = null
-        if (smartParcelLayoutActive || experimentalManualSplitActive) {
+        if (smartParcelLayoutActive || experimentalManualSplitActive || parcelBandingActive) {
             plot.startSplitBaselineDrawing()
             status.text = "نقاط آزیموت جهت تفکیک را انتخاب کن؛ مرکز کروزِر ۱۷۰ پیکسل بالاتر از انگشت است. با یک حرکت پیوسته روی خط یا پلی‌لاین مبنا برو و برای ثبت مسیر انگشت را رها کن."
             return
@@ -2870,7 +2895,9 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("تأیید مسیر مبنای تفکیک")
             .setMessage("مسیر دنبال‌شده با کروزِر، شامل ${path.size} رأس و طول واقعی ${String.format(Locale.US, "%.2f", length)} متر ثبت شود؟ تمام شکستگی‌ها حفظ می‌شوند.")
             .setPositiveButton("تأیید مسیر") { _, _ ->
-                if (experimentalManualSplitActive) {
+                if (parcelBandingActive) {
+                    askParcelBandingParameters()
+                } else if (experimentalManualSplitActive) {
                     askExperimentalFrontageArea()
                 } else if (smartParcelLayoutMethod == 0) {
                     smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.FRONTAGE
@@ -2911,6 +2938,11 @@ class MainActivity : Activity() {
         if (hypot(dx, dy) <= 1e-8) { status.text = "نقطه شروع و پایان باید متفاوت باشند."; return }
         splitAxisE = dx
         splitAxisN = dy
+        if (parcelBandingActive) {
+            plot.startSplitBaselineDrawing()
+            status.text = "آزیموت ثبت شد؛ نقطه شروع را روی LINE/POLYLINE مبنا قرار بده و مسیر را با حرکت انگشت دنبال کن."
+            return
+        }
         if (smartParcelLayoutActive) {
             if (smartParcelLayoutMethod == 0) {
                 smartParcelLayoutDirection = SmartParcelLayoutGeometry.Direction.FRONTAGE
@@ -2937,6 +2969,27 @@ class MainActivity : Activity() {
             if (experimentalManualSplitActive) askExperimentalFrontageArea()
             else if (splitManual) askManualAzimuthChoice() else calculateSplit(false)
         }
+    }
+
+    private fun askParcelBandingParameters() {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
+        val frontage = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; hint = "عرض ثابت هر قطعه (متر)"; setTextColor(Color.BLACK) }
+        val area = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; hint = "مساحت هدف هر قطعه (مترمربع)"; setTextColor(Color.BLACK) }
+        panel.addView(frontage); panel.addView(area)
+        AlertDialog.Builder(this).setTitle("پارامترهای پارسل‌بندی").setView(panel)
+            .setPositiveButton("ساخت پیش‌نمایش") { _, _ ->
+                val w = frontage.text.toString().replace(',', '.').toDoubleOrNull()
+                val a = area.text.toString().replace(',', '.').toDoubleOrNull()
+                if (w == null || !w.isFinite() || w <= 0.0 || a == null || !a.isFinite() || a <= 0.0) { status.text = "عرض ثابت و مساحت هدف باید بزرگ‌تر از صفر باشند."; return@setPositiveButton }
+                splitRequestedWidth = w; splitTargetArea = a; calculateSplit(true)
+            }.setNegativeButton("لغو") { _, _ -> cancelParcelBanding() }.show()
+    }
+
+    private fun cancelParcelBanding() {
+        parcelBandingActive = false; splitBoundary = null; splitPointStart = null; smartParcelBaseline = emptyList()
+        plot.setSplitPickBoundary(null); plot.splitReviewPiece = null; clearSplitReviewPanel(); plot.mode = PlotView.Mode.POINTS
+        boundaryInfoPanel.visibility = View.GONE
+        status.text = "پارسل‌بندی لغو شد؛ نقشه اصلی بدون تغییر ماند."
     }
 
     private fun askExperimentalFrontageArea() {
@@ -3034,7 +3087,9 @@ class MainActivity : Activity() {
 
     private fun calculateSplit(useAzimuthArea: Boolean, remainderDecisionHandled: Boolean = false) {
         val polygon = splitBoundary ?: return
-        val pieces = if (smartParcelLayoutActive) {
+        val pieces = if (parcelBandingActive) {
+            if (smartParcelBaseline.size >= 2) PolylineParcelLayoutGeometry.fixedFrontageTargetArea(polygon, splitRequestedWidth, splitTargetArea, smartParcelBaseline) else null
+        } else if (smartParcelLayoutActive) {
             if (smartParcelBaseline.size >= 2) {
                 if (useAzimuthArea) PolylineParcelLayoutGeometry.targetArea(
                     polygon, splitTargetArea, splitMinimumWidth, smartParcelBaseline,
@@ -3058,6 +3113,7 @@ class MainActivity : Activity() {
         if (pieces.isNullOrEmpty() || pieces.size < 2) {
             smartParcelLayoutActive = false
             experimentalManualSplitActive = false
+            if (parcelBandingActive) cancelParcelBanding()
             plot.mode = PlotView.Mode.POINTS
             status.text = "با این جهت یا مقادیر واردشده، تقسیم معتبر به دست نیامد؛ مرز اصلی بدون تغییر حفظ شد."
             return
@@ -3099,6 +3155,7 @@ class MainActivity : Activity() {
         // proposed parcel. A rejection converts the entire unaccepted tail into
         // one final parcel, while previously accepted parcels remain unchanged.
         val accepted = ArrayList<SplitGeometry.Piece>()
+        val rejected = ArrayList<SplitGeometry.Piece>()
 
         val commitPieces: (List<SplitGeometry.Piece>) -> Unit = { result ->
             val template = polygon.first()
@@ -3150,6 +3207,7 @@ class MainActivity : Activity() {
             splitPointStart = null
             smartParcelLayoutActive = false
             experimentalManualSplitActive = false
+            parcelBandingActive = false
             plot.setSplitPickBoundary(null)
         }
 
@@ -3157,7 +3215,11 @@ class MainActivity : Activity() {
             clearSplitReviewPanel()
             plot.splitReviewPiece = null
             if (index >= pieces.size) {
-                commitPieces(accepted)
+                if (parcelBandingActive && rejected.isNotEmpty()) {
+                    val components = rejected.flatMap { it.components.ifEmpty { listOf(it.vertices) } }
+                    val rest = SplitGeometry.Piece(components.first(), rejected.sumOf { it.area }, rejected.sumOf { it.length }, true, components)
+                    commitPieces(accepted + rest)
+                } else commitPieces(accepted)
                 return
             }
             val candidate = pieces[index]
@@ -3236,14 +3298,15 @@ class MainActivity : Activity() {
                     setOnClickListener { onClick() }
                 }
 
-            panel.addView(actionButton("بله", Color.rgb(35, 145, 92)) {
+            panel.addView(actionButton("تأیید تفکیک", Color.rgb(35, 145, 92)) {
                 clearSplitReviewPanel()
                 accepted.add(candidate)
                 reviewNext(index + 1)
             }, LinearLayout.LayoutParams(dp(58), dp(46)).apply { leftMargin = dp(4) })
 
-            panel.addView(actionButton("خیر", Color.rgb(185, 62, 67)) {
+            panel.addView(actionButton("رد تفکیک", Color.rgb(185, 62, 67)) {
                 clearSplitReviewPanel()
+                if (parcelBandingActive) { rejected.add(candidate); reviewNext(index + 1); return@actionButton }
                 val remainder = if (smartParcelLayoutActive || experimentalManualSplitActive) {
                     val tail = pieces.drop(index)
                     if (tail.isEmpty()) null else {
