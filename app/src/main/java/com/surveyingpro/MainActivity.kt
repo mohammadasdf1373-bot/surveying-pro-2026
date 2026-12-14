@@ -2918,6 +2918,7 @@ class MainActivity : Activity() {
             .setNeutralButton("لغو") { _, _ ->
                 smartParcelLayoutActive = false
                 experimentalManualSplitActive = false
+                if (parcelBandingActive) cancelParcelBanding()
                 smartParcelBaseline = emptyList()
                 plot.mode = PlotView.Mode.POINTS
             }
