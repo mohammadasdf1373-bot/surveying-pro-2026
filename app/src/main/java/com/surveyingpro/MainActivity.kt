@@ -2848,7 +2848,7 @@ class MainActivity : Activity() {
         splitPointStart = null
         if (smartParcelLayoutActive || experimentalManualSplitActive) {
             plot.startSplitBaselineDrawing()
-            status.text = "کروزِر را روی بر قرار بده؛ مرکز آن ۱۷۰ پیکسل بالاتر از انگشت است. بدون برداشتن انگشت مسیر زرد را دنبال کن؛ با رها کردن انگشت همان مسیر مبنای تفکیک می‌شود."
+            status.text = "نقاط آزیموت جهت تفکیک را انتخاب کن؛ مرکز کروزِر ۱۷۰ پیکسل بالاتر از انگشت است. با یک حرکت پیوسته روی خط یا پلی‌لاین مبنا برو و برای ثبت مسیر انگشت را رها کن."
             return
         }
         plot.setSplitPickBoundary(splitBoundary)
@@ -4375,6 +4375,10 @@ class PlotView(context: Context) : View(context) {
     private var splitBaselineLastScreenY = 0f
     private var splitBaselineCursorScreenX = 0f
     private var splitBaselineCursorScreenY = 0f
+    // One-way rail tracing state; previously traversed segments cannot be revisited.
+    private var splitBaselineTravelDirection = 0
+    private var splitBaselineLastProjectionT = 0.0
+    private val splitBaselineVisitedSegments = HashSet<String>()
     private var splitPickBoundary: List<Vertex>? = null
     private var splitSnapPreview: Vertex? = null
 
@@ -7070,7 +7074,8 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(start.x, start.y, dpLocal(4f), paint)
             splitBaselineCursor?.let { cursor ->
                 val p = screen(cursor)
-                val radius = (0.30 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
+                // Cursor diameter is 30 cm; draw a 15 cm world-space radius.
+                val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
                 paint.style = Paint.Style.STROKE
                 paint.color = Color.rgb(255, 226, 70)
                 paint.strokeWidth = dpLocal(2f)
@@ -7235,6 +7240,9 @@ class PlotView(context: Context) : View(context) {
         splitBaselineLastScreenY = 0f
         splitBaselineCursorScreenX = 0f
         splitBaselineCursorScreenY = 0f
+        splitBaselineTravelDirection = 0
+        splitBaselineLastProjectionT = 0.0
+        splitBaselineVisitedSegments.clear()
         multiTouchGesture = false
         // Reuse the same source-rail cache as Boundary: only real LINE/POLYLINE
         // segments are eligible. The cursor is never allowed to fall back to world().
@@ -7250,37 +7258,54 @@ class PlotView(context: Context) : View(context) {
         val candidates = if (active == null) {
             boundaryCachedSegments
         } else {
+            val exit = if (splitBaselineTravelDirection >= 0) active.b else active.a
             boundaryCachedSegments.filter { candidate ->
-                val sharesRealEndpoint =
-                    sameBoundaryNode(candidate.a, active.a) ||
-                    sameBoundaryNode(candidate.a, active.b) ||
-                    sameBoundaryNode(candidate.b, active.a) ||
-                    sameBoundaryNode(candidate.b, active.b)
-                // Consecutive vertices of one POLYLINE, or separate LINE entities
-                // whose endpoints truly coincide, are both valid continuations.
-                sharesRealEndpoint &&
-                    (candidate.owner != active.owner ||
-                     kotlin.math.abs(candidate.index - active.index) <= 1)
+                val key = "${candidate.owner}#${candidate.index}"
+                if (candidate === active || key in splitBaselineVisitedSegments) return@filter false
+                val entersAtA = sameBoundaryNode(candidate.a, exit)
+                val entersAtB = sameBoundaryNode(candidate.b, exit)
+                val sequential = candidate.owner != active.owner ||
+                    candidate.index == active.index + splitBaselineTravelDirection
+                splitBaselineTravelDirection != 0 && sequential && (entersAtA || entersAtB)
             } + active
         }
         val best = candidates.distinct().mapNotNull { projectBoundarySegment(it, target) }
             .filter { it.distancePx <= dpLocal(48f) }
+            .filter { projection ->
+                val previous = splitBaselineActiveSegment
+                if (previous == null || projection.segment === previous) {
+                    splitBaselineTravelDirection == 0 ||
+                        (projection.t - splitBaselineLastProjectionT) * splitBaselineTravelDirection >= -0.002
+                } else {
+                    val entryAtA = sameBoundaryNode(projection.segment.a,
+                        if (splitBaselineTravelDirection >= 0) previous.b else previous.a)
+                    if (entryAtA) projection.t <= 0.20 else projection.t >= 0.80
+                }
+            }
             .minByOrNull { it.distancePx } ?: return null
 
         val previous = splitBaselineActiveSegment
-        if (previous != null && best.segment !== previous) {
-            // Insert the actual shared source vertex at every segment transition;
-            // this preserves the original kink instead of drawing a shortcut.
-            val junction = listOf(previous.a, previous.b).firstOrNull { p ->
-                sameBoundaryNode(p, best.segment.a) || sameBoundaryNode(p, best.segment.b)
+        if (previous != null && best.segment === previous) {
+            val delta = best.t - splitBaselineLastProjectionT
+            if (splitBaselineTravelDirection == 0 && kotlin.math.abs(delta) > 0.0005) {
+                splitBaselineTravelDirection = if (delta > 0.0) 1 else -1
             }
-            if (junction != null) {
-                val last = splitBaselinePoints.lastOrNull()
-                if (last == null || hypot(last.e-junction.e, last.n-junction.n) > 1e-5) {
-                    splitBaselinePoints.add(junction)
-                }
+            if (splitBaselineTravelDirection != 0 &&
+                delta * splitBaselineTravelDirection < -0.002) return null
+        } else if (previous != null) {
+            splitBaselineVisitedSegments.add("${previous.owner}#${previous.index}")
+            val entryAtA = sameBoundaryNode(best.segment.a,
+                if (splitBaselineTravelDirection >= 0) previous.b else previous.a)
+            val junction = if (entryAtA) best.segment.a else best.segment.b
+            splitBaselineTravelDirection = if (entryAtA) 1 else -1
+            val last = splitBaselinePoints.lastOrNull()
+            if (last == null || hypot(last.e-junction.e, last.n-junction.n) > 1e-5) {
+                splitBaselinePoints.add(junction)
             }
+        } else {
+            splitBaselineTravelDirection = 0
         }
+        splitBaselineLastProjectionT = best.t
         splitBaselineActiveSegment = best.segment
         return best
     }
@@ -7330,6 +7355,9 @@ class PlotView(context: Context) : View(context) {
                     multiTouchGesture = false
                     splitBaselinePoints.clear()
                     splitBaselineActiveSegment = null
+                    splitBaselineTravelDirection = 0
+                    splitBaselineLastProjectionT = 0.0
+                    splitBaselineVisitedSegments.clear()
                     val cursorScreenX = cursorX(event.x)
                     val cursorScreenY = splitBaselineCursorY(event.y)
                     splitBaselineCursorScreenX = cursorScreenX
@@ -7424,6 +7452,9 @@ class PlotView(context: Context) : View(context) {
                     splitBaselinePoints.clear()
                     splitBaselineCursor = null
                     splitBaselineActiveSegment = null
+                    splitBaselineTravelDirection = 0
+                    splitBaselineLastProjectionT = 0.0
+                    splitBaselineVisitedSegments.clear()
                 }
                 moved = true
                 boxSelecting = false
