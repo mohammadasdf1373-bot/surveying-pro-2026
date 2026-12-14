@@ -2722,6 +2722,7 @@ class MainActivity : Activity() {
 
     private fun startParcelBanding() {
         parcelBandingActive = true
+        plot.parcelBandingCursor = true
         smartParcelLayoutActive = false
         experimentalManualSplitActive = false
         splitManual = true
@@ -2987,7 +2988,7 @@ class MainActivity : Activity() {
     }
 
     private fun cancelParcelBanding() {
-        parcelBandingActive = false; splitBoundary = null; splitPointStart = null; smartParcelBaseline = emptyList()
+        parcelBandingActive = false; plot.parcelBandingCursor = false; splitBoundary = null; splitPointStart = null; smartParcelBaseline = emptyList()
         plot.setSplitPickBoundary(null); plot.splitReviewPiece = null; clearSplitReviewPanel(); plot.mode = PlotView.Mode.POINTS
         boundaryInfoPanel.visibility = View.GONE
         status.text = "پارسل‌بندی لغو شد؛ نقشه اصلی بدون تغییر ماند."
@@ -3209,6 +3210,7 @@ class MainActivity : Activity() {
             smartParcelLayoutActive = false
             experimentalManualSplitActive = false
             parcelBandingActive = false
+            plot.parcelBandingCursor = false
             plot.setSplitPickBoundary(null)
         }
 
@@ -4375,6 +4377,7 @@ class PlotView(context: Context) : View(context) {
     var mode = Mode.POINTS
     var onSnapOverlayInvalidated: (() -> Unit)? = null
     var snapEnabled = false
+    var parcelBandingCursor = false
     var showSegmentLengths = false
     var onPointTap: ((SurveyPoint) -> Unit)? = null
     var onFreeTap: ((Vertex) -> Unit)? = null
@@ -7082,13 +7085,14 @@ class PlotView(context: Context) : View(context) {
 
         if (mode == Mode.SPLIT_START || mode == Mode.SPLIT_END) {
             val cx = cursorX(pointerX)
-            val cy = cursorY(pointerY)
+            val cy = if (parcelBandingCursor) splitBaselineCursorY(pointerY) else cursorY(pointerY)
             val snapped = splitSnapPreview
             val target = snapped?.let { screen(it) } ?: PointF(cx, cy)
+            val cursorRadius = if (parcelBandingCursor) (0.15 * baseScale * zoom).toFloat() else dpLocal(18f)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpLocal(1.8f)
             paint.color = Color.rgb(0, 220, 190)
-            canvas.drawCircle(target.x, target.y, dpLocal(18f), paint)
+            canvas.drawCircle(target.x, target.y, cursorRadius, paint)
             canvas.drawLine(target.x - dpLocal(23f), target.y, target.x + dpLocal(23f), target.y, paint)
             canvas.drawLine(target.x, target.y - dpLocal(23f), target.x, target.y + dpLocal(23f), paint)
             if (snapped != null) {
@@ -7697,7 +7701,8 @@ class PlotView(context: Context) : View(context) {
                 if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) {
                     updateBoundaryTraceCursor(event.x, event.y, append = mode == Mode.BOUNDARY_TRACE)
                 }
-                val releaseY = if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y)
+                val releaseY = if (splitPicking && parcelBandingCursor) splitBaselineCursorY(event.y)
+                    else if (mode == Mode.POLYLINE || splitPicking) cursorY(event.y)
                     else if (mode == Mode.BOUNDARY_TRACE || mode == Mode.BOUNDARY_PICK) cruiseCursorY(event.y) else event.y
                 if (splitPicking) {
                     val objectSnap = findSnapVertex(releaseX, releaseY)
