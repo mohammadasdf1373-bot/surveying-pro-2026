@@ -3122,7 +3122,7 @@ class MainActivity : Activity() {
         }
 
         // Keep the requested frontage fixed and ask how to handle any leftover area.
-        if (experimentalManualSplitActive && !remainderDecisionHandled) {
+        if ((experimentalManualSplitActive || parcelBandingActive) && !remainderDecisionHandled) {
             val regularCount = pieces.count { !it.isRemainder }
             val remainder = pieces.lastOrNull()?.takeIf { it.isRemainder }
             if (remainder != null && regularCount > 0) {
@@ -3196,8 +3196,8 @@ class MainActivity : Activity() {
                 val m = SplitGeometry.measurements(piece, splitAxisE, splitAxisN)
                 "قطعه " + (i + 1) + ": مساحت " + String.format(Locale.US, "%.2f", piece.area) +
                     " مترمربع، طول " + String.format(Locale.US, "%.2f", m?.length ?: 0.0) +
-                    " متر، " + (if (experimentalManualSplitActive && !piece.isRemainder) "بر ثابت " else "عرض ") +
-                    String.format(Locale.US, "%.2f", if (experimentalManualSplitActive && !piece.isRemainder) splitRequestedWidth else m?.width ?: 0.0) +
+                    " متر، " + (if ((experimentalManualSplitActive || parcelBandingActive) && !piece.isRemainder) "بر ثابت " else "عرض ") +
+                    String.format(Locale.US, "%.2f", if ((experimentalManualSplitActive || parcelBandingActive) && !piece.isRemainder) splitRequestedWidth else m?.width ?: 0.0) +
                     " متر، محیط " + String.format(Locale.US, "%.2f", piece.length) + " متر" +
                     if (piece.isRemainder) " (باقی‌مانده)" else ""
             }.joinToString("\n")
@@ -3231,7 +3231,7 @@ class MainActivity : Activity() {
             val measures = SplitGeometry.measurements(candidate, splitAxisE, splitAxisN)
             val areaText = String.format(Locale.US, "%.2f", candidate.area)
             val lengthText = String.format(Locale.US, "%.2f", measures?.length ?: 0.0)
-            val reviewWidth = if (experimentalManualSplitActive && !candidate.isRemainder)
+            val reviewWidth = if ((experimentalManualSplitActive || parcelBandingActive) && !candidate.isRemainder)
                 splitRequestedWidth else measures?.width ?: 0.0
             val widthText = String.format(Locale.US, "%.2f", reviewWidth)
 
