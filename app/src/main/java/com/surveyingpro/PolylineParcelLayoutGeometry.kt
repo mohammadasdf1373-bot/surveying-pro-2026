@@ -284,24 +284,31 @@ internal object PolylineParcelLayoutGeometry {
         if (path.size == 2) {
             val sign = inwardSign(f, path)
             val ring = f.polygon.exteriorRing.coordinates.dropLast(1)
-            data class Edge(val a: P, val b: P, val score: Double)
-            val opposite = ring.indices.mapNotNull { i ->
-                val a = P(ring[i].x, ring[i].y)
-                val c = P(ring[(i + 1) % ring.size].x, ring[(i + 1) % ring.size].y)
-                val dx = abs(c.x - a.x)
-                if (dx <= EPS) null else Edge(a, c, (a.y + c.y) * 0.5 * sign)
-            }.maxByOrNull { it.score }
-            if (opposite != null) {
-                val left = if (opposite.a.x <= opposite.b.x) opposite.a else opposite.b
-                val right = if (opposite.a.x <= opposite.b.x) opposite.b else opposite.a
-                val minFarX = left.x
-                val maxFarX = right.x
-                fun farAt(x: Double): P? {
-                    val dx = right.x - left.x
-                    if (dx <= EPS || x < minFarX-EPS || x > maxFarX+EPS) return null
-                    val u = ((x-left.x)/dx).coerceIn(0.0,1.0)
-                    return P(x, left.y+(right.y-left.y)*u)
+            val minFarX = ring.minOf { it.x }
+            val maxFarX = ring.maxOf { it.x }
+            // Sample the far-side envelope from every real exterior edge. The
+            // candidate parcel is still intersected with the complete source
+            // polygon, so concavities and notches remain clipped to true geometry.
+            fun farAt(x: Double): P? {
+                if (x < minFarX-EPS || x > maxFarX+EPS) return null
+                val candidates = ArrayList<P>()
+                for (i in ring.indices) {
+                    val a = P(ring[i].x, ring[i].y)
+                    val b = P(ring[(i + 1) % ring.size].x, ring[(i + 1) % ring.size].y)
+                    val dx = b.x-a.x
+                    if (abs(dx) <= EPS) {
+                        if (abs(x-a.x) <= EPS) {
+                            candidates.add(a)
+                            candidates.add(b)
+                        }
+                    } else if (x >= min(a.x,b.x)-EPS && x <= max(a.x,b.x)+EPS) {
+                        val t = ((x-a.x)/dx).coerceIn(0.0,1.0)
+                        candidates.add(P(x,a.y+(b.y-a.y)*t))
+                    }
                 }
+                return candidates.maxByOrNull { it.y*sign }
+            }
+            if (ring.size >= 3) {
                 val startX = path.first().x
                 val endX = path.last().x
                 val startFar = farAt(startX)
