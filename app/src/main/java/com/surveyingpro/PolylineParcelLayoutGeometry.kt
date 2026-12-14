@@ -277,6 +277,86 @@ internal object PolylineParcelLayoutGeometry {
         val (f,path)=frame(polygon,baseline) ?: return null
         val total=pathLength(path)
         if (total<=frontage+EPS) return null
+
+        // Straight frontage mode: keep each interval on the selected baseline fixed,
+        // but solve the opposite endpoint along the far parcel boundary from target area.
+        // This creates trapezoidal parcels (not constant-width offset strips).
+        if (path.size == 2) {
+            val sign = inwardSign(f, path)
+            val ring = f.polygon.exteriorRing.coordinates.dropLast(1)
+            data class Edge(val a: P, val b: P, val score: Double)
+            val opposite = ring.indices.mapNotNull { i ->
+                val a = P(ring[i].x, ring[i].y)
+                val c = P(ring[(i + 1) % ring.size].x, ring[(i + 1) % ring.size].y)
+                val dx = abs(c.x - a.x)
+                if (dx <= EPS) null else Edge(a, c, (a.y + c.y) * 0.5 * sign)
+            }.maxByOrNull { it.score }
+            if (opposite != null) {
+                val left = if (opposite.a.x <= opposite.b.x) opposite.a else opposite.b
+                val right = if (opposite.a.x <= opposite.b.x) opposite.b else opposite.a
+                val minFarX = left.x
+                val maxFarX = right.x
+                fun farAt(x: Double): P? {
+                    val dx = right.x - left.x
+                    if (dx <= EPS || x < minFarX-EPS || x > maxFarX+EPS) return null
+                    val u = ((x-left.x)/dx).coerceIn(0.0,1.0)
+                    return P(x, left.y+(right.y-left.y)*u)
+                }
+                val startX = path.first().x
+                val endX = path.last().x
+                val startFar = farAt(startX)
+                if (startFar != null && endX > startX+EPS && maxFarX > startFar.x+EPS) {
+                    var remaining: Geometry = f.polygon
+                    val result = ArrayList<SplitGeometry.Piece>()
+                    var from = 0.0
+                    var farFrom = startFar.x
+                    var guard = 0
+                    val tolerance = max(1e-5, targetArea*1e-6)
+
+                    fun trapezoid(start: Double, end: Double): Geometry? {
+                        val p0 = station(path, from)?.point ?: return null
+                        val p1 = station(path, from+frontage)?.point ?: return null
+                        val q0 = farAt(start) ?: return null
+                        val q1 = farAt(end) ?: return null
+                        val coords = arrayOf(
+                            Coordinate(p0.x,p0.y), Coordinate(p1.x,p1.y),
+                            Coordinate(q1.x,q1.y), Coordinate(q0.x,q0.y),
+                            Coordinate(p0.x,p0.y)
+                        )
+                        return try {
+                            val candidate = factory.createPolygon(coords)
+                            if (!candidate.isValid || candidate.area <= EPS) null else remaining.intersection(candidate)
+                        } catch (_: Exception) { null }
+                    }
+
+                    while (from+frontage <= total+EPS && farFrom < maxFarX-EPS && guard++ < 499) {
+                        val maximum = trapezoid(farFrom,maxFarX) ?: break
+                        if (maximum.area < targetArea-tolerance) break
+                        var low = farFrom
+                        var high = maxFarX
+                        repeat(72) {
+                            val mid = (low+high)*0.5
+                            val candidate = trapezoid(farFrom,mid) ?: return null
+                            if (candidate.area < targetArea) low = mid else high = mid
+                        }
+                        val farTo = (low+high)*0.5
+                        val pieceGeometry = trapezoid(farFrom,farTo) ?: break
+                        if (abs(pieceGeometry.area-targetArea) > max(tolerance,targetArea*1e-5)) break
+                        result.add(makePiece(f,pieceGeometry) ?: return null)
+                        remaining = try { remaining.difference(pieceGeometry) } catch (_: Exception) { return null }
+                        farFrom = farTo
+                        from += frontage
+                    }
+                    if (result.isNotEmpty()) {
+                        val tailArea = remaining.area
+                        if (tailArea > max(tolerance,f.polygon.area*1e-7)) {
+                            makePiece(f,remaining,abs(tailArea-targetArea)>max(tolerance,targetArea*1e-5))?.let { result.add(it) }
+                        }
+                        return if (result.size>=2 && abs(result.sumOf { it.area }-f.polygon.area)<=max(1e-5,f.polygon.area*1e-7)) result else null
+                    }
+                }
+            }
+        }
         val sign=inwardSign(f,path)
         val maxDepth=max(f.maxX-f.minX,f.maxY-f.minY)*4.0+10.0
         var remaining: Geometry=f.polygon
