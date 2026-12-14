@@ -7332,9 +7332,10 @@ class PlotView(context: Context) : View(context) {
                 if (candidate === active || key in splitBaselineVisitedSegments) return@filter false
                 val entersAtA = sameBoundaryNode(candidate.a, exit)
                 val entersAtB = sameBoundaryNode(candidate.b, exit)
-                val sequential = candidate.owner != active.owner ||
-                    candidate.index == active.index + splitBaselineTravelDirection
-                splitBaselineTravelDirection != 0 && sequential && (entersAtA || entersAtB)
+                // Continue by topology, not by entity ordering: a source path may
+                // cross from one LINE entity to another, or between POLYLINE segments.
+                // A shared endpoint is the only permitted transition.
+                splitBaselineTravelDirection != 0 && (entersAtA || entersAtB)
             } + active
         }
         val best = candidates.distinct().mapNotNull { projectBoundarySegment(it, target) }
@@ -7345,9 +7346,12 @@ class PlotView(context: Context) : View(context) {
                     splitBaselineTravelDirection == 0 ||
                         (projection.t - splitBaselineLastProjectionT) * splitBaselineTravelDirection >= -0.002
                 } else {
-                    val entryAtA = sameBoundaryNode(projection.segment.a,
-                        if (splitBaselineTravelDirection >= 0) previous.b else previous.a)
-                    if (entryAtA) projection.t <= 0.20 else projection.t >= 0.80
+                    val exit = if (splitBaselineTravelDirection >= 0) previous.b else previous.a
+                    // Do not require the cursor to be within the first 20% of the
+                    // next segment. Fast finger movement can skip that narrow window.
+                    // The segment must still share the active endpoint (candidate filter).
+                    sameBoundaryNode(projection.segment.a, exit) ||
+                        sameBoundaryNode(projection.segment.b, exit)
                 }
             }
             .minByOrNull { it.distancePx } ?: return null
