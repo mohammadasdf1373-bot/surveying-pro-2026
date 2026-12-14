@@ -7074,8 +7074,8 @@ class PlotView(context: Context) : View(context) {
             canvas.drawCircle(start.x, start.y, dpLocal(4f), paint)
             splitBaselineCursor?.let { cursor ->
                 val p = screen(cursor)
-                // Cursor diameter is 30 cm; draw a 15 cm world-space radius.
-                val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(2f))
+                // Cursor diameter is exactly 30 cm in map coordinates at every zoom.
+                val radius = (0.15 * baseScale * zoom).toFloat()
                 paint.style = Paint.Style.STROKE
                 paint.color = Color.rgb(255, 226, 70)
                 paint.strokeWidth = dpLocal(2f)
