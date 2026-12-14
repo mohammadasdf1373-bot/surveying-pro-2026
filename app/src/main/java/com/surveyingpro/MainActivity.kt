@@ -7301,6 +7301,13 @@ class PlotView(context: Context) : View(context) {
     }
 
     fun startSplitBaselineDrawing() {
+        boundaryActiveSegment = null
+        boundaryStartProgress = 0.0
+        boundaryActiveProgress = 0.0
+        boundaryTravelDirection = 0
+        boundaryPendingJunction = null
+        boundaryLastRawScreenX = 0f
+        boundaryLastRawScreenY = 0f
         splitBaselinePoints.clear()
         splitBaselineCursor = null
         splitBaselineActiveSegment = null
@@ -7320,82 +7327,21 @@ class PlotView(context: Context) : View(context) {
         invalidate()
     }
 
+    /**
+     * Parcel banding deliberately reuses the same finger-driven rail tracker as
+     * the Offset/Boundary guide. The finger position is projected on every MOVE;
+     * direction is reversible, and a connected next segment is selected from
+     * the actual finger movement at a real junction.
+     */
     private fun splitBaselineProject(x: Float, y: Float): BoundaryTraceProjection? {
         val target = PointF(x, y)
-        val active = splitBaselineActiveSegment
-        val candidates = if (active == null) {
-            boundaryCachedSegments
-        } else {
-            val exits = when {
-                splitBaselineTravelDirection > 0 -> listOf(active.b)
-                splitBaselineTravelDirection < 0 -> listOf(active.a)
-                // If the user begins at (or very near) a vertex, the first move
-                // may not establish a direction on the starting segment.
-                else -> listOf(active.a, active.b)
-            }
-            boundaryCachedSegments.filter { candidate ->
-                val key = "${candidate.owner}#${candidate.index}"
-                if (candidate === active || key in splitBaselineVisitedSegments) return@filter false
-                // Continue by topology, not by entity ordering: a source path may
-                // cross from one LINE entity to another, or between POLYLINE segments.
-                exits.any { exit ->
-                    sameBoundaryNode(candidate.a, exit) || sameBoundaryNode(candidate.b, exit)
-                }
-            } + active
-        }
-        val best = candidates.distinct().mapNotNull { projectBoundarySegment(it, target) }
-            .filter { it.distancePx <= dpLocal(48f) }
-            .filter { projection ->
-                val previous = splitBaselineActiveSegment
-                if (previous == null || projection.segment === previous) {
-                    splitBaselineTravelDirection == 0 ||
-                        (projection.t - splitBaselineLastProjectionT) * splitBaselineTravelDirection >= -0.002
-                } else {
-                    val exit = when {
-                        splitBaselineTravelDirection > 0 -> previous.b
-                        splitBaselineTravelDirection < 0 -> previous.a
-                        sameBoundaryNode(projection.segment.a, previous.a) ||
-                            sameBoundaryNode(projection.segment.b, previous.a) -> previous.a
-                        else -> previous.b
-                    }
-                    // Do not require the cursor to be within the first 20% of the
-                    // next segment. Fast finger movement can skip that narrow window.
-                    sameBoundaryNode(projection.segment.a, exit) ||
-                        sameBoundaryNode(projection.segment.b, exit)
-                }
-            }
-            .minByOrNull { it.distancePx } ?: return null
-
-        val previous = splitBaselineActiveSegment
-        if (previous != null && best.segment === previous) {
-            val delta = best.t - splitBaselineLastProjectionT
-            if (splitBaselineTravelDirection == 0 && kotlin.math.abs(delta) > 0.0005) {
-                splitBaselineTravelDirection = if (delta > 0.0) 1 else -1
-            }
-            if (splitBaselineTravelDirection != 0 &&
-                delta * splitBaselineTravelDirection < -0.002) return null
-        } else if (previous != null) {
-            splitBaselineVisitedSegments.add("${previous.owner}#${previous.index}")
-            val exit = when {
-                splitBaselineTravelDirection > 0 -> previous.b
-                splitBaselineTravelDirection < 0 -> previous.a
-                sameBoundaryNode(best.segment.a, previous.a) ||
-                    sameBoundaryNode(best.segment.b, previous.a) -> previous.a
-                else -> previous.b
-            }
-            val entryAtA = sameBoundaryNode(best.segment.a, exit)
-            val junction = if (entryAtA) best.segment.a else best.segment.b
-            splitBaselineTravelDirection = if (entryAtA) 1 else -1
-            val last = splitBaselinePoints.lastOrNull()
-            if (last == null || hypot(last.e-junction.e, last.n-junction.n) > 1e-5) {
-                splitBaselinePoints.add(junction)
-            }
-        } else {
-            splitBaselineTravelDirection = 0
-        }
-        splitBaselineLastProjectionT = best.t
-        splitBaselineActiveSegment = best.segment
-        return best
+        val raw = world(x, y)
+        val snapped = nearestBoundaryPoint(raw, allowAdvance = true) ?: return null
+        val active = boundaryActiveSegment ?: return null
+        val projection = projectBoundarySegment(active, target) ?: return null
+        // Use the tracker result itself so the preview and committed rail point
+        // cannot diverge because of a second, independent projection.
+        return projection.copy(point = snapped)
     }
 
     // Match the Offset cursor: the map acquisition point stays 170 screen pixels above the finger.
@@ -7408,8 +7354,8 @@ class PlotView(context: Context) : View(context) {
         splitBaselineCursorScreenY = cursorScreenY
         val projection = splitBaselineProject(cursorScreenX, cursorScreenY)
         if (projection == null) {
-            splitBaselineCursor = splitBaselinePoints.lastOrNull()
-            onSplitBaselineMessage?.invoke("مرکز کروزِر را روی خط بر نگه دار؛ مسیر فقط روی LINE/POLYLINE موجود دنبال می‌شود.")
+            splitBaselineCursor = null
+            onSnapOverlayInvalidated?.invoke()
             onSnapOverlayInvalidated?.invoke()
             postInvalidateOnAnimation()
             return
@@ -7439,6 +7385,13 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 pointerX = event.x
                 if (mode == Mode.SPLIT_BASELINE) {
+        boundaryActiveSegment = null
+        boundaryStartProgress = 0.0
+        boundaryActiveProgress = 0.0
+        boundaryTravelDirection = 0
+        boundaryPendingJunction = null
+        boundaryLastRawScreenX = 0f
+        boundaryLastRawScreenY = 0f
                     pointerY = event.y
                     multiTouchGesture = false
                     splitBaselinePoints.clear()
