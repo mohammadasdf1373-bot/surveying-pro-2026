@@ -4439,6 +4439,9 @@ class PlotView(context: Context) : View(context) {
     private var splitBaselineCursor: Vertex? = null
     // First gesture only positions the cursor; ACTION_UP locks the start vertex.
     private var splitBaselineStartLocked = false
+    // The second gesture is armed only after a deliberate 500 ms press.
+    private var splitBaselineTraceArmed = false
+    private var splitBaselineTraceStartRunnable: Runnable? = null
     // Screen-space cursor remains visible and finger-controlled even when no rail is snapped.
     private var splitBaselinePointerActive = false
     private var splitBaselineActiveSegment: BoundaryTraceSegment? = null
@@ -7337,6 +7340,9 @@ class PlotView(context: Context) : View(context) {
         splitBaselinePoints.clear()
         splitBaselineCursor = null
         splitBaselineStartLocked = false
+        splitBaselineTraceArmed = false
+        splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+        splitBaselineTraceStartRunnable = null
         splitBaselinePointerActive = false
         splitBaselineActiveSegment = null
         splitBaselineLastScreenX = 0f
@@ -7449,6 +7455,20 @@ class PlotView(context: Context) : View(context) {
                         splitBaselineVisitedSegments.clear()
                     }
                     updateSplitBaselineRail(event.x, event.y, append = false)
+                    if (splitBaselineStartLocked) {
+                        splitBaselineTraceArmed = false
+                        splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        val arm = Runnable {
+                            if (mode == Mode.SPLIT_BASELINE && splitBaselineStartLocked && splitBaselinePointerActive) {
+                                splitBaselineTraceArmed = true
+                                updateSplitBaselineRail(pointerX, pointerY, append = false)
+                                onSplitBaselineMessage?.invoke("ترسیم خط راهنما فعال شد؛ انگشت را روی مسیر حرکت بده.")
+                                postInvalidateOnAnimation()
+                            }
+                        }
+                        splitBaselineTraceStartRunnable = arm
+                        longPressHandler.postDelayed(arm, 500L)
+                    }
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
                     return true
@@ -7561,7 +7581,7 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 if (mode == Mode.SPLIT_BASELINE && event.pointerCount == 1 && !multiTouchGesture) {
-                    updateSplitBaselineRail(event.x, event.y, append = splitBaselineStartLocked)
+                    updateSplitBaselineRail(event.x, event.y, append = splitBaselineStartLocked && splitBaselineTraceArmed)
                     return true
                 }
                 if (mode == Mode.CURSOR && event.pointerCount == 1) {
@@ -7674,6 +7694,16 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 hidePolylineMagnifier()
                 if (mode == Mode.SPLIT_BASELINE && !multiTouchGesture) {
+                    if (splitBaselineStartLocked && !splitBaselineTraceArmed) {
+                        splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        splitBaselineTraceStartRunnable = null
+                        splitBaselinePointerActive = false
+                        onSplitBaselineMessage?.invoke("برای شروع خط راهنما، لمس دوم را حداقل نیم‌ثانیه نگه دار؛ سپس حرکت بده.")
+                        invalidate()
+                        return true
+                    }
+                    splitBaselineTraceStartRunnable?.let { longPressHandler.removeCallbacks(it) }
+                    splitBaselineTraceStartRunnable = null
                     if (!splitBaselineStartLocked) {
                         // First release locks exactly the cursor position selected
                         // by the user. It does not finish the guide-line gesture.
@@ -7704,6 +7734,7 @@ class PlotView(context: Context) : View(context) {
                                 boundaryActiveSegment = null
                             }
                             splitBaselineStartLocked = true
+                            splitBaselineTraceArmed = false
                             onSplitBaselineMessage?.invoke("نقطه شروع ثبت شد؛ حالا مسیر خط راهنما را با حرکت انگشت روی خط مبنا ترسیم کن.")
                         }
                         onSnapOverlayInvalidated?.invoke()
@@ -7716,6 +7747,7 @@ class PlotView(context: Context) : View(context) {
                     splitBaselineCursor = null
                     splitBaselineActiveSegment = null
                     splitBaselineStartLocked = false
+                    splitBaselineTraceArmed = false
                     splitBaselinePointerActive = false
                     mode = Mode.POINTS
                     onSnapOverlayInvalidated?.invoke()
