@@ -3,6 +3,7 @@ package com.surveyingpro
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.GeometryCollection
 import org.locationtech.jts.geom.Polygon
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -70,8 +71,21 @@ internal object PolylineParcelLayoutGeometry {
     private fun world(f: Frame, p: Coordinate): Vertex =
         Vertex(p.x*f.ux+p.y*f.nx, p.x*f.uy+p.y*f.ny, f.template.h, f.template.color, f.template.layer)
 
+    private fun polygonComponentCount(geometry: Geometry): Int {
+        return when (geometry) {
+            is Polygon -> 1
+            is GeometryCollection -> (0 until geometry.numGeometries).sumOf { polygonComponentCount(geometry.getGeometryN(it)) }
+            else -> 0
+        }
+    }
+
     private fun makePiece(f: Frame, geometry: Geometry, remainder: Boolean = false): SplitGeometry.Piece? {
-        if (geometry.isEmpty || geometry.area <= EPS) return null
+        // A parcel must be one connected polygon. Do not silently package two
+        // disconnected islands into one "parcel" just because their areas add up.
+        // JTS may return MultiPolygon after clipping a concave boundary; that is
+        // a topology change which needs a different cut, not a drawable bridge.
+        if (geometry.isEmpty || geometry.area <= EPS || !geometry.isValid) return null
+        if (polygonComponentCount(geometry) != 1) return null
         val rings = ArrayList<List<Vertex>>()
         fun collect(g: Geometry) {
             if (g is Polygon) {
