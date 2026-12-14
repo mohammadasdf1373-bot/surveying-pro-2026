@@ -7339,11 +7339,28 @@ class PlotView(context: Context) : View(context) {
     private fun splitBaselineProject(x: Float, y: Float): BoundaryTraceProjection? {
         val target = PointF(x, y)
         val raw = world(x, y)
+
+        // Before the start point is locked, every cursor frame is a fresh pick.
+        // Do not inherit an active segment from a previous gesture/tool and do
+        // not let the first touch become trapped on the first acquired segment.
+        if (!splitBaselineStartLocked) {
+            val best = boundaryTraceSegmentsNear(raw)
+                .asSequence()
+                .mapNotNull { projectBoundarySegment(it, target) }
+                .filter { it.distancePx <= dpLocal(48f) }
+                .minByOrNull { it.distancePx } ?: run {
+                    splitBaselineActiveSegment = null
+                    return null
+                }
+            splitBaselineActiveSegment = best.segment
+            return best
+        }
+
+        // Once the start is confirmed, continue along connected LINE/POLYLINE
+        // segments with the same reversible, finger-driven rail tracker as Offset.
         val snapped = nearestBoundaryPoint(raw, allowAdvance = true) ?: return null
         val active = boundaryActiveSegment ?: return null
         val projection = projectBoundarySegment(active, target) ?: return null
-        // Use the tracker result itself so the preview and committed rail point
-        // cannot diverge because of a second, independent projection.
         return projection.copy(point = snapped)
     }
 
@@ -7358,7 +7375,7 @@ class PlotView(context: Context) : View(context) {
         val projection = splitBaselineProject(cursorScreenX, cursorScreenY)
         if (projection == null) {
             splitBaselineCursor = null
-            onSnapOverlayInvalidated?.invoke()
+            splitBaselineActiveSegment = null
             onSnapOverlayInvalidated?.invoke()
             postInvalidateOnAnimation()
             return
@@ -7636,6 +7653,25 @@ class PlotView(context: Context) : View(context) {
                         } else {
                             splitBaselinePoints.clear()
                             splitBaselinePoints.add(start)
+
+                            // Seed the shared rail tracker from the exact segment
+                            // selected by the user. The tracing gesture therefore
+                            // starts at the chosen point instead of stale tool state.
+                            val selectedSegment = splitBaselineActiveSegment
+                            val selectedProjection = selectedSegment?.let {
+                                projectBoundarySegment(it, PointF(splitBaselineCursorScreenX, splitBaselineCursorScreenY))
+                            }
+                            if (selectedSegment != null && selectedProjection != null) {
+                                boundaryActiveSegment = selectedSegment
+                                boundaryStartProgress = selectedProjection.t
+                                boundaryActiveProgress = selectedProjection.t
+                                boundaryTravelDirection = 0
+                                boundaryPendingJunction = null
+                                boundaryLastRawScreenX = splitBaselineCursorScreenX
+                                boundaryLastRawScreenY = splitBaselineCursorScreenY
+                            } else {
+                                boundaryActiveSegment = null
+                            }
                             splitBaselineStartLocked = true
                             onSplitBaselineMessage?.invoke("نقطه شروع ثبت شد؛ حالا مسیر خط راهنما را با حرکت انگشت روی خط مبنا ترسیم کن.")
                         }
