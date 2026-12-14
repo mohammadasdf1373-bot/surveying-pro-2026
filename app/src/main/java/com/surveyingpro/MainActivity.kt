@@ -4439,6 +4439,8 @@ class PlotView(context: Context) : View(context) {
     private var splitBaselineCursor: Vertex? = null
     // First gesture only positions the cursor; ACTION_UP locks the start vertex.
     private var splitBaselineStartLocked = false
+    // Screen-space cursor remains visible and finger-controlled even when no rail is snapped.
+    private var splitBaselinePointerActive = false
     private var splitBaselineActiveSegment: BoundaryTraceSegment? = null
     private var splitBaselineLastScreenX = 0f
     private var splitBaselineLastScreenY = 0f
@@ -7104,8 +7106,9 @@ class PlotView(context: Context) : View(context) {
             paint.style = Paint.Style.STROKE
         }
 
-        // Smart parcel baseline: a continuous yellow freehand path with a start ring and direction arrow.
-        if (mode == Mode.SPLIT_BASELINE && splitBaselinePoints.isNotEmpty()) {
+        // Smart parcel baseline: draw the user's screen-space cursor independently
+        // from rail snapping. The cursor must remain visible even while it is off LINE/POLYLINE.
+        if (mode == Mode.SPLIT_BASELINE) {
             val pathPoints = splitBaselinePoints.toMutableList()
             splitBaselineCursor?.let { cursor ->
                 val last = pathPoints.lastOrNull()
@@ -7136,21 +7139,42 @@ class PlotView(context: Context) : View(context) {
                 paint.style = Paint.Style.FILL
                 canvas.drawPath(arrow, paint)
             }
-            val start = screen(pathPoints.first())
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(255, 190, 25)
-            canvas.drawCircle(start.x, start.y, dpLocal(11f), paint)
-            paint.color = Color.WHITE
-            canvas.drawCircle(start.x, start.y, dpLocal(4f), paint)
-            splitBaselineCursor?.let { cursor ->
-                val p = screen(cursor)
-                // Cursor diameter is exactly 30 cm in map coordinates at every zoom; keep this independent of finger offset.
-                val radius = (0.15 * baseScale * zoom).toFloat()
+            pathPoints.firstOrNull()?.let { first ->
+                val start = screen(first)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.rgb(255, 190, 25)
+                canvas.drawCircle(start.x, start.y, dpLocal(11f), paint)
+                paint.color = Color.WHITE
+                canvas.drawCircle(start.x, start.y, dpLocal(4f), paint)
+            }
+
+            if (splitBaselinePointerActive) {
+                // This is the actual controlled target: finger X and the established
+                // 170 px upward cursor offset. Do not replace it with a snapped point.
+                val cursorX = splitBaselineCursorScreenX
+                val cursorY = splitBaselineCursorScreenY
+                val radius = (0.15 * baseScale * zoom).toFloat().coerceAtLeast(dpLocal(1f))
                 paint.style = Paint.Style.STROKE
                 paint.color = Color.rgb(255, 226, 70)
                 paint.strokeWidth = dpLocal(2f)
-                canvas.drawCircle(p.x, p.y, radius, paint)
-                canvas.drawCircle(p.x, p.y, dpLocal(3f), paint)
+                canvas.drawCircle(cursorX, cursorY, radius, paint)
+                // Large screen-space crosshair makes the cursor controllable and visible
+                // even when it is not currently over a source LINE/POLYLINE.
+                val arm = dpLocal(23f)
+                canvas.drawLine(cursorX-arm, cursorY, cursorX+arm, cursorY, paint)
+                canvas.drawLine(cursorX, cursorY-arm, cursorX, cursorY+arm, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(cursorX, cursorY, dpLocal(3f), paint)
+
+                // Show the projected rail point separately; it must never pull the
+                // visible cursor away from the position controlled by the user's finger.
+                splitBaselineCursor?.let { snapped ->
+                    val snapPoint = screen(snapped)
+                    paint.style = Paint.Style.STROKE
+                    paint.color = Color.rgb(0, 235, 190)
+                    paint.strokeWidth = dpLocal(2f)
+                    canvas.drawCircle(snapPoint.x, snapPoint.y, dpLocal(7f), paint)
+                }
             }
             paint.style = Paint.Style.STROKE
         }
@@ -7313,6 +7337,7 @@ class PlotView(context: Context) : View(context) {
         splitBaselinePoints.clear()
         splitBaselineCursor = null
         splitBaselineStartLocked = false
+        splitBaselinePointerActive = false
         splitBaselineActiveSegment = null
         splitBaselineLastScreenX = 0f
         splitBaselineLastScreenY = 0f
@@ -7405,6 +7430,7 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 pointerX = event.x
                 if (mode == Mode.SPLIT_BASELINE) {
+                    splitBaselinePointerActive = true
                     pointerY = event.y
                     multiTouchGesture = false
                     // Do not commit the start point on DOWN. The cursor is only a
@@ -7685,6 +7711,7 @@ class PlotView(context: Context) : View(context) {
                     splitBaselineCursor = null
                     splitBaselineActiveSegment = null
                     splitBaselineStartLocked = false
+                    splitBaselinePointerActive = false
                     mode = Mode.POINTS
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
