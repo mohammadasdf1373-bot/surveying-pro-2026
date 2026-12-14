@@ -4437,6 +4437,8 @@ class PlotView(context: Context) : View(context) {
     var onSplitBaselineMessage: ((String) -> Unit)? = null
     private val splitBaselinePoints = mutableListOf<Vertex>()
     private var splitBaselineCursor: Vertex? = null
+    // First gesture only positions the cursor; ACTION_UP locks the start vertex.
+    private var splitBaselineStartLocked = false
     private var splitBaselineActiveSegment: BoundaryTraceSegment? = null
     private var splitBaselineLastScreenX = 0f
     private var splitBaselineLastScreenY = 0f
@@ -7310,6 +7312,7 @@ class PlotView(context: Context) : View(context) {
         boundaryLastRawScreenY = 0f
         splitBaselinePoints.clear()
         splitBaselineCursor = null
+        splitBaselineStartLocked = false
         splitBaselineActiveSegment = null
         splitBaselineLastScreenX = 0f
         splitBaselineLastScreenY = 0f
@@ -7385,34 +7388,19 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 pointerX = event.x
                 if (mode == Mode.SPLIT_BASELINE) {
-        boundaryActiveSegment = null
-        boundaryStartProgress = 0.0
-        boundaryActiveProgress = 0.0
-        boundaryTravelDirection = 0
-        boundaryPendingJunction = null
-        boundaryLastRawScreenX = 0f
-        boundaryLastRawScreenY = 0f
                     pointerY = event.y
                     multiTouchGesture = false
-                    splitBaselinePoints.clear()
-                    splitBaselineActiveSegment = null
-                    splitBaselineTravelDirection = 0
-                    splitBaselineLastProjectionT = 0.0
-                    splitBaselineVisitedSegments.clear()
-                    val cursorScreenX = cursorX(event.x)
-                    val cursorScreenY = splitBaselineCursorY(event.y)
-                    splitBaselineCursorScreenX = cursorScreenX
-                    splitBaselineCursorScreenY = cursorScreenY
-                    val projection = splitBaselineProject(cursorScreenX, cursorScreenY)
-                    if (projection == null) {
+                    // Do not commit the start point on DOWN. The cursor is only a
+                    // preview until the user releases the finger.
+                    if (!splitBaselineStartLocked) {
+                        splitBaselinePoints.clear()
                         splitBaselineCursor = null
-                        onSplitBaselineMessage?.invoke("مرکز کروزِر را روی LINE یا POLYLINE بر قرار بده؛ محل لمس به‌تنهایی ملاک انتخاب نیست.")
-                    } else {
-                        splitBaselinePoints.add(projection.point)
-                        splitBaselineCursor = projection.point
-                        splitBaselineLastScreenX = cursorScreenX
-                        splitBaselineLastScreenY = cursorScreenY
+                        splitBaselineActiveSegment = null
+                        splitBaselineTravelDirection = 0
+                        splitBaselineLastProjectionT = 0.0
+                        splitBaselineVisitedSegments.clear()
                     }
+                    updateSplitBaselineRail(event.x, event.y, append = false)
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
                     return true
@@ -7525,7 +7513,7 @@ class PlotView(context: Context) : View(context) {
                 pointerX = event.x
                 pointerY = event.y
                 if (mode == Mode.SPLIT_BASELINE && event.pointerCount == 1 && !multiTouchGesture) {
-                    updateSplitBaselineRail(event.x, event.y, append = true)
+                    updateSplitBaselineRail(event.x, event.y, append = splitBaselineStartLocked)
                     return true
                 }
                 if (mode == Mode.CURSOR && event.pointerCount == 1) {
@@ -7638,16 +7626,34 @@ class PlotView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 hidePolylineMagnifier()
                 if (mode == Mode.SPLIT_BASELINE && !multiTouchGesture) {
+                    if (!splitBaselineStartLocked) {
+                        // First release locks exactly the cursor position selected
+                        // by the user. It does not finish the guide-line gesture.
+                        updateSplitBaselineRail(event.x, event.y, append = false)
+                        val start = splitBaselineCursor
+                        if (start == null) {
+                            onSplitBaselineMessage?.invoke("کروز را روی LINE یا POLYLINE ببر و بعد انگشتت را رها کن.")
+                        } else {
+                            splitBaselinePoints.clear()
+                            splitBaselinePoints.add(start)
+                            splitBaselineStartLocked = true
+                            onSplitBaselineMessage?.invoke("نقطه شروع ثبت شد؛ حالا مسیر خط راهنما را با حرکت انگشت روی خط مبنا ترسیم کن.")
+                        }
+                        onSnapOverlayInvalidated?.invoke()
+                        invalidate()
+                        return true
+                    }
                     updateSplitBaselineRail(event.x, event.y, append = true)
                     val completed = splitBaselinePoints.toList()
                     splitBaselinePoints.clear()
                     splitBaselineCursor = null
                     splitBaselineActiveSegment = null
+                    splitBaselineStartLocked = false
                     mode = Mode.POINTS
                     onSnapOverlayInvalidated?.invoke()
                     invalidate()
                     if (completed.size >= 2) onSplitBaselineCompleted?.invoke(completed)
-                    else onSplitBaselineMessage?.invoke("مسیر مبنا ثبت نشد؛ باید روی یک LINE یا POLYLINE متصل حرکت کنی.")
+                    else onSplitBaselineMessage?.invoke("مسیر مبنا ثبت نشد؛ بعد از انتخاب نقطه شروع، روی LINE یا POLYLINE حرکت کن.")
                     return true
                 }
                 if (mode == Mode.CURSOR) {
