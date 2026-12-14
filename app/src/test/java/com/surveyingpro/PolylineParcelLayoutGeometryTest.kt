@@ -74,4 +74,18 @@ class PolylineParcelLayoutGeometryTest {
         assertEquals(200.0,pieces.sumOf { it.area },1e-4)
         assertTrue(pieces.take(3).all { kotlin.math.abs(it.area-50.0)<1e-3 })
     }
+    @Test fun fixedFrontageTargetAreaUsesAllEdgesOfConcaveOppositeBoundary() {
+        val concave = listOf(
+            v(0.0,0.0), v(20.0,0.0), v(20.0,10.0),
+            v(14.0,10.0), v(14.0,4.0), v(6.0,4.0),
+            v(6.0,10.0), v(0.0,10.0)
+        )
+        val baseline = listOf(v(0.0,0.0),v(20.0,0.0))
+        val pieces = PolylineParcelLayoutGeometry.fixedFrontageTargetArea(concave,2.0,12.0,baseline)
+        assertNotNull(pieces)
+        assertEquals(128.0,pieces!!.sumOf { it.area },1e-4)
+        assertTrue(pieces.dropLast(1).all { kotlin.math.abs(it.area-12.0)<1e-3 })
+        assertTrue(pieces.last().isRemainder)
+    }
+
 }
