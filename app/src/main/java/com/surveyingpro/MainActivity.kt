@@ -7113,9 +7113,11 @@ class PlotView(context: Context) : View(context) {
         // from rail snapping. The cursor must remain visible even while it is off LINE/POLYLINE.
         if (mode == Mode.SPLIT_BASELINE) {
             val pathPoints = splitBaselinePoints.toMutableList()
-            splitBaselineCursor?.let { cursor ->
-                val last = pathPoints.lastOrNull()
-                if (last == null || hypot(cursor.e-last.e, cursor.n-last.n) > 1e-5) pathPoints.add(cursor)
+            if (!splitBaselineStartLocked || splitBaselineTraceArmed) {
+                splitBaselineCursor?.let { cursor ->
+                    val last = pathPoints.lastOrNull()
+                    if (last == null || hypot(cursor.e-last.e, cursor.n-last.n) > 1e-5) pathPoints.add(cursor)
+                }
             }
             if (pathPoints.size >= 2) {
                 val path = Path()
@@ -7735,7 +7737,7 @@ class PlotView(context: Context) : View(context) {
                             }
                             splitBaselineStartLocked = true
                             splitBaselineTraceArmed = false
-                            onSplitBaselineMessage?.invoke("نقطه شروع ثبت شد؛ حالا مسیر خط راهنما را با حرکت انگشت روی خط مبنا ترسیم کن.")
+                            onSplitBaselineMessage?.invoke("نقطه شروع ثبت شد؛ برای آغاز خط راهنما لمس بعدی را نیم‌ثانیه نگه دار، سپس حرکت بده.")
                         }
                         onSnapOverlayInvalidated?.invoke()
                         invalidate()
