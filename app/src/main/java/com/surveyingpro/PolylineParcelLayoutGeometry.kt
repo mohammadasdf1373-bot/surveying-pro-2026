@@ -89,8 +89,15 @@ internal object PolylineParcelLayoutGeometry {
         val rings = ArrayList<List<Vertex>>()
         fun collect(g: Geometry) {
             if (g is Polygon) {
-                val ring = g.exteriorRing.coordinates.dropLast(1).map { world(f,it) }
-                if (ring.size >= 3 && SplitGeometry.area(ring) > EPS) rings.add(ring)
+                // Keep the exterior and every interior boundary ring. Dropping
+                // interior rings preserves the numeric area but changes the
+                // actual parcel boundary shown/exported to CAD.
+                val exterior = g.exteriorRing.coordinates.dropLast(1).map { world(f,it) }
+                if (exterior.size >= 3 && SplitGeometry.area(exterior) > EPS) rings.add(exterior)
+                for (i in 0 until g.numInteriorRing) {
+                    val hole = g.getInteriorRingN(i).coordinates.dropLast(1).map { world(f,it) }
+                    if (hole.size >= 3 && SplitGeometry.area(hole) > EPS) rings.add(hole)
+                }
             } else {
                 for (i in 0 until g.numGeometries) {
                     val child = g.getGeometryN(i)
