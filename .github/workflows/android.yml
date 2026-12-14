@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# Rebuild latest isolated Persian text layout changes
+# Build isolated Parcel Banding changes without touching the production CAD engine
 # CI builds the full app, including the v644-based Cruise Paweh drawing tabs.
 
 on:
