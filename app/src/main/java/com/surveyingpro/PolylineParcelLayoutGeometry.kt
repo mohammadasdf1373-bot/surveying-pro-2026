@@ -362,15 +362,29 @@ internal object PolylineParcelLayoutGeometry {
                         if (maximum.area < targetArea-tolerance) break
                         var low = farFrom
                         var high = maxFarX
+                        var searchValid = true
                         repeat(72) {
+                            if (!searchValid) return@repeat
                             val mid = (low+high)*0.5
-                            val candidate = trapezoid(farFrom,mid) ?: return null
+                            val candidate = trapezoid(farFrom,mid)
+                            // A concave boundary can make the envelope chord
+                            // self-intersect or split into islands. Abandon this
+                            // shortcut and use the clipped normal-depth solver.
+                            if (candidate == null || !candidate.isValid) {
+                                searchValid = false
+                                return@repeat
+                            }
                             if (candidate.area < targetArea) low = mid else high = mid
                         }
+                        if (!searchValid) break
                         val farTo = (low+high)*0.5
                         val pieceGeometry = trapezoid(farFrom,farTo) ?: break
                         if (abs(pieceGeometry.area-targetArea) > max(tolerance,targetArea*1e-5)) break
-                        result.add(makePiece(f,pieceGeometry) ?: return null)
+                        // Do not fail the whole command when this special
+                        // trapezoid candidate is disconnected; fall back to the
+                        // general clipped-depth solver below.
+                        val piece = makePiece(f,pieceGeometry) ?: break
+                        result.add(piece)
                         remaining = try { remaining.difference(pieceGeometry) } catch (_: Exception) { return null }
                         farFrom = farTo
                         from += frontage
