@@ -1,6 +1,6 @@
 name: Build Surveying Pro APK
 # Build isolated Parcel Banding changes; keep the production CAD engine unchanged
-# Rebuild trigger for the finger-controlled parcel baseline cursor (commit 4452c9c9).
+# Rebuild trigger for variable opposite-end target-area parcel geometry (commit 8de71a86).
 # CI builds the full app, including the v644-based Cruise Paweh drawing tabs.
 
 on:
