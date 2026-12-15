@@ -310,6 +310,11 @@ public final class UcadCadImportDialog extends Dialog
 
     @Override protected void onStart() {
         super.onStart();
+        Window window = getWindow();
+        if (window != null) {
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT);
+        }
         if (handle != 0L) {
             try { engine.nativeLifecycle(handle, 1); } catch (Throwable ignored) { }
         }
