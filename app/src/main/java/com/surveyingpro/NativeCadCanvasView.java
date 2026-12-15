@@ -44,6 +44,8 @@ public final class NativeCadCanvasView extends SurfaceView
     private boolean frameScheduled;
     private boolean singlePointerActive;
     private long openGeneration;
+    private Uri pendingUri;
+    private String pendingFileName;
 
     public NativeCadCanvasView(Context context, Listener listener) {
         super(context);
@@ -86,8 +88,21 @@ public final class NativeCadCanvasView extends SurfaceView
             report("موتور uCAD آماده نیست؛ امکان بازکردن فایل وجود ندارد.");
             return;
         }
-        final long generation = ++openGeneration;
+        openGeneration++;
+        pendingUri = uri;
+        pendingFileName = fileName == null ? "drawing.dwg" : fileName;
         drawingLoaded = false;
+        report("فایل انتخاب شد؛ در انتظار آماده‌شدن سطح native uCAD…");
+        startPendingOpenIfReady();
+    }
+
+    private void startPendingOpenIfReady() {
+        if (!surfaceReady || released || handle == 0L || pendingUri == null) return;
+        final Uri uri = pendingUri;
+        final String fileName = pendingFileName == null ? "drawing.dwg" : pendingFileName;
+        final long generation = openGeneration;
+        pendingUri = null;
+        pendingFileName = null;
         report("در حال خواندن " + fileName + " در بوم اصلی uCAD…");
         io.execute(() -> {
             try {
@@ -195,7 +210,8 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             engine.nativeSurfaceCreated(h, holder.getSurface());
             surfaceReady = true;
-            if (drawingLoaded) scheduleFrame();
+            if (pendingUri != null) startPendingOpenIfReady();
+            else if (drawingLoaded) scheduleFrame();
         } catch (Throwable error) {
             report("خطای ایجاد سطح نمایش uCAD: " + error.getMessage());
         }
