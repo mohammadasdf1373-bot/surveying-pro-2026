@@ -161,6 +161,7 @@ class MainActivity : Activity() {
     private lateinit var coordinateReadout: TextView
     private lateinit var coordinatePanel: FrameLayout
     private lateinit var plot: PlotView
+    private lateinit var nativeCadCanvas: NativeCadCanvasView
     private lateinit var mapContainer: FrameLayout
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
@@ -410,7 +411,9 @@ class MainActivity : Activity() {
         // uCAD is the single primary reader for both DWG and DXF.
         // Imported vectors are committed to the same GeometryStore used by survey tools.
         category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
-            "باز کردن DWG / DXF با موتور اصلی uCAD" to { openUcadDwg() },
+            "باز کردن DWG / DXF در بوم اصلی uCAD" to { openUcadDwg() },
+            "بازگشت به نقشه‌برداری" to { showSurveyMap() },
+            "نمایش کامل در uCAD" to { nativeCadCanvas.fitView() },
             "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
             "انتخاب کادری عوارض" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
@@ -474,6 +477,14 @@ class MainActivity : Activity() {
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
+        nativeCadCanvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
+            override fun onStatus(message: String) {
+                if (::status.isInitialized) status.text = message
+            }
+        }).apply {
+            visibility = View.GONE
+        }
+        mapContainer.addView(nativeCadCanvas, FrameLayout.LayoutParams(-1, -1))
 
         // Compact live polyline measurement overlay; the close control finishes and saves the line.
         polylineLengthPanel = LinearLayout(this).apply {
@@ -990,6 +1001,19 @@ class MainActivity : Activity() {
         startActivityForResult(intent, PICK_GSI)
     }
 
+    private fun showNativeCadCanvas() {
+        if (!::nativeCadCanvas.isInitialized) return
+        plot.visibility = View.GONE
+        nativeCadCanvas.visibility = View.VISIBLE
+        status.text = "بوم اصلی uCAD فعال شد؛ در حال آماده‌سازی فایل…"
+    }
+
+    private fun showSurveyMap() {
+        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.visibility = View.GONE
+        plot.visibility = View.VISIBLE
+        status.text = "بوم نقشه‌برداری Surveying Pro فعال شد؛ نقاط، GSI، GNSS و ابزارهای قبلی در دسترس‌اند."
+    }
+
     private fun openUcadDwg() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -1146,8 +1170,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        // The native uCAD import/preview surface is hosted inside MainActivity.
-        // On Apply, only its exported vector file is parsed into the active map model.
+        // DWG/DXF now opens directly in the native uCAD canvas hosted in the main map container.
         if (requestCode == PICK_UCAD_DWG) {
             if (resultCode != RESULT_OK) return
             val uri = data?.data ?: return
@@ -1157,36 +1180,8 @@ class MainActivity : Activity() {
             val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }?.takeIf { !it.isNullOrBlank() } ?: (uri.lastPathSegment?.substringAfterLast('/') ?: "drawing.dwg")
-            try {
-                UcadCadImportDialog(this, uri, name, object : UcadCadImportDialog.Listener {
-                    override fun onGeometryReady(geoJsonFile: java.io.File) {
-                        status.text = "در حال ادغام هندسهٔ موتور uCAD با نقشهٔ اصلی…"
-                        thread(name = "survey-ucad-geometry-import") {
-                            try {
-                                val staging = GeoJsonCadReader.read(geoJsonFile)
-                                val entityCount = staging.size()
-                                runOnUiThread {
-                                    plot.appendCadGeometry(staging)
-                                    plot.resetView()
-                                    status.text = "فایل CAD با موتور اصلی uCAD وارد شد | عوارض: $entityCount | نقاط برداشت و عوارض قبلی حفظ شدند."
-                                }
-                            } catch (error: Exception) {
-                                runOnUiThread {
-                                    status.text = "خطا در انتقال هندسهٔ uCAD: ${error.message ?: "نامشخص"}"
-                                }
-                            } finally {
-                                geoJsonFile.delete()
-                            }
-                        }
-                    }
-
-                    override fun onImportError(message: String) {
-                        status.text = "خطا در موتور uCAD: $message"
-                    }
-                }).show()
-            } catch (error: Throwable) {
-                status.text = "راه‌اندازی موتور اصلی uCAD ناموفق بود: ${error.message ?: error.javaClass.simpleName}"
-            }
+            showNativeCadCanvas()
+            nativeCadCanvas.openDrawing(uri, name)
             return
         }
 
@@ -2386,11 +2381,18 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         saveActiveDrawing()
+        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.onHostPause()
         super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.onHostResume()
     }
 
     override fun onDestroy() {
         saveActiveDrawing()
+        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.releaseEngine()
         if (usbReceiverRegistered) {
             try { unregisterReceiver(usbDataReceiver) } catch (_: Exception) {}
             usbReceiverRegistered = false
