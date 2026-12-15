@@ -378,7 +378,7 @@ class MainActivity : Activity() {
                 status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
             },
             "باز کردن GSI" to { openGsi() },
-            "ورود DXF" to { openDxf() },
+            "ورود DWG / DXF با uCAD" to { openUcadDwg() },
             "خروجی DXF" to { requestDxf() },
             "خروجی CSV" to { requestCsv() },
             "نقشه جدید" to { newDrawing() },
