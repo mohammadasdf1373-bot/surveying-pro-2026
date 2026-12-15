@@ -990,10 +990,15 @@ class MainActivity : Activity() {
     }
 
     private fun openUcadDwg() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
         try {
-            startActivityForResult(Intent(this, UcadDwgActivity::class.java), PICK_UCAD_DWG)
+            startActivityForResult(intent, PICK_UCAD_DWG)
         } catch (error: Exception) {
-            status.text = "موتور اصلی CAD (uCAD) باز نشد: ${error.message ?: "خطای نامشخص"}"
+            status.text = "انتخاب فایل CAD ممکن نشد: ${error.message ?: "خطای نامشخص"}"
         }
     }
 
@@ -1140,29 +1145,44 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        // uCAD is the single CAD file reader. Export its real vector geometry
-        // and commit it into the active production map without clearing survey data.
+        // The native uCAD import/preview surface is hosted inside MainActivity.
+        // On Apply, only its exported vector file is parsed into the active map model.
         if (requestCode == PICK_UCAD_DWG) {
             if (resultCode != RESULT_OK) return
-            val exportPath = data?.getStringExtra(UcadDwgActivity.EXTRA_GEOJSON_PATH) ?: return
-            val exportFile = java.io.File(exportPath)
-            status.text = "در حال ادغام هندسهٔ خروجی uCAD با نقشهٔ اصلی…"
-            thread(name = "survey-ucad-geometry-import") {
-                try {
-                    val staging = GeoJsonCadReader.read(exportFile)
-                    val entityCount = staging.size()
-                    runOnUiThread {
-                        plot.appendCadGeometry(staging)
-                        plot.resetView()
-                        status.text = "هندسه با موتور اصلی uCAD وارد نقشه شد | عوارض: $entityCount | نقاط برداشت و عوارض قبلی حفظ شدند."
+            val uri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) { }
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "drawing.dwg"
+            try {
+                UcadCadImportDialog(this, uri, name, object : UcadCadImportDialog.Listener {
+                    override fun onGeometryReady(geoJsonFile: java.io.File) {
+                        status.text = "در حال ادغام هندسهٔ موتور uCAD با نقشهٔ اصلی…"
+                        thread(name = "survey-ucad-geometry-import") {
+                            try {
+                                val staging = GeoJsonCadReader.read(geoJsonFile)
+                                val entityCount = staging.size()
+                                runOnUiThread {
+                                    plot.appendCadGeometry(staging)
+                                    plot.resetView()
+                                    status.text = "فایل CAD با موتور اصلی uCAD وارد شد | عوارض: $entityCount | نقاط برداشت و عوارض قبلی حفظ شدند."
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    status.text = "خطا در انتقال هندسهٔ uCAD: ${error.message ?: "نامشخص"}"
+                                }
+                            } finally {
+                                geoJsonFile.delete()
+                            }
+                        }
                     }
-                } catch (error: Exception) {
-                    runOnUiThread {
-                        status.text = "خطا در ادغام هندسهٔ DWG: ${error.message ?: "نامشخص"}"
+
+                    override fun onImportError(message: String) {
+                        status.text = "خطا در موتور uCAD: $message"
                     }
-                } finally {
-                    exportFile.delete()
-                }
+                }).show()
+            } catch (error: Throwable) {
+                status.text = "راه‌اندازی موتور اصلی uCAD ناموفق بود: ${error.message ?: error.javaClass.simpleName}"
             }
             return
         }
