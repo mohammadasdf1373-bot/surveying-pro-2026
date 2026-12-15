@@ -3,7 +3,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live", "version-005-phone-gps-overlay", "version-006-live-gps-blue-dot", "version-007-gps-utm-live-overlay", "version-008-performance-engine", "version-009-gps-manual-toggle", "version-010-safe-zoom-snap", "version-011-multitouch-performance", "version-012-dxf-import-append", "version-013-bottom-cad-ui", "version-014-group-move-copy", "version-015-quick-select-colors", "version-016-finish-color-selection", "version-017-full-cad-copy", "version-018-group-actions-fix", "version-019-hatch-engine"]
+    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live", "version-005-phone-gps-overlay", "version-006-live-gps-blue-dot", "version-007-gps-utm-live-overlay", "version-008-performance-engine", "version-009-gps-manual-toggle", "version-010-safe-zoom-snap", "version-011-multitouch-performance", "version-012-dxf-import-append", "version-013-bottom-cad-ui", "version-014-group-move-copy", "version-015-quick-select-colors", "version-016-finish-color-selection", "version-017-full-cad-copy", "version-018-group-actions-fix", "version-019-hatch-engine", "feature/ucad-dwg-engine-0.19"]
   pull_request:
     branches: ["main", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main"]
   workflow_dispatch:
@@ -18,6 +18,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Fetch and verify pinned uCAD ARM64 engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/libucadmobile.zip"
+          URL="https://raw.githubusercontent.com/mohammadasdf1373-bot/WaiWai-uCAD-DWG-Viewer/5200c6c2629f78a3120134302476ff198ee37222/libucadmobile.zip.tmp"
+          curl -fL --retry 3 --retry-all-errors "$URL" -o "$ARCHIVE"
+          unzip -tq "$ARCHIVE"
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          unzip -p "$ARCHIVE" libucadmobile.so > app/src/main/jniLibs/arm64-v8a/libucadmobile.so
+          echo "6f86f29ebcc4911bbafe49c294356522e2d574004f1381044a73f1c3f483e0b6  app/src/main/jniLibs/arm64-v8a/libucadmobile.so" | sha256sum -c -
+          readelf -h app/src/main/jniLibs/arm64-v8a/libucadmobile.so | grep -q 'AArch64'
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -29,6 +42,16 @@ jobs:
           gradle-version: "8.9"
       - name: Build APK
         run: gradle --no-daemon assembleDebug
+      - name: Verify APK contains the pinned uCAD engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libucadmobile.so'
+          ACTUAL="$(unzip -p "$APK" lib/arm64-v8a/libucadmobile.so | sha256sum | cut -d' ' -f1)"
+          test "$ACTUAL" = "6f86f29ebcc4911bbafe49c294356522e2d574004f1381044a73f1c3f483e0b6"
+          echo "Verified uCAD ARM64 engine in APK; bytes: $(stat -c%s "$APK")"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
