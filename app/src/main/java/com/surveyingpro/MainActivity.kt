@@ -408,11 +408,10 @@ class MainActivity : Activity() {
             }
         ))
 
-        // DXF tools remain connected to the production PlotView.
-        // The native uCAD DWG workspace is isolated so existing survey/DXF tools stay unchanged.
+        // uCAD is the single primary reader for both DWG and DXF.
+        // Imported vectors are committed to the same GeometryStore used by survey tools.
         category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
-            "باز کردن DWG با موتور uCAD" to { openUcadDwg() },
-            "ورود فایل DXF" to { openDxf() },
+            "باز کردن DWG / DXF با موتور اصلی uCAD" to { openUcadDwg() },
             "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
             "انتخاب کادری عوارض" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
@@ -996,17 +995,12 @@ class MainActivity : Activity() {
         try {
             startActivityForResult(Intent(this, UcadDwgActivity::class.java), PICK_UCAD_DWG)
         } catch (error: Exception) {
-            status.text = "محیط DWG موتور uCAD باز نشد: ${error.message ?: "خطای نامشخص"}"
+            status.text = "موتور اصلی CAD (uCAD) باز نشد: ${error.message ?: "خطای نامشخص"}"
         }
     }
 
-    private fun openDxf() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-        }
-        startActivityForResult(intent, PICK_DXF)
-    }
+    /** DXF and DWG now enter through the same native uCAD import pipeline. */
+    private fun openDxf() = openUcadDwg()
 
     /**
      * Import DXF using the fast streaming CAD engine as the primary and only
@@ -1736,13 +1730,13 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        // uCAD exports the loaded DWG's real vector geometry; merge it into the
-        // active production map without clearing survey points or existing CAD.
+        // uCAD is the single CAD file reader. Export its real vector geometry
+        // and commit it into the active production map without clearing survey data.
         if (requestCode == PICK_UCAD_DWG) {
             if (resultCode != RESULT_OK) return
             val exportPath = data?.getStringExtra(UcadDwgActivity.EXTRA_GEOJSON_PATH) ?: return
             val exportFile = java.io.File(exportPath)
-            status.text = "در حال ادغام هندسهٔ DWG با نقشهٔ اصلی…"
+            status.text = "در حال ادغام هندسهٔ خروجی uCAD با نقشهٔ اصلی…"
             thread(name = "survey-ucad-geometry-import") {
                 try {
                     val staging = GeoJsonCadReader.read(exportFile)
@@ -1750,7 +1744,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         plot.appendCadGeometry(staging)
                         plot.resetView()
-                        status.text = "DWG به نقشهٔ اصلی اضافه شد | عوارض هندسی: $entityCount | نقاط برداشت و عوارض قبلی حفظ شدند."
+                        status.text = "هندسه با موتور اصلی uCAD وارد نقشه شد | عوارض: $entityCount | نقاط برداشت و عوارض قبلی حفظ شدند."
                     }
                 } catch (error: Exception) {
                     runOnUiThread {
@@ -1767,11 +1761,11 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         // File parsing and serialization must never run on Android's UI thread.
         when (requestCode) {
-            PICK_GSI, PICK_DXF -> {
-                status.text = if (requestCode == PICK_DXF) "در حال خواندن و پردازش DXF در پس‌زمینه…" else "در حال خواندن فایل GSI در پس‌زمینه…"
+            PICK_GSI -> {
+                status.text = "در حال خواندن فایل GSI در پس‌زمینه…"
                 thread(name = "survey-file-import") {
                     try {
-                        if (requestCode == PICK_DXF) importDxf(uri) else importGsi(uri)
+                        importGsi(uri)
                     } catch (e: Exception) {
                         runOnUiThread {
                             status.text = "خطا در ورود فایل: ${e.message ?: "نامشخص"}"
