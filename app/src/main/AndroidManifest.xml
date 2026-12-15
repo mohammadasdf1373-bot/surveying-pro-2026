@@ -26,6 +26,11 @@
             android:foregroundServiceType="connectedDevice" />
 
         <activity
+            android:name=".UcadDwgActivity"
+            android:exported="false"
+            android:screenOrientation="unspecified" />
+
+        <activity
             android:name=".CadEngineDemoActivity"
             android:exported="false"
             android:screenOrientation="landscape" />
