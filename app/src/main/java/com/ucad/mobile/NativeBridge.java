@@ -3,7 +3,7 @@ package com.ucad.mobile;
 import android.view.Surface;
 
 /**
- * JNI bindings used by Surveying Pro's isolated uCAD DWG workspace.
+ * JNI bindings for the native uCAD CAD engine hosted inside Surveying Pro's main map workflow.
  * The package and class name must remain com.ucad.mobile.NativeBridge because
  * the exported symbols in libucadmobile.so are bound to this exact JNI name.
  */
