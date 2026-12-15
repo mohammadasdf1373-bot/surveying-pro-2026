@@ -17,6 +17,7 @@ import android.webkit.JavascriptInterface
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.view.*
 import android.widget.*
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -1153,7 +1154,9 @@ class MainActivity : Activity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: SecurityException) { }
-            val name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "drawing.dwg"
+            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }?.takeIf { !it.isNullOrBlank() } ?: (uri.lastPathSegment?.substringAfterLast('/') ?: "drawing.dwg")
             try {
                 UcadCadImportDialog(this, uri, name, object : UcadCadImportDialog.Listener {
                     override fun onGeometryReady(geoJsonFile: java.io.File) {
