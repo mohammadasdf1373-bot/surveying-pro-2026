@@ -31,6 +31,7 @@ import com.surveyingpro.cad.DxfStreamReader
 import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.GeometryStore
 import com.surveyingpro.cad.WorldRect
+import com.surveyingpro.cad.GeoJsonCadReader
 
 data class SurveyPoint(
     val id: String,
@@ -177,6 +178,7 @@ class MainActivity : Activity() {
         private const val SAVE_DXF = 1003
         private const val PICK_DXF = 1004
         private const val GPS_PERMISSION = 1005
+        private const val PICK_UCAD_DWG = 1006
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -992,7 +994,7 @@ class MainActivity : Activity() {
 
     private fun openUcadDwg() {
         try {
-            startActivity(Intent(this, UcadDwgActivity::class.java))
+            startActivityForResult(Intent(this, UcadDwgActivity::class.java), PICK_UCAD_DWG)
         } catch (error: Exception) {
             status.text = "محیط DWG موتور uCAD باز نشد: ${error.message ?: "خطای نامشخص"}"
         }
@@ -1733,6 +1735,34 @@ class MainActivity : Activity() {
     @Deprecated("Use Activity Result API in a future update")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        // uCAD exports the loaded DWG's real vector geometry; merge it into the
+        // active production map without clearing survey points or existing CAD.
+        if (requestCode == PICK_UCAD_DWG) {
+            if (resultCode != RESULT_OK) return
+            val exportPath = data?.getStringExtra(UcadDwgActivity.EXTRA_GEOJSON_PATH) ?: return
+            val exportFile = java.io.File(exportPath)
+            status.text = "در حال ادغام هندسهٔ DWG با نقشهٔ اصلی…"
+            thread(name = "survey-ucad-geometry-import") {
+                try {
+                    val staging = GeoJsonCadReader.read(exportFile)
+                    val entityCount = staging.size()
+                    runOnUiThread {
+                        plot.appendCadGeometry(staging)
+                        plot.resetView()
+                        status.text = "DWG به نقشهٔ اصلی اضافه شد | عوارض هندسی: $entityCount | نقاط برداشت و عوارض قبلی حفظ شدند."
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        status.text = "خطا در ادغام هندسهٔ DWG: ${error.message ?: "نامشخص"}"
+                    }
+                } finally {
+                    exportFile.delete()
+                }
+            }
+            return
+        }
+
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         // File parsing and serialization must never run on Android's UI thread.

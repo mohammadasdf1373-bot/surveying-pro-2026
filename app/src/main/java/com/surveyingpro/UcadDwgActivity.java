@@ -21,6 +21,7 @@ import android.widget.TextView;
 import com.ucad.mobile.NativeBridge;
 
 import java.io.IOException;
+import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -41,6 +42,9 @@ public final class UcadDwgActivity extends Activity
     private long handle = 0L;
     private SurfaceView surfaceView;
     private TextView status;
+    private Button transferButton;
+
+    public static final String EXTRA_GEOJSON_PATH = "com.surveyingpro.extra.UCAD_GEOJSON_PATH";
     private ScaleGestureDetector scaleDetector;
     private volatile boolean surfaceReady = false;
     private volatile boolean drawingLoaded = false;
@@ -99,6 +103,13 @@ public final class UcadDwgActivity extends Activity
                 scheduleFrame();
             }
         });
+
+        transferButton = new Button(this);
+        transferButton.setText("انتقال هندسه");
+        transferButton.setAllCaps(false);
+        transferButton.setEnabled(false);
+        toolbar.addView(transferButton, new LinearLayout.LayoutParams(0, 48, 1));
+        transferButton.setOnClickListener(v -> exportToMainMap());
 
         Button back = new Button(this);
         back.setText("بازگشت");
@@ -266,6 +277,7 @@ public final class UcadDwgActivity extends Activity
 
                 runOnUiThread(() -> {
                     drawingLoaded = loaded;
+                    transferButton.setEnabled(loaded);
                     status.setText(message);
                     if (drawingLoaded) scheduleFrame();
                 });
@@ -273,6 +285,41 @@ public final class UcadDwgActivity extends Activity
                 String message = "خطا در بازکردن DWG: "
                         + error.getClass().getSimpleName() + " — " + error.getMessage();
                 runOnUiThread(() -> status.setText(message));
+            }
+        });
+    }
+
+    /**
+     * Export actual DWG vector entities from uCAD as GeoJSON and return the
+     * temporary file to MainActivity for streaming import into its GeometryStore.
+     */
+    private void exportToMainMap() {
+        if (handle == 0L || !drawingLoaded || transferButton == null) return;
+        transferButton.setEnabled(false);
+        status.setText("در حال استخراج هندسهٔ واقعی DWG از موتور uCAD…");
+        File output = new File(getCacheDir(),
+                "ucad-dwg-transfer-" + System.currentTimeMillis() + ".geojson");
+        io.execute(() -> {
+            try {
+                String nativeMessage = engine.nativeExportGis(handle, output.getAbsolutePath(), 0);
+                if (!output.isFile() || output.length() == 0L) {
+                    throw new IOException("خروجی هندسه ساخته نشد."
+                            + (nativeMessage == null || nativeMessage.isEmpty() ? "" : " " + nativeMessage));
+                }
+                Intent result = new Intent();
+                result.putExtra(EXTRA_GEOJSON_PATH, output.getAbsolutePath());
+                runOnUiThread(() -> {
+                    setResult(RESULT_OK, result);
+                    status.setText("هندسه استخراج شد؛ در حال انتقال به نقشهٔ اصلی…");
+                    finish();
+                });
+            } catch (Throwable error) {
+                output.delete();
+                runOnUiThread(() -> {
+                    transferButton.setEnabled(true);
+                    status.setText("استخراج هندسه ناموفق بود: "
+                            + error.getClass().getSimpleName() + " — " + error.getMessage());
+                });
             }
         });
     }

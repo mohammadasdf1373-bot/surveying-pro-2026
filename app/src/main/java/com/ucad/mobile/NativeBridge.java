@@ -24,6 +24,8 @@ public final class NativeBridge {
     public native boolean nativeZoomBy(long handle, double factor);
     public native boolean nativeTouch(long handle, int phase, long pointerId,
                                       float x, float y, long timeMillis);
+    /** Export the loaded drawing to a GIS vector file (GeoJSON when the path ends in .geojson). */
+    public native String nativeExportGis(long handle, String outputPath, int options);
     public native boolean nativeHasDrawing(long handle);
     public native int nativeOpenProgress(long handle);
     public native void nativeCancelOpen(long handle);
