@@ -35,6 +35,8 @@ object GeoJsonCadReader {
             InputStreamReader(stream, Charsets.UTF_8).use { input ->
                 JsonReader(input).use { json ->
                     json.isLenient = false
+                    var rootGeometry: Geometry? = null
+                    var rootProperties = Properties()
                     json.beginObject()
                     while (json.hasNext()) {
                         when (json.nextName()) {
@@ -50,14 +52,13 @@ object GeoJsonCadReader {
                                 }
                                 json.endArray()
                             }
-                            "geometry" -> {
-                                val geometry = readGeometry(json)
-                                if (geometry != null) addGeometry(store, geometry, Properties())
-                            }
+                            "geometry" -> rootGeometry = readGeometry(json)
+                            "properties" -> rootProperties = readProperties(json)
                             else -> json.skipValue()
                         }
                     }
                     json.endObject()
+                    rootGeometry?.let { addGeometry(store, it, rootProperties) }
                 }
             }
         }
@@ -83,6 +84,10 @@ object GeoJsonCadReader {
     }
 
     private fun readGeometry(json: JsonReader): Geometry? {
+        if (json.peek() == JsonToken.NULL) {
+            json.nextNull()
+            return null
+        }
         var type = ""
         var coordinates: Any? = null
         val children = ArrayList<Geometry>()
@@ -105,6 +110,10 @@ object GeoJsonCadReader {
     }
 
     private fun readProperties(json: JsonReader): Properties {
+        if (json.peek() != JsonToken.BEGIN_OBJECT) {
+            json.skipValue()
+            return Properties()
+        }
         var layer = "0"
         var color: Int? = null
         var text: String? = null
