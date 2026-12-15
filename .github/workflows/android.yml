@@ -33,7 +33,7 @@ jobs:
           python3 - <<'PY'
           import re, subprocess
           bridge = open("app/src/main/java/com/ucad/mobile/NativeBridge.java", encoding="utf-8").read()
-          methods = re.findall(r"public final native [\\w\\[\\]]+ (\\w+)\\(", bridge)
+          methods = re.findall(r"public final native [\w\[\]]+ (\w+)\(", bridge)
           symbols = subprocess.check_output(["readelf", "-Ws", "app/src/main/jniLibs/arm64-v8a/libucadmobile.so"], text=True)
           missing = [name for name in methods if f"Java_com_ucad_mobile_NativeBridge_{name}" not in symbols]
           if missing:
