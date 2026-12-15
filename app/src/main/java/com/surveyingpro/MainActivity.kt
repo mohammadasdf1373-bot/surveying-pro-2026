@@ -406,9 +406,10 @@ class MainActivity : Activity() {
             }
         ))
 
-        // CAD tools operate on the same production PlotView as survey tools.
-        // There is deliberately no separate CAD demo canvas or duplicate document.
+        // DXF tools remain connected to the production PlotView.
+        // The native uCAD DWG workspace is isolated so existing survey/DXF tools stay unchanged.
         category("CAD و نقشه", Color.rgb(35, 115, 145), listOf(
+            "باز کردن DWG با موتور uCAD" to { openUcadDwg() },
             "ورود فایل DXF" to { openDxf() },
             "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
             "انتخاب کادری عوارض" to {
@@ -987,6 +988,14 @@ class MainActivity : Activity() {
             type = "*/*"
         }
         startActivityForResult(intent, PICK_GSI)
+    }
+
+    private fun openUcadDwg() {
+        try {
+            startActivity(Intent(this, UcadDwgActivity::class.java))
+        } catch (error: Exception) {
+            status.text = "محیط DWG موتور uCAD باز نشد: ${error.message ?: "خطای نامشخص"}"
+        }
     }
 
     private fun openDxf() {
