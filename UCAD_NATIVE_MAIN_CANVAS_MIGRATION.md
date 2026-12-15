@@ -10,7 +10,7 @@ The native uCAD surface becomes the one and only primary map canvas in Surveying
 - Current map UI and tool wiring live in `MainActivity.kt`; `PlotView` is currently an approximately 90 KB inner Kotlin view with rendering, hit-testing, coordinate transforms, selection, CAD spatial queries, snap, and callbacks used by survey and parcel workflows.
 - `UcadCadImportDialog` currently owns a separate native `SurfaceView` and provides preview, fit, zoom, generic touch forwarding, DWG/DXF open, and GeoJSON export.
 - `NativeBridge` currently exposes: create/destroy, GL lifecycle, surface lifecycle, draw frame, open drawing by file descriptor, fit, zoom, generic touch, GIS export, has-drawing, open progress/cancel, and lifecycle.
-- The currently declared bridge does not expose a documented native drawing-model API for adding survey points/polylines, querying entities, hit-testing/snapping, selection, editing, layer state, or parcel geometry operations.
+- The original WaiWai build contains a decompiled 265-method `NativeBridge` declaration surface, including native draw/edit/measure, object choice, point queries, world/screen transforms, precise snap preferences, layer actions, vector import/export, save/undo, and selection properties. The initial Surveying Pro bridge had exposed only a small subset. The full declaration surface has now been restored in this migration branch; the next gate is symbol-by-symbol verification against the pinned `.so` and runtime validation of the needed calls. Surveying Pro's parcel algorithms still need an explicit adapter into the native model.
 
 ## Non-regression rule
 
@@ -57,4 +57,4 @@ Only after geometry, camera, hit-testing, snapping, and editing parity tests pas
 
 ## Immediate engineering gate
 
-Before implementing Phase 1, inspect the native library's complete exported symbol/API surface and determine whether the native source or a supported SDK is available. If the current binary only supports file-open/render/export and generic touch, full integration requires extending the native engine; it cannot be achieved safely by changing the Android layout alone.
+Before wiring UI actions, verify all 265 restored JNI declarations against the exported symbols in the pinned `.so`. The Android workflow now performs this symbol check during CI. Then validate the draw/edit/snap/query/save calls on-device and map Surveying Pro's existing data model and parcel algorithms onto the native model. Native source or a supported SDK is still preferable for any missing operations.
