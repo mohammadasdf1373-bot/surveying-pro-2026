@@ -26,8 +26,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Isolated native DWG workspace. It does not replace or modify Surveying Pro's
- * existing PlotView/DXF drawing model.
+ * Native uCAD CAD import host for both DWG and DXF.
+ * The native engine decodes the source file and exports vector geometry to
+ * Surveying Pro's shared production map model.
  */
 public final class UcadDwgActivity extends Activity
         implements SurfaceHolder.Callback, Choreographer.FrameCallback {
@@ -88,7 +89,7 @@ public final class UcadDwgActivity extends Activity
         toolbar.setBackgroundColor(0xff172b3a);
 
         Button open = new Button(this);
-        open.setText("باز کردن DWG");
+        open.setText("انتخاب فایل DWG / DXF");
         open.setAllCaps(false);
         toolbar.addView(open, new LinearLayout.LayoutParams(0, 48, 1));
         open.setOnClickListener(v -> chooseDrawing());
@@ -105,7 +106,7 @@ public final class UcadDwgActivity extends Activity
         });
 
         transferButton = new Button(this);
-        transferButton.setText("انتقال هندسه");
+        transferButton.setText("اعمال در نقشه اصلی");
         transferButton.setAllCaps(false);
         transferButton.setEnabled(false);
         toolbar.addView(transferButton, new LinearLayout.LayoutParams(0, 48, 1));
@@ -145,7 +146,7 @@ public final class UcadDwgActivity extends Activity
         status.setTextSize(13);
         status.setGravity(Gravity.CENTER);
         status.setPadding(10, 8, 10, 10);
-        status.setText("موتور uCAD آماده است؛ یک فایل DWG انتخاب کن.");
+        status.setText("موتور اصلی uCAD آماده است؛ فایل DWG یا DXF انتخاب کن.");
         root.addView(status, new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(root);
@@ -253,7 +254,7 @@ public final class UcadDwgActivity extends Activity
         } catch (SecurityException ignored) { }
 
         final String name = displayName(uri);
-        status.setText("در حال خواندن فایل DWG: " + name);
+        status.setText("در حال خواندن با موتور اصلی uCAD: " + name);
         drawingLoaded = false;
 
         io.execute(() -> {
@@ -271,7 +272,7 @@ public final class UcadDwgActivity extends Activity
                 if (loaded) engine.nativeFitView(handle);
                 int progress = loaded ? 100 : engine.nativeOpenProgress(handle);
                 String message = loaded
-                        ? "فایل در موتور واقعی uCAD باز شد: " + name
+                        ? "فایل با موتور اصلی uCAD باز شد: " + name
                         : "بازکردن فایل کامل نشد؛ پیشرفت موتور: " + progress
                             + (result == null || result.isEmpty() ? "" : "\n" + result);
 
@@ -282,7 +283,7 @@ public final class UcadDwgActivity extends Activity
                     if (drawingLoaded) scheduleFrame();
                 });
             } catch (Throwable error) {
-                String message = "خطا در بازکردن DWG: "
+                String message = "خطا در بازکردن فایل CAD با uCAD: "
                         + error.getClass().getSimpleName() + " — " + error.getMessage();
                 runOnUiThread(() -> status.setText(message));
             }
@@ -296,7 +297,7 @@ public final class UcadDwgActivity extends Activity
     private void exportToMainMap() {
         if (handle == 0L || !drawingLoaded || transferButton == null) return;
         transferButton.setEnabled(false);
-        status.setText("در حال استخراج هندسهٔ واقعی DWG از موتور uCAD…");
+        status.setText("در حال استخراج هندسهٔ واقعی فایل CAD از موتور uCAD…");
         File output = new File(getCacheDir(),
                 "ucad-dwg-transfer-" + System.currentTimeMillis() + ".geojson");
         io.execute(() -> {
