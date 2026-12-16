@@ -44,6 +44,12 @@ public final class NativeCadCanvasView extends SurfaceView
     private boolean frameScheduled;
     private boolean singlePointerActive;
     private volatile boolean nativePickMode;
+    // A selected CAD command receives its own nativeDraw/nativeMeasure events.
+    // nativeTouch is reserved for ordinary canvas navigation when no command is active.
+    private static final int INPUT_NONE = 0;
+    private static final int INPUT_DRAW = 1;
+    private static final int INPUT_MEASURE = 2;
+    private volatile int activeInputMode = INPUT_NONE;
     private long openGeneration;
     private Uri pendingUri;
     private String pendingFileName;
@@ -152,6 +158,7 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
             engine.nativeDrawTool(h, tool);
+            activeInputMode = INPUT_DRAW;
             String prompt = engine.nativeDrawPrompt(h);
             report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
             scheduleFrame();
@@ -164,6 +171,7 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
             engine.nativeMeasureTool(h, tool);
+            activeInputMode = INPUT_MEASURE;
             String labels = engine.nativeMeasureLabels(h);
             report(labels == null || labels.isEmpty() ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
             scheduleFrame();
@@ -338,8 +346,35 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     private void sendTouch(int phase, MotionEvent event, int pointerIndex) {
-        engine.nativeTouch(handle, phase, event.getPointerId(pointerIndex),
-                event.getX(pointerIndex), event.getY(pointerIndex), event.getEventTime());
+        final float x = event.getX(pointerIndex);
+        final float y = event.getY(pointerIndex);
+        final long h = handle;
+
+        // uCAD separates canvas navigation from command input. Sending a tap only
+        // through nativeTouch moves/selects the view but does not feed the active
+        // drawing or measurement command. Route command gestures to their matching
+        // native API and keep nativeTouch for idle navigation.
+        if (activeInputMode == INPUT_DRAW) {
+            String result = engine.nativeDraw(h, phase, x, y);
+            if (phase == PHASE_ENDED && result != null && !result.trim().isEmpty()) {
+                report(result);
+            }
+            return;
+        }
+
+        if (activeInputMode == INPUT_MEASURE) {
+            if (phase == PHASE_MOVED) {
+                engine.nativeMeasure(h, NativeBridge.MEASURE_HOVER, x, y);
+            } else if (phase == PHASE_ENDED) {
+                String result = engine.nativeMeasure(h, NativeBridge.MEASURE_TAP, x, y);
+                if (result != null && !result.trim().isEmpty()) report(result);
+            } else if (phase == PHASE_CANCELLED) {
+                engine.nativeMeasure(h, NativeBridge.MEASURE_END_HOVER, x, y);
+            }
+            return;
+        }
+
+        engine.nativeTouch(h, phase, event.getPointerId(pointerIndex), x, y, event.getEventTime());
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
