@@ -303,6 +303,7 @@ class MainActivity : Activity() {
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
                 coordinatePanel.visibility = View.VISIBLE
+                nativeCadCanvas.setCoordinateCursorEnabled(true)
                 plot.mode = PlotView.Mode.CURSOR
                 status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
             },
@@ -672,6 +673,7 @@ class MainActivity : Activity() {
                 contentDescription = "بستن کروزر مختصات"
                 setOnClickListener {
                     plot.mode = PlotView.Mode.POINTS
+                    nativeCadCanvas.setCoordinateCursorEnabled(false)
                     coordinatePanel.visibility = View.GONE
                     plot.invalidate()
                     status.text = "کروزر بسته شد."
@@ -686,6 +688,10 @@ class MainActivity : Activity() {
         plot.onCursorMoved = { vertex ->
             (xCell.tag as TextView).text = String.format(Locale.US, "%.3f", vertex.e)
             (yCell.tag as TextView).text = String.format(Locale.US, "%.3f", vertex.n)
+        }
+        nativeCadCanvas.setCoordinateListener { east, north ->
+            (xCell.tag as TextView).text = String.format(Locale.US, "%.3f", east)
+            (yCell.tag as TextView).text = String.format(Locale.US, "%.3f", north)
         }
         pointList = TextView(this).apply { textSize = 11f; setTextColor(Color.LTGRAY); setPadding(8, 8, 8, 8) }
         val scroll = ScrollView(this).apply { addView(pointList) }
