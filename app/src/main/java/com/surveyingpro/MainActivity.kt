@@ -163,6 +163,7 @@ class MainActivity : Activity() {
     private lateinit var coordinatePanel: FrameLayout
     private lateinit var plot: PlotView
     private lateinit var nativeCadCanvas: NativeCadCanvasView
+    private lateinit var independentMeasureOverlay: IndependentMeasureOverlayView
     private lateinit var mapContainer: FrameLayout
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
@@ -367,14 +368,26 @@ class MainActivity : Activity() {
             }
         ))
         category("اندازه", Color.rgb(83, 117, 151), listOf(
-            "Dimension" to {
+            "LINE مستقل" to {
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine()
+                else status.text = "برای LINE مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+            },
+            "POLELINE مستقل" to {
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activatePolyline()
+                else status.text = "برای POLELINE مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+            },
+            "پایان" to { independentMeasureOverlay.finishCurrent() },
+            "لغو فرمان" to { independentMeasureOverlay.cancelCurrent() },
+            "Undo رأس" to { independentMeasureOverlay.undo() },
+            "پاک‌کردن مستقل" to { independentMeasureOverlay.clearAll() },
+            "Dimension موتور" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
                 else {
                     plot.mode = PlotView.Mode.DIMENSION
                     status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
                 }
             },
-            "پاک‌کردن ابعاد" to {
+            "پاک‌کردن ابعاد موتور" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements()
                 else {
                     plot.clearDimensions()
@@ -545,10 +558,27 @@ class MainActivity : Activity() {
             override fun onStatus(message: String) {
                 if (::status.isInitialized) status.text = message
             }
+            override fun onCameraChanged() {
+                if (::independentMeasureOverlay.isInitialized) independentMeasureOverlay.invalidate()
+            }
         }).apply {
             visibility = View.GONE
         }
         mapContainer.addView(nativeCadCanvas, FrameLayout.LayoutParams(-1, -1))
+        independentMeasureOverlay = IndependentMeasureOverlayView(
+            this,
+            object : IndependentMeasureOverlayView.Camera {
+                override fun screenToWorld(x: Float, y: Float): DoubleArray? = nativeCadCanvas.screenToWorld(x, y)
+                override fun worldToScreen(east: Double, north: Double): FloatArray? = nativeCadCanvas.worldToScreen(east, north)
+                override fun distanceUnitSuffix(): String = nativeCadCanvas.distanceUnitSuffix()
+            },
+            object : IndependentMeasureOverlayView.Listener {
+                override fun onStatus(message: String) {
+                    if (::status.isInitialized) status.text = message
+                }
+            }
+        )
+        mapContainer.addView(independentMeasureOverlay, FrameLayout.LayoutParams(-1, -1))
 
         // Compact live polyline measurement overlay; the close control finishes and saves the line.
         polylineLengthPanel = LinearLayout(this).apply {
