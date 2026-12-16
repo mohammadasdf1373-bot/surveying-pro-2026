@@ -243,6 +243,12 @@ class MainActivity : Activity() {
         root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
 
         fun toolGroup(title: String, actions: List<Pair<String, () -> Unit>>) {
+            // The native uCAD surface and legacy PlotView are separate renderers.
+            // Legacy Surveying Pro tools must never be dispatched to a hidden PlotView.
+            // Switch the visible work area back before exposing their controls.
+            if (title in setOf("نقاط", "خطوط", "اندازه", "لایه‌ها", "سطح", "توتال", "فایل", "ALIGN")) {
+                showSurveyMap()
+            }
             val active = toolsPanel.tag == title
             toolsPanel.removeAllViews()
             if (active) {
