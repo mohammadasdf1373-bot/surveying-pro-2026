@@ -1120,17 +1120,21 @@ class MainActivity : Activity() {
     // Start live GPS tracking on the existing CAD canvas; no second map or imagery.
     private fun showGpsIndicator() {
         gpsTrackingEnabled = true
-        plot.visibility = View.VISIBLE
-        plot.beginPhoneGpsTracking()
+        if (isNativeCanvasActive()) {
+            status.text = "GPS فعال شد؛ موقعیت زنده به موتور اصلی uCAD ارسال می‌شود."
+        } else {
+            plot.visibility = View.VISIBLE
+            plot.beginPhoneGpsTracking()
+            status.text = "GPS فعال شد؛ موقعیت زنده روی نقشه نمایش داده می‌شود."
+        }
         startGpsUpdates()
-        status.text = "GPS فعال شد؛ موقعیت زنده روی نقشه نمایش داده می‌شود. برای توقف از «غیرفعال‌سازی GPS گوشی» استفاده کن."
     }
 
     private fun stopGpsTracking() {
         gpsTrackingEnabled = false
         stopGpsUpdates()
         latestGpsLocation = null
-        plot.endPhoneGpsTracking()
+        if (isNativeCanvasActive()) nativeCadCanvas.clearNativeGps() else plot.endPhoneGpsTracking()
         status.text = "GPS غیرفعال شد؛ دریافت موقعیت و دنبال‌کردن خودکار نقشه متوقف شد."
     }
 
@@ -1144,11 +1148,20 @@ class MainActivity : Activity() {
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 latestGpsLocation = location
-                plot.updatePhoneGps(location)
-                status.text = if (plot.phoneGpsIsCompatibleWithDrawing()) {
-                    "GPS زنده فعال | UTM زون ${plot.phoneGpsZoneLabel()} | نقطه آبی روی CAD"
+                if (isNativeCanvasActive()) {
+                    val accepted = nativeCadCanvas.updateNativeGps(location.latitude, location.longitude, location.accuracy.toDouble())
+                    status.text = if (accepted) {
+                        "GPS زنده به موتور اصلی uCAD ارسال شد | دقت: ${formatMeters(location.accuracy.toDouble())} متر"
+                    } else {
+                        "GPS دریافت شد؛ موتور uCAD موقعیت را نپذیرفت. سیستم مختصات نقشه را بررسی کن."
+                    }
                 } else {
-                    "GPS دریافت شد، اما مختصات DXF با UTM موقعیت گوشی هم‌خوان نیست؛ برای انطباق، نقشه باید مختصات جغرافیایی/UTM معتبر داشته باشد."
+                    plot.updatePhoneGps(location)
+                    status.text = if (plot.phoneGpsIsCompatibleWithDrawing()) {
+                        "GPS زنده فعال | UTM زون ${plot.phoneGpsZoneLabel()} | نقطه آبی روی CAD"
+                    } else {
+                        "GPS دریافت شد، اما مختصات DXF با UTM موقعیت گوشی هم‌خوان نیست؛ برای انطباق، نقشه باید مختصات جغرافیایی/UTM معتبر داشته باشد."
+                    }
                 }
             }
         }
@@ -1160,13 +1173,15 @@ class MainActivity : Activity() {
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
                     latestGpsLocation = it
-                    plot.updatePhoneGps(it)
+                    if (isNativeCanvasActive()) nativeCadCanvas.updateNativeGps(it.latitude, it.longitude, it.accuracy.toDouble())
+                    else plot.updatePhoneGps(it)
                 }
                 manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener)
             } else if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
                     latestGpsLocation = it
-                    plot.updatePhoneGps(it)
+                    if (isNativeCanvasActive()) nativeCadCanvas.updateNativeGps(it.latitude, it.longitude, it.accuracy.toDouble())
+                    else plot.updatePhoneGps(it)
                 }
                 manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 2f, listener)
             }
