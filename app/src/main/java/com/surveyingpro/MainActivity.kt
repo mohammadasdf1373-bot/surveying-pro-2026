@@ -557,6 +557,9 @@ class MainActivity : Activity() {
             override fun onStatus(message: String) {
                 if (::status.isInitialized) status.text = message
             }
+            override fun onCameraChanged() {
+                if (::independentMeasureOverlay.isInitialized) independentMeasureOverlay.invalidate()
+            }
         }).apply {
             visibility = View.GONE
         }
