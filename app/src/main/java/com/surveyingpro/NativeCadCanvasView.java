@@ -340,10 +340,20 @@ public final class NativeCadCanvasView extends SurfaceView
                     case MotionEvent.ACTION_UP:
                         if (singlePointerActive) {
                             engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
-                            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, event.getX(0), event.getY(0));
+                            float tapX = event.getX(0);
+                            float tapY = event.getY(0);
+                            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, tapX, tapY);
                             String prompt = engine.nativeDrawPrompt(h);
-                            if (prompt != null && !prompt.isEmpty()) report(prompt);
-                            else if (result != null && !result.isEmpty()) report(result);
+                            double[] dynamic = engine.nativeDrawDynamic(h);
+                            float[] overlay = engine.nativeDrawOverlay(h);
+                            boolean dirty = engine.nativeIsDirty(h);
+                            String message = prompt == null || prompt.isEmpty() ? "" : prompt;
+                            if (result != null && !result.isEmpty()) message += " | پاسخ: " + result;
+                            message += " | tap=(" + Math.round(tapX) + "," + Math.round(tapY) + ")"
+                                    + " dyn=" + (dynamic == null ? "null" : dynamic.length)
+                                    + " overlay=" + (overlay == null ? "null" : overlay.length)
+                                    + " dirty=" + dirty;
+                            report(message);
                             scheduleFrame();
                         }
                         singlePointerActive = false;
