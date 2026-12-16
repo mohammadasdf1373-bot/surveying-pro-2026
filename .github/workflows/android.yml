@@ -3,7 +3,7 @@ name: Build Surveying Pro APK
 
 on:
   push:
-    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live", "version-005-phone-gps-overlay", "version-006-live-gps-blue-dot", "version-007-gps-utm-live-overlay", "version-008-performance-engine", "version-009-gps-manual-toggle", "version-010-safe-zoom-snap", "version-011-multitouch-performance", "version-012-dxf-import-append", "version-013-bottom-cad-ui", "version-014-group-move-copy", "version-015-quick-select-colors", "version-016-finish-color-selection", "version-017-full-cad-copy", "version-018-group-actions-fix", "version-019-hatch-engine", "feature/ucad-dwg-engine-0.19", "feature/ucad-dwg-geometry-merge-0.19", "feature/ucad-primary-cad-engine-0.19", "feature/ucad-native-main-canvas-0.19", "fix/ucad-single-canvas-tools-001"]
+    branches: ["main", "fast-dwg-learning-demo", "cad-feature-integration-test", "cad-zoom-newmap-dimension-fix", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "fix-new-map-and-origin-geometry", "fix-cursor-and-osnap-all", "fix-dxf-ocs-and-cursor-layout", "fix-hatch-loop-import-and-performance", "fix-cursor-osnap-live", "version-005-phone-gps-overlay", "version-006-live-gps-blue-dot", "version-007-gps-utm-live-overlay", "version-008-performance-engine", "version-009-gps-manual-toggle", "version-010-safe-zoom-snap", "version-011-multitouch-performance", "version-012-dxf-import-append", "version-013-bottom-cad-ui", "version-014-group-move-copy", "version-015-quick-select-colors", "version-016-finish-color-selection", "version-017-full-cad-copy", "version-018-group-actions-fix", "version-019-hatch-engine", "feature/ucad-dwg-engine-0.19", "feature/ucad-dwg-geometry-merge-0.19", "feature/ucad-primary-cad-engine-0.19", "feature/ucad-native-main-canvas-0.19", "fix/ucad-single-canvas-tools-001", "cruise-1069-ucad-tools"]
   pull_request:
     branches: ["main", "fast-dwg-main-integration", "unified-survey-cad-engine-v2", "integrate-fast-cad-into-main", "feature/ucad-dwg-engine-0.19", "feature/ucad-dwg-geometry-merge-0.19", "feature/ucad-primary-cad-engine-0.19", "feature/ucad-native-main-canvas-0.19"]
   workflow_dispatch:
@@ -40,6 +40,18 @@ jobs:
               raise SystemExit("Missing uCAD JNI exports: " + ", ".join(missing))
           print(f"Verified {len(methods)} NativeBridge JNI exports")
           PY
+
+      - name: Inspect native drawing command contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          SO="app/src/main/jniLibs/arm64-v8a/libucadmobile.so"
+          echo "=== JNI draw-related exports ==="
+          readelf -Ws "$SO" | grep -E 'NativeBridge_(nativeDraw|nativeTouch)' || true
+          echo "=== Native strings related to drawing commands ==="
+          strings -a "$SO" | grep -iE 'polyline|line string|tap.*point|point.*tap|corner|vertex|finish|close|undo|draw|command|cancel|next point|start point|end point' | head -250 || true
+          echo "=== Full draw JNI exports ==="
+          readelf -Ws "$SO" | grep 'Java_com_ucad_mobile_NativeBridge_nativeDraw' || true
 
       - name: Setup Java
         uses: actions/setup-java@v4
