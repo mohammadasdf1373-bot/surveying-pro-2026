@@ -162,6 +162,16 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
     }
 
+    public void clearNativeMeasurements() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
+        try {
+            engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
+            report("اندازه‌گیری‌های موقت uCAD پاک شدند.");
+            scheduleFrame();
+        } catch (Throwable error) { report("پاک‌کردن اندازه‌گیری‌ها ناموفق بود: " + error.getMessage()); }
+    }
+
     public boolean undoNative(boolean redo) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای Undo/Redo در uCAD باز نیست."); return false; }
