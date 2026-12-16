@@ -27,6 +27,10 @@ public final class NativeCadCanvasView extends SurfaceView
         void onStatus(String message);
     }
 
+    public interface CoordinateListener {
+        void onCoordinate(double east, double north);
+    }
+
     private static final int PHASE_BEGAN = 0;
     private static final int PHASE_MOVED = 1;
     private static final int PHASE_ENDED = 2;
@@ -34,6 +38,8 @@ public final class NativeCadCanvasView extends SurfaceView
 
     private final Activity activity;
     private final Listener listener;
+    private volatile CoordinateListener coordinateListener;
+    private volatile boolean coordinateCursorEnabled;
     private final NativeBridge engine;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ScaleGestureDetector scaleDetector;
@@ -84,6 +90,59 @@ public final class NativeCadCanvasView extends SurfaceView
             report("راه‌اندازی موتور uCAD ناموفق بود: " + error.getClass().getSimpleName()
                     + " — " + error.getMessage());
         }
+    }
+
+    public void setCoordinateListener(CoordinateListener listener) {
+        this.coordinateListener = listener;
+    }
+
+    public void setCoordinateCursorEnabled(boolean enabled) {
+        coordinateCursorEnabled = enabled;
+    }
+
+    // Read-only inverse of the native planar camera transform. The pinned
+    // library exposes world-to-screen through JNI; derive its affine inverse
+    // from three nearby probes. This never edits geometry or consumes touch.
+    private void updateCoordinateCursor(float screenX, float screenY) {
+        if (!coordinateCursorEnabled || !drawingLoaded || released) return;
+        long h = handle;
+        CoordinateListener callback = coordinateListener;
+        if (h == 0L || callback == null) return;
+        try {
+            double[] bounds = engine.nativeVisibleWorld(h);
+            double anchorX = 0.0, anchorY = 0.0, step = 1.0;
+            if (bounds != null && bounds.length >= 4
+                    && Double.isFinite(bounds[0]) && Double.isFinite(bounds[1])
+                    && Double.isFinite(bounds[2]) && Double.isFinite(bounds[3])
+                    && bounds[2] > bounds[0] && bounds[3] > bounds[1]) {
+                anchorX = bounds[0] + (bounds[2] - bounds[0]) * 0.5;
+                anchorY = bounds[1] + (bounds[3] - bounds[1]) * 0.5;
+                step = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 0.05;
+            }
+            if (!Double.isFinite(step) || step <= 0.0) return;
+            float[] origin = engine.nativeWorldToScreen(h, anchorX, anchorY);
+            float[] eastProbe = engine.nativeWorldToScreen(h, anchorX + step, anchorY);
+            float[] northProbe = engine.nativeWorldToScreen(h, anchorX, anchorY + step);
+            if (!validScreenPoint(origin) || !validScreenPoint(eastProbe)
+                    || !validScreenPoint(northProbe)) return;
+            double a = (eastProbe[0] - origin[0]) / step;
+            double c = (eastProbe[1] - origin[1]) / step;
+            double b = (northProbe[0] - origin[0]) / step;
+            double d = (northProbe[1] - origin[1]) / step;
+            double determinant = a * d - b * c;
+            if (!Double.isFinite(determinant) || Math.abs(determinant) < 1.0e-18) return;
+            double dx = screenX - origin[0], dy = screenY - origin[1];
+            double east = anchorX + (dx * d - b * dy) / determinant;
+            double north = anchorY + (a * dy - dx * c) / determinant;
+            if (Double.isFinite(east) && Double.isFinite(north)) callback.onCoordinate(east, north);
+        } catch (Throwable ignored) {
+            // A readout failure must never interrupt native map touch handling.
+        }
+    }
+
+    private static boolean validScreenPoint(float[] point) {
+        return point != null && point.length >= 2
+                && Float.isFinite(point[0]) && Float.isFinite(point[1]);
     }
 
     public void openDrawing(Uri uri, String fileName) {
@@ -371,6 +430,8 @@ public final class NativeCadCanvasView extends SurfaceView
                 singlePointerActive = false;
                 report("ورودی ترسیم native ناموفق بود: " + error.getMessage());
             }
+            if (event.getPointerCount() == 1 && !scaleDetector.isInProgress()
+                    && action != MotionEvent.ACTION_CANCEL) updateCoordinateCursor(event.getX(0), event.getY(0));
             return true;
         }
         if (activeNativeMeasureTool >= 0) {
@@ -415,6 +476,8 @@ public final class NativeCadCanvasView extends SurfaceView
                 singlePointerActive = false;
                 report("ورودی اندازه‌گیری native ناموفق بود: " + error.getMessage());
             }
+            if (event.getPointerCount() == 1 && !scaleDetector.isInProgress()
+                    && action != MotionEvent.ACTION_CANCEL) updateCoordinateCursor(event.getX(0), event.getY(0));
             return true;
         }
         try {
@@ -457,6 +520,8 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) {
             report("خطای ورودی بوم uCAD: " + error.getMessage());
         }
+        if (event.getPointerCount() == 1 && !scaleDetector.isInProgress()
+                && action != MotionEvent.ACTION_CANCEL) updateCoordinateCursor(event.getX(0), event.getY(0));
         return true;
     }
 
