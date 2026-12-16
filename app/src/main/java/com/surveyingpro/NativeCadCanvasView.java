@@ -338,11 +338,8 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     private void sendTouch(int phase, MotionEvent event, int pointerIndex) {
-        final float x = event.getX(pointerIndex);
-        final float y = event.getY(pointerIndex);
-        final long h = handle;
-        if (h == 0L || released) return;
-        engine.nativeTouch(h, phase, event.getPointerId(pointerIndex), x, y, event.getEventTime());
+        engine.nativeTouch(handle, phase, event.getPointerId(pointerIndex),
+                event.getX(pointerIndex), event.getY(pointerIndex), event.getEventTime());
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
