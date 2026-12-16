@@ -60,7 +60,8 @@ public final class NativeBridge {
     public static final int MEASURE_END_HOVER = 2;
     public static final int MEASURE_HOVER = 0;
     public static final int MEASURE_POINT = 3;
-    public static final int MEASURE_TAP = 4;
+    // Native measure dispatch: action 4 clears; action 5 accepts a tap.
+    public static final int MEASURE_TAP = 5;
     public static final int MEASURE_UNDO = 3;
     public static final int PHASE_BEGAN = 0;
     public static final int PHASE_CANCELLED = 3;
