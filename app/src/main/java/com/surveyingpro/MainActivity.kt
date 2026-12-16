@@ -377,6 +377,7 @@ class MainActivity : Activity() {
                 else status.text = "برای POLELINE مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
             },
             "پایان" to { independentMeasureOverlay.finishCurrent() },
+            "لغو فرمان" to { independentMeasureOverlay.cancelCurrent() },
             "Undo رأس" to { independentMeasureOverlay.undo() },
             "پاک‌کردن مستقل" to { independentMeasureOverlay.clearAll() },
             "Dimension موتور" to {
