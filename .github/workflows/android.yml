@@ -53,6 +53,18 @@ jobs:
           echo "=== Full draw JNI exports ==="
           readelf -Ws "$SO" | grep 'Java_com_ucad_mobile_NativeBridge_nativeDraw' || true
 
+      - name: Disassemble native draw input handlers
+        shell: bash
+        run: |
+          set -euo pipefail
+          SO="app/src/main/jniLibs/arm64-v8a/libucadmobile.so"
+          echo "=== nativeDraw JNI wrapper ==="
+          objdump -dC --start-address=0x7e7a10 --stop-address=0x7e7f14 "$SO"
+          echo "=== nativeDrawTool JNI wrapper ==="
+          objdump -dC --start-address=0x7e793c --stop-address=0x7e7a10 "$SO"
+          echo "=== nativeTouch JNI wrapper ==="
+          objdump -dC --start-address=0x7d6828 --stop-address=0x7d695c "$SO"
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
