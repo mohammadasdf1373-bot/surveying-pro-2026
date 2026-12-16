@@ -312,7 +312,7 @@ class MainActivity : Activity() {
                 plot.mode = PlotView.Mode.DELETE_POINT
                 status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
             },
-            "نمایش همه" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() }
+            "نمایش همه" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() },
             "Snap روشن/خاموش" to {
                 snapEnabled = !snapEnabled
                 if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(snapEnabled)
@@ -344,7 +344,7 @@ class MainActivity : Activity() {
             },
             "پایان خط" to { finishLine() },
             "بستن محدوده" to { closeLine() },
-            "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() }
+            "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() },
             "پاک‌کردن خطوط" to {
                 lines.clear()
                 activeLine.clear()
@@ -1050,7 +1050,7 @@ class MainActivity : Activity() {
             textSize = 12f
             setTextColor(Color.DKGRAY)
             setPadding(dp(18), dp(12), dp(18), dp(12))
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
         val scroll = ScrollView(this).apply { addView(body) }
         AlertDialog.Builder(this)
