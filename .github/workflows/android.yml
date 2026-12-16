@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# CI builds the full app and inspects the pinned native uCAD drawing-command contract for Cruise 1069.
+# CI builds the full app and inspects native uCAD drawing input handlers for Cruise 1069.
 
 on:
   push:
