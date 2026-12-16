@@ -231,6 +231,24 @@ public final class IndependentMeasureOverlayView extends View {
             for (float[] s : screen) drawVertex(canvas, s[0], s[1]);
             if (dynamicScreen != null) drawVertex(canvas, dynamicScreen[0], dynamicScreen[1]);
         }
+
+        // Show each accepted segment length (and the live preview segment) separately.
+        for (int i = 1; i < points.size(); i++) {
+            float[] a = project(points.get(i - 1));
+            float[] b = project(points.get(i));
+            if (a != null && b != null) {
+                drawLabel(canvas, (a[0] + b[0]) * 0.5f, (a[1] + b[1]) * 0.5f,
+                        format(distance(points.get(i - 1), points.get(i))) + " " + camera.distanceUnitSuffix());
+            }
+        }
+        if (dynamicScreen != null && !points.isEmpty()) {
+            WorldPoint last = points.get(points.size() - 1);
+            float[] a = project(last);
+            if (a != null) drawLabel(canvas, (a[0] + dynamicScreen[0]) * 0.5f,
+                    (a[1] + dynamicScreen[1]) * 0.5f,
+                    format(distance(last, dynamic)) + " " + camera.distanceUnitSuffix());
+        }
+
         double total = length(points);
         if (dynamic != null && !points.isEmpty()) {
             WorldPoint last = points.get(points.size() - 1);
@@ -242,11 +260,16 @@ public final class IndependentMeasureOverlayView extends View {
             if (dynamicScreen != null) { x = dynamicScreen[0] + dp(9); y = dynamicScreen[1] - dp(12); }
             String label = (drawMode == MODE_LINE ? "LINE " : "POLELINE ") + format(total)
                     + " " + camera.distanceUnitSuffix();
-            float width = textPaint.measureText(label);
-            canvas.drawRoundRect(x - dp(5), y - dp(17), x + width + dp(5), y + dp(4),
-                    dp(5), dp(5), haloPaint);
-            canvas.drawText(label, x, y, textPaint);
+            drawLabel(canvas, x, y, label);
         }
+    }
+
+    private void drawLabel(Canvas canvas, float x, float y, String label) {
+        float width = textPaint.measureText(label);
+        float baseline = y - dp(6);
+        canvas.drawRoundRect(x - width * 0.5f - dp(4), baseline - dp(14),
+                x + width * 0.5f + dp(4), baseline + dp(4), dp(4), dp(4), haloPaint);
+        canvas.drawText(label, x - width * 0.5f, baseline, textPaint);
     }
 
     private void drawVertex(Canvas canvas, float x, float y) {
