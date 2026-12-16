@@ -340,7 +340,7 @@ public final class NativeCadCanvasView extends SurfaceView
                     case MotionEvent.ACTION_UP:
                         if (singlePointerActive) {
                             engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
-                            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, 0f, 0f);
+                            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, event.getX(0), event.getY(0));
                             String prompt = engine.nativeDrawPrompt(h);
                             if (prompt != null && !prompt.isEmpty()) report(prompt);
                             else if (result != null && !result.isEmpty()) report(result);
