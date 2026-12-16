@@ -28,6 +28,7 @@ import java.util.concurrent.Executors
 import kotlin.math.*
 import org.json.JSONArray
 import org.json.JSONObject
+import com.ucad.mobile.NativeBridge
 import com.surveyingpro.cad.CadEntity
 import com.surveyingpro.cad.GeometryStore
 import com.surveyingpro.cad.WorldRect
@@ -311,11 +312,12 @@ class MainActivity : Activity() {
                 plot.mode = PlotView.Mode.DELETE_POINT
                 status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
             },
-            "نمایش همه" to { plot.fitToDataPublic() },
+            "نمایش همه" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() }
             "Snap روشن/خاموش" to {
                 snapEnabled = !snapEnabled
-                plot.snapEnabled = snapEnabled
-                status.text = if (snapEnabled) "اسنپ به نقاط روشن است." else "اسنپ خاموش است."
+                if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(snapEnabled)
+                else plot.snapEnabled = snapEnabled
+                status.text = if (snapEnabled) "اسنپ روشن است." else "اسنپ خاموش است."
             }
         ))
         category("خطوط", Color.rgb(44, 105, 151), listOf(
@@ -326,12 +328,15 @@ class MainActivity : Activity() {
                 status.text = "ترسیم خودکار فعال شد؛ برداشت‌های توتال‌استیشن به خط جاری وصل می‌شوند."
             },
             "ترسیم پلی‌لاین" to {
-                autoLineEnabled = false
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.POLYLINE
-                polylineLengthPanel.visibility = View.VISIBLE
-                updatePolylineLengthPanel()
-                status.text = "ترسیم پلی‌لاین فعال است؛ طول مسیر در کادر پایین صفحه نمایش داده می‌شود. برای پایان، ضربدر کادر را بزن."
+                if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+                else {
+                    autoLineEnabled = false
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.POLYLINE
+                    polylineLengthPanel.visibility = View.VISIBLE
+                    updatePolylineLengthPanel()
+                    status.text = "ترسیم پلی‌لاین فعال است؛ طول مسیر در کادر پایین صفحه نمایش داده می‌شود. برای پایان، ضربدر کادر را بزن."
+                }
             },
             "قطع ترسیم خودکار" to {
                 autoLineEnabled = false
@@ -339,7 +344,7 @@ class MainActivity : Activity() {
             },
             "پایان خط" to { finishLine() },
             "بستن محدوده" to { closeLine() },
-            "Undo" to { undo() },
+            "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() }
             "پاک‌کردن خطوط" to {
                 lines.clear()
                 activeLine.clear()
@@ -349,16 +354,22 @@ class MainActivity : Activity() {
         ))
         category("اندازه", Color.rgb(83, 117, 151), listOf(
             "Dimension" to {
-                plot.mode = PlotView.Mode.DIMENSION
-                status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
+                if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
+                else {
+                    plot.mode = PlotView.Mode.DIMENSION
+                    status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
+                }
             },
             "پاک‌کردن ابعاد" to {
-                plot.clearDimensions()
-                status.text = "ابعاد ترسیمی پاک شدند."
+                if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements()
+                else {
+                    plot.clearDimensions()
+                    status.text = "ابعاد ترسیمی پاک شدند."
+                }
             }
         ))
         category("لایه‌ها", Color.rgb(82, 104, 126), listOf(
-            "مدیریت لایه‌ها" to { showCadLayers() }
+            "مدیریت لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayers() }
         ))
         category("سطح", Color.rgb(105, 83, 155), listOf(
             "تعریف سطح طراحی" to { configureDesignSurface() },
@@ -414,19 +425,43 @@ class MainActivity : Activity() {
             "باز کردن DWG / DXF در بوم اصلی uCAD" to { openUcadDwg() },
             "بازگشت به نقشه‌برداری" to { showSurveyMap() },
             "نمایش کامل در uCAD" to { nativeCadCanvas.fitView() },
-            "مدیریت لایه‌های نقشه" to { showCadLayerManager() },
+            "مدیریت لایه‌های نقشه" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayerManager() },
             "انتخاب کادری عوارض" to {
                 plot.mode = PlotView.Mode.SELECT_GROUP
                 status.text = "کادر انتخاب را روی همان نقشه مشترک بکش."
             },
             "اندازه‌گیری فاصله" to {
-                plot.mode = PlotView.Mode.DIMENSION
-                status.text = "دو نقطه را روی نقشه مشترک انتخاب کن."
+                if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
+                else {
+                    plot.mode = PlotView.Mode.DIMENSION
+                    status.text = "دو نقطه را روی نقشه انتخاب کن."
+                }
             },
             "نمایش کامل نقشه" to {
-                plot.fitToDataPublic()
-                status.text = "نمای کامل نقشه مشترک نمایش داده شد."
+                if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic()
+                status.text = "درخواست نمایش کامل نقشه ارسال شد."
             }
+        ))
+
+        category("uCAD ترسیم", Color.rgb(28, 119, 145), listOf(
+            "خط" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "پلی‌لاین" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "دایره" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_CIRCLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "مستطیل" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_RECT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "نقطه CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "متن CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_TEXT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
+        ))
+        category("uCAD اندازه", Color.rgb(70, 103, 150), listOf(
+            "فاصله" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "مساحت" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
+        ))
+        category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
+            "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else status.text = "برای Undo، یک فایل را در uCAD باز کن." },
+            "Redo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(true) else status.text = "برای Redo، یک فایل را در uCAD باز کن." },
+            "لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else status.text = "برای مدیریت لایه‌ها، یک فایل را در uCAD باز کن." },
+            "نمایش کامل" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() }
         ))
 
         plot = PlotView(this)
@@ -999,6 +1034,48 @@ class MainActivity : Activity() {
             type = "*/*"
         }
         startActivityForResult(intent, PICK_GSI)
+    }
+
+    private fun isNativeCanvasActive(): Boolean =
+        ::nativeCadCanvas.isInitialized && nativeCadCanvas.visibility == View.VISIBLE && nativeCadCanvas.isDrawingLoaded()
+
+    private fun showNativeLayerManager() {
+        val raw = nativeCadCanvas.getNativeLayers()
+        if (raw.isNullOrBlank()) {
+            status.text = "موتور uCAD فهرست لایه‌ها را برنگرداند."
+            return
+        }
+        val body = TextView(this).apply {
+            text = raw
+            textSize = 12f
+            setTextColor(Color.DKGRAY)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            textIsSelectable = true
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this)
+            .setTitle("لایه‌های موتور اصلی uCAD")
+            .setView(scroll)
+            .setNeutralButton("تغییر لایه جاری") { _, _ ->
+                val editor = EditText(this).apply { hint = "نام دقیق لایه" }
+                AlertDialog.Builder(this).setTitle("تغییر لایه فعال").setView(editor)
+                    .setNegativeButton("انصراف", null)
+                    .setPositiveButton("اعمال") { _, _ ->
+                        val name = editor.text.toString().trim()
+                        if (name.isNotEmpty()) nativeCadCanvas.setNativeCurrentLayer(name)
+                    }.show()
+            }
+            .setPositiveButton("افزودن لایه") { _, _ ->
+                val editor = EditText(this).apply { hint = "نام لایه جدید" }
+                AlertDialog.Builder(this).setTitle("افزودن لایه به uCAD").setView(editor)
+                    .setNegativeButton("انصراف", null)
+                    .setPositiveButton("افزودن") { _, _ ->
+                        val name = editor.text.toString().trim()
+                        if (name.isNotEmpty()) nativeCadCanvas.addNativeLayer(name, 7)
+                    }.show()
+            }
+            .setNegativeButton("بستن", null)
+            .show()
     }
 
     private fun showNativeCadCanvas() {
