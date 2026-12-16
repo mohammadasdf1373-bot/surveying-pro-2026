@@ -43,6 +43,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean released;
     private boolean frameScheduled;
     private boolean singlePointerActive;
+    private volatile boolean nativePickMode;
     private long openGeneration;
     private Uri pendingUri;
     private String pendingFileName;
@@ -137,6 +138,14 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
+
+    public boolean beginNativePickMode() {
+        if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
+        nativePickMode = true;
+        report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
+        return true;
+    }
+
 
     public boolean activateDrawTool(int tool) {
         long h = handle;
@@ -260,6 +269,26 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     private boolean handleTouch(MotionEvent event) {
+        if (nativePickMode) {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                nativePickMode = false;
+                long h = handle;
+                try {
+                    String selected = engine.nativeChooseObject(h, event.getX(), event.getY(), 0L, false);
+                    String properties = engine.nativeSelectionProperties(h);
+                    String message = selected != null && !selected.isEmpty() ? selected
+                            : (properties == null || properties.isEmpty() ? "عارضه‌ای در محل انتخاب‌شده پیدا نشد." : properties);
+                    report(message);
+                    scheduleFrame();
+                } catch (Throwable error) {
+                    report("انتخاب عارضه در uCAD ناموفق بود: " + error.getMessage());
+                }
+            } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                nativePickMode = false;
+                report("انتخاب عارضه لغو شد.");
+            }
+            return true;
+        }
         scaleDetector.onTouchEvent(event);
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return true;
