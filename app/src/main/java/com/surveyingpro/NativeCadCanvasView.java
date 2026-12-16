@@ -44,6 +44,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private boolean frameScheduled;
     private boolean singlePointerActive;
     private volatile boolean nativePickMode;
+    private volatile int activeNativeDrawTool = -1;
     private long openGeneration;
     private Uri pendingUri;
     private String pendingFileName;
@@ -152,11 +153,37 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
             engine.nativeDrawTool(h, tool);
+            activeNativeDrawTool = (tool == NativeBridge.DRAW_LINE || tool == NativeBridge.DRAW_POLYLINE) ? tool : -1;
+            singlePointerActive = false;
             String prompt = engine.nativeDrawPrompt(h);
             report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
             scheduleFrame();
             return true;
         } catch (Throwable error) { report("فعال‌سازی ابزار ترسیم ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean finishNativeDraw(boolean close) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeNativeDrawTool < 0) {
+            report("فرمان LINE/POLYLINE فعالی برای پایان‌دادن وجود ندارد.");
+            return false;
+        }
+        try {
+            int action = close ? NativeBridge.DRAW_INPUT_FINISH_CLOSED : NativeBridge.DRAW_INPUT_COMMIT;
+            String result = engine.nativeDraw(h, action, 0f, 0f);
+            activeNativeDrawTool = -1;
+            singlePointerActive = false;
+            String prompt = engine.nativeDrawPrompt(h);
+            report(prompt != null && !prompt.isEmpty() ? prompt
+                    : (result == null || result.isEmpty()
+                        ? (close ? "بستن پلی‌لاین به موتور uCAD ارسال شد." : "پایان ترسیم به موتور uCAD ارسال شد.")
+                        : result));
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("پایان ترسیم native ناموفق بود: " + error.getMessage());
+            return false;
+        }
     }
 
     public boolean activateMeasureTool(int tool) {
@@ -294,6 +321,49 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) return true;
         int action = event.getActionMasked();
         int index = event.getActionIndex();
+        if (activeNativeDrawTool == NativeBridge.DRAW_LINE
+                || activeNativeDrawTool == NativeBridge.DRAW_POLYLINE) {
+            try {
+                switch (action) {
+                    case MotionEvent.ACTION_DOWN:
+                        singlePointerActive = true;
+                        engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
+                        scheduleFrame();
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (singlePointerActive && event.getPointerCount() == 1
+                                && !scaleDetector.isInProgress()) {
+                            engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
+                            scheduleFrame();
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (singlePointerActive) {
+                            engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
+                            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, 0f, 0f);
+                            String prompt = engine.nativeDrawPrompt(h);
+                            if (prompt != null && !prompt.isEmpty()) report(prompt);
+                            else if (result != null && !result.isEmpty()) report(result);
+                            scheduleFrame();
+                        }
+                        singlePointerActive = false;
+                        break;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        singlePointerActive = false;
+                        break;
+                    case MotionEvent.ACTION_POINTER_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        singlePointerActive = false;
+                        break;
+                    default:
+                        break;
+                }
+            } catch (Throwable error) {
+                singlePointerActive = false;
+                report("ورودی ترسیم native ناموفق بود: " + error.getMessage());
+            }
+            return true;
+        }
         try {
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
