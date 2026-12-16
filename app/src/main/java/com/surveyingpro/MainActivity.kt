@@ -243,12 +243,10 @@ class MainActivity : Activity() {
         root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
 
         fun toolGroup(title: String, actions: List<Pair<String, () -> Unit>>) {
-            // The native uCAD surface and legacy PlotView are separate renderers.
-            // Legacy Surveying Pro tools must never be dispatched to a hidden PlotView.
-            // Switch the visible work area back before exposing their controls.
-            if (title in setOf("نقاط", "خطوط", "اندازه", "لایه‌ها", "سطح", "توتال", "فایل", "ALIGN")) {
-                showSurveyMap()
-            }
+            // Keep the selected renderer stable while tool groups are opened.
+            // Switching to PlotView here silently hid the native uCAD drawing,
+            // making every uCAD command appear to do nothing. Renderer changes
+            // are now explicit through the dedicated "بازگشت به نقشه‌برداری" action.
             val active = toolsPanel.tag == title
             toolsPanel.removeAllViews()
             if (active) {
@@ -328,10 +326,14 @@ class MainActivity : Activity() {
         ))
         category("خطوط", Color.rgb(44, 105, 151), listOf(
             "ترسیم خودکار" to {
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.POINTS
-                autoLineEnabled = true
-                status.text = "ترسیم خودکار فعال شد؛ برداشت‌های توتال‌استیشن به خط جاری وصل می‌شوند."
+                if (isNativeCanvasActive()) {
+                    status.text = "ترسیم خودکار برداشت هنوز به مدل عوارض native متصل نشده است؛ برای ترسیم مستقیم از ابزار پلی‌لاین uCAD استفاده کن."
+                } else {
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.POINTS
+                    autoLineEnabled = true
+                    status.text = "ترسیم خودکار فعال شد؛ برداشت‌های توتال‌استیشن به خط جاری وصل می‌شوند."
+                }
             },
             "ترسیم پلی‌لاین" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
@@ -348,8 +350,14 @@ class MainActivity : Activity() {
                 autoLineEnabled = false
                 status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
-            "پایان خط" to { finishLine() },
-            "بستن محدوده" to { closeLine() },
+            "پایان خط" to {
+                if (isNativeCanvasActive()) status.text = "پایان/ثبت پلی‌لاین از فرمان‌های native انجام می‌شود؛ برای اتمام، دستور uCAD روی بوم را دنبال کن."
+                else finishLine()
+            },
+            "بستن محدوده" to {
+                if (isNativeCanvasActive()) status.text = "بستن محدوده از ابزارهای native این نسخه هنوز پیاده‌سازی نشده است."
+                else closeLine()
+            },
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() },
             "پاک‌کردن خطوط" to {
                 lines.clear()
@@ -433,8 +441,12 @@ class MainActivity : Activity() {
             "نمایش کامل در uCAD" to { nativeCadCanvas.fitView() },
             "مدیریت لایه‌های نقشه" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayerManager() },
             "انتخاب کادری عوارض" to {
-                plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر انتخاب را روی همان نقشه مشترک بکش."
+                if (isNativeCanvasActive()) {
+                    nativeCadCanvas.beginNativePickMode()
+                } else {
+                    plot.mode = PlotView.Mode.SELECT_GROUP
+                    status.text = "کادر انتخاب را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+                }
             },
             "اندازه‌گیری فاصله" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
@@ -455,18 +467,28 @@ class MainActivity : Activity() {
             "دایره" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_CIRCLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "مستطیل" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_RECT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "متن CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_TEXT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
+            "متن CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_TEXT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "فلش" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_ARROW) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "ابر بازبینی" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_CLOUD) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "هاشور" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_HATCH) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "قلم آزاد" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_PEN) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD اندازه", Color.rgb(70, 103, 150), listOf(
             "فاصله" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "مساحت" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
+            "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "پاک‌کردن اندازه‌ها" to { if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else status.text = "برای Undo، یک فایل را در uCAD باز کن." },
             "Redo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(true) else status.text = "برای Redo، یک فایل را در uCAD باز کن." },
             "انتخاب عارضه" to { if (isNativeCanvasActive()) nativeCadCanvas.beginNativePickMode() else status.text = "برای انتخاب native، یک فایل را در uCAD باز کن." },
+            "Snap روشن/خاموش" to {
+                snapEnabled = !snapEnabled
+                if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(snapEnabled)
+                else status.text = "برای تغییر Snap، ابتدا یک فایل را در بوم uCAD باز کن."
+            },
             "لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else status.text = "برای مدیریت لایه‌ها، یک فایل را در uCAD باز کن." },
             "نمایش کامل" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() }
         ))
