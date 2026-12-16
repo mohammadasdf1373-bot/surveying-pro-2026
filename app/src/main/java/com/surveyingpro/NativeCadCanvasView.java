@@ -25,6 +25,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public interface Listener {
         void onStatus(String message);
+        void onCameraChanged();
     }
 
     private static final int PHASE_BEGAN = 0;
@@ -68,6 +69,7 @@ public final class NativeCadCanvasView extends SurfaceView
                         try {
                             engine.nativeZoomBy(h, Math.max(0.5f, Math.min(2.0f, detector.getScaleFactor())));
                             scheduleFrame();
+                            if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
                         } catch (Throwable error) {
                             report("خطای بزرگنمایی uCAD: " + error.getMessage());
                         }
@@ -356,6 +358,7 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             engine.nativeFitView(h);
             scheduleFrame();
+            if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
         } catch (Throwable error) {
             report("نمایش کامل نقشه ناموفق بود: " + error.getMessage());
         }
@@ -517,6 +520,7 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) {
             report("خطای ورودی بوم uCAD: " + error.getMessage());
         }
+        if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
         return true;
     }
 
