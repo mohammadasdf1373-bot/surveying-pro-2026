@@ -1,0 +1,438 @@
+package com.surveyingpro;
+
+import android.app.Activity;
+import android.content.Context;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.view.Choreographer;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+
+import com.ucad.mobile.NativeBridge;
+
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Persistent uCAD renderer hosted in Surveying Pro's main map container.
+ * PlotView remains available as a fallback until survey-tool parity is complete.
+ */
+public final class NativeCadCanvasView extends SurfaceView
+        implements SurfaceHolder.Callback, Choreographer.FrameCallback {
+
+    public interface Listener {
+        void onStatus(String message);
+    }
+
+    private static final int PHASE_BEGAN = 0;
+    private static final int PHASE_MOVED = 1;
+    private static final int PHASE_ENDED = 2;
+    private static final int PHASE_CANCELLED = 3;
+
+    private final Activity activity;
+    private final Listener listener;
+    private final NativeBridge engine;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ScaleGestureDetector scaleDetector;
+    private volatile long handle;
+    private volatile boolean surfaceReady;
+    private volatile boolean drawingLoaded;
+    private volatile boolean released;
+    private boolean frameScheduled;
+    private boolean singlePointerActive;
+    private volatile boolean nativePickMode;
+    private long openGeneration;
+    private Uri pendingUri;
+    private String pendingFileName;
+
+    public NativeCadCanvasView(Context context, Listener listener) {
+        super(context);
+        if (!(context instanceof Activity)) {
+            throw new IllegalArgumentException("Native uCAD canvas requires an Activity context.");
+        }
+        this.activity = (Activity) context;
+        this.listener = listener;
+        this.engine = new NativeBridge();
+        setFocusable(true);
+        getHolder().addCallback(this);
+        this.scaleDetector = new ScaleGestureDetector(context,
+            new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector detector) {
+                    long h = handle;
+                    if (h != 0L && drawingLoaded && !released) {
+                        try {
+                            engine.nativeZoomBy(h, Math.max(0.5f, Math.min(2.0f, detector.getScaleFactor())));
+                            scheduleFrame();
+                        } catch (Throwable error) {
+                            report("خطای بزرگنمایی uCAD: " + error.getMessage());
+                        }
+                    }
+                    return true;
+                }
+            });
+        setOnTouchListener((view, event) -> handleTouch(event));
+        try {
+            handle = engine.nativeCreate(context.getResources().getDisplayMetrics().density);
+            report(handle != 0L ? "بوم native uCAD آماده است؛ فایل DWG/DXF را باز کنید."
+                    : "ساخت نمونه موتور uCAD ناموفق بود.");
+        } catch (Throwable error) {
+            report("راه‌اندازی موتور uCAD ناموفق بود: " + error.getClass().getSimpleName()
+                    + " — " + error.getMessage());
+        }
+    }
+
+    public void openDrawing(Uri uri, String fileName) {
+        if (uri == null || released || handle == 0L) {
+            report("موتور uCAD آماده نیست؛ امکان بازکردن فایل وجود ندارد.");
+            return;
+        }
+        openGeneration++;
+        pendingUri = uri;
+        pendingFileName = fileName == null ? "drawing.dwg" : fileName;
+        drawingLoaded = false;
+        report("فایل انتخاب شد؛ در انتظار آماده‌شدن سطح native uCAD…");
+        startPendingOpenIfReady();
+    }
+
+    private void startPendingOpenIfReady() {
+        if (!surfaceReady || released || handle == 0L || pendingUri == null) return;
+        final Uri uri = pendingUri;
+        final String fileName = pendingFileName == null ? "drawing.dwg" : pendingFileName;
+        final long generation = openGeneration;
+        pendingUri = null;
+        pendingFileName = null;
+        report("در حال خواندن " + fileName + " در بوم اصلی uCAD…");
+        io.execute(() -> {
+            try {
+                String nativeMessage;
+                try (ParcelFileDescriptor pfd = activity.getContentResolver().openFileDescriptor(uri, "r")) {
+                    if (pfd == null) throw new IOException("فایل قابل خواندن نیست.");
+                    int nativeFd = pfd.detachFd();
+                    nativeMessage = engine.nativeOpenDrawingFd(handle, nativeFd, fileName);
+                }
+                boolean loaded = engine.nativeHasDrawing(handle);
+                if (loaded) engine.nativeFitView(handle);
+                int progress = loaded ? 100 : engine.nativeOpenProgress(handle);
+                final String message = loaded
+                    ? "فایل " + fileName + " مستقیماً در بوم اصلی uCAD باز شد."
+                    : "خواندن فایل کامل نشد؛ پیشرفت موتور: " + progress
+                        + (nativeMessage == null || nativeMessage.isEmpty() ? "" : " | " + nativeMessage);
+                activity.runOnUiThread(() -> {
+                    if (released || generation != openGeneration) return;
+                    drawingLoaded = loaded;
+                    report(message);
+                    if (loaded) scheduleFrame();
+                });
+            } catch (Throwable error) {
+                activity.runOnUiThread(() -> {
+                    if (!released && generation == openGeneration) {
+                        report("خطا در بازکردن فایل CAD: " + error.getClass().getSimpleName()
+                                + " — " + error.getMessage());
+                    }
+                });
+            }
+        });
+    }
+
+    public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
+
+    public boolean beginNativePickMode() {
+        if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
+        nativePickMode = true;
+        report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
+        return true;
+    }
+
+
+    public boolean activateDrawTool(int tool) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
+        try {
+            engine.nativeDrawTool(h, tool);
+            String prompt = engine.nativeDrawPrompt(h);
+            report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) { report("فعال‌سازی ابزار ترسیم ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean activateMeasureTool(int tool) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
+        try {
+            engine.nativeMeasureTool(h, tool);
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty() ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public void clearNativeMeasurements() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
+        try {
+            engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
+            report("اندازه‌گیری‌های موقت uCAD پاک شدند.");
+            scheduleFrame();
+        } catch (Throwable error) { report("پاک‌کردن اندازه‌گیری‌ها ناموفق بود: " + error.getMessage()); }
+    }
+
+    public boolean undoNative(boolean redo) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای Undo/Redo در uCAD باز نیست."); return false; }
+        try {
+            engine.nativeUndo(h, redo);
+            scheduleFrame();
+            report(redo ? "Redo در موتور uCAD اجرا شد." : "Undo در موتور uCAD اجرا شد.");
+            return true;
+        } catch (Throwable error) { report("Undo/Redo ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean setPreciseSnap(boolean enabled) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("برای تغییر Snap ابتدا نقشه را در uCAD باز کن."); return false; }
+        try {
+            engine.nativeSetPreciseSnap(h, enabled);
+            report(enabled ? "اسنپ دقیق موتور uCAD روشن شد." : "اسنپ دقیق موتور uCAD خاموش شد.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) { report("تغییر Snap ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean updateNativeGps(double latitude, double longitude, double accuracyMeters) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            boolean accepted = engine.nativeSetLocation(h, latitude, longitude, accuracyMeters);
+            if (accepted) scheduleFrame();
+            return accepted;
+        } catch (Throwable error) {
+            report("ارسال موقعیت GPS به موتور uCAD ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public void clearNativeGps() {
+        long h = handle;
+        if (h == 0L || released) return;
+        try { engine.nativeClearLocation(h); scheduleFrame(); }
+        catch (Throwable error) { report("پاک‌کردن نشانگر GPS ناموفق بود: " + error.getMessage()); }
+    }
+
+    public String getNativeLayers() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try { return engine.nativeLayers(h); }
+        catch (Throwable error) { report("خواندن لایه‌های uCAD ناموفق بود: " + error.getMessage()); return null; }
+    }
+
+    public boolean setNativeCurrentLayer(String name) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            boolean ok = engine.nativeSetCurrentLayer(h, name);
+            report(ok ? "لایه فعال uCAD به «" + name + "» تغییر کرد." : "تغییر لایه فعال انجام نشد.");
+            scheduleFrame();
+            return ok;
+        } catch (Throwable error) { report("تغییر لایه ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public String addNativeLayer(String name, int aci) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "نقشه‌ای در uCAD باز نیست.";
+        try {
+            String result = engine.nativeAddLayer(h, name, aci);
+            report(result == null || result.isEmpty() ? "درخواست افزودن لایه ارسال شد." : result);
+            scheduleFrame();
+            return result;
+        } catch (Throwable error) { return "افزودن لایه ناموفق بود: " + error.getMessage(); }
+    }
+
+    public void refreshNativeFrame() { scheduleFrame(); }
+
+    public void fitView() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("هنوز نقشه‌ای در بوم uCAD بارگذاری نشده است.");
+            return;
+        }
+        try {
+            engine.nativeFitView(h);
+            scheduleFrame();
+        } catch (Throwable error) {
+            report("نمایش کامل نقشه ناموفق بود: " + error.getMessage());
+        }
+    }
+
+    private boolean handleTouch(MotionEvent event) {
+        if (nativePickMode) {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                nativePickMode = false;
+                long h = handle;
+                try {
+                    String selected = engine.nativeChooseObject(h, event.getX(), event.getY(), 0L, false);
+                    String properties = engine.nativeSelectionProperties(h);
+                    String message = selected != null && !selected.isEmpty() ? selected
+                            : (properties == null || properties.isEmpty() ? "عارضه‌ای در محل انتخاب‌شده پیدا نشد." : properties);
+                    report(message);
+                    scheduleFrame();
+                } catch (Throwable error) {
+                    report("انتخاب عارضه در uCAD ناموفق بود: " + error.getMessage());
+                }
+            } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                nativePickMode = false;
+                report("انتخاب عارضه لغو شد.");
+            }
+            return true;
+        }
+        scaleDetector.onTouchEvent(event);
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return true;
+        int action = event.getActionMasked();
+        int index = event.getActionIndex();
+        try {
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    singlePointerActive = true;
+                    sendTouch(PHASE_BEGAN, event, 0);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (singlePointerActive && event.getPointerCount() == 1
+                            && !scaleDetector.isInProgress()) sendTouch(PHASE_MOVED, event, 0);
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (singlePointerActive) {
+                        sendTouch(PHASE_CANCELLED, event, 0);
+                        singlePointerActive = false;
+                    }
+                    break;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (!scaleDetector.isInProgress()) {
+                        int remaining = index == 0 ? 1 : 0;
+                        if (remaining < event.getPointerCount()) {
+                            singlePointerActive = true;
+                            sendTouch(PHASE_BEGAN, event, remaining);
+                        }
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (singlePointerActive) sendTouch(PHASE_ENDED, event, 0);
+                    singlePointerActive = false;
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    if (singlePointerActive) sendTouch(PHASE_CANCELLED, event, 0);
+                    singlePointerActive = false;
+                    break;
+                default:
+                    break;
+            }
+            scheduleFrame();
+        } catch (Throwable error) {
+            report("خطای ورودی بوم uCAD: " + error.getMessage());
+        }
+        return true;
+    }
+
+    private void sendTouch(int phase, MotionEvent event, int pointerIndex) {
+        engine.nativeTouch(handle, phase, event.getPointerId(pointerIndex),
+                event.getX(pointerIndex), event.getY(pointerIndex), event.getEventTime());
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        long h = handle;
+        if (h == 0L || released) return;
+        try {
+            engine.nativeSurfaceCreated(h, holder.getSurface());
+            surfaceReady = true;
+            if (pendingUri != null) startPendingOpenIfReady();
+            else if (drawingLoaded) scheduleFrame();
+        } catch (Throwable error) {
+            report("خطای ایجاد سطح نمایش uCAD: " + error.getMessage());
+        }
+    }
+
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        long h = handle;
+        if (h != 0L && !released) {
+            try {
+                engine.nativeSurfaceChanged(h, width, height);
+                if (drawingLoaded) scheduleFrame();
+            } catch (Throwable error) {
+                report("خطای تغییر اندازه بوم uCAD: " + error.getMessage());
+            }
+        }
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceReady = false;
+        long h = handle;
+        if (h != 0L && !released) {
+            try { engine.nativeSurfaceDestroyed(h); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void scheduleFrame() {
+        if (!frameScheduled && surfaceReady && drawingLoaded && !released) {
+            frameScheduled = true;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    }
+
+    @Override public void doFrame(long frameTimeNanos) {
+        frameScheduled = false;
+        long h = handle;
+        if (!surfaceReady || h == 0L || !drawingLoaded || released) return;
+        try {
+            engine.nativeDrawFrame(h);
+            scheduleFrame();
+        } catch (Throwable error) {
+            report("خطای رندر موتور uCAD: " + error.getMessage());
+        }
+    }
+
+    public void onHostPause() {
+        long h = handle;
+        if (h != 0L && !released) {
+            try { engine.nativeLifecycle(h, NativeBridge.LIFECYCLE_BACKGROUND); }
+            catch (Throwable ignored) { }
+        }
+        Choreographer.getInstance().removeFrameCallback(this);
+        frameScheduled = false;
+    }
+
+    public void onHostResume() {
+        long h = handle;
+        if (h != 0L && !released) {
+            try { engine.nativeLifecycle(h, NativeBridge.LIFECYCLE_FOREGROUND); }
+            catch (Throwable ignored) { }
+            if (drawingLoaded) scheduleFrame();
+        }
+    }
+
+    public void releaseEngine() {
+        if (released) return;
+        released = true;
+        surfaceReady = false;
+        drawingLoaded = false;
+        openGeneration++;
+        Choreographer.getInstance().removeFrameCallback(this);
+        io.shutdownNow();
+        long h = handle;
+        handle = 0L;
+        if (h != 0L) {
+            try { engine.nativeCancelOpen(h); } catch (Throwable ignored) { }
+            try { engine.nativeReleaseGl(h); } catch (Throwable ignored) { }
+            try { engine.nativeDestroy(h); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void report(String message) {
+        if (listener != null) activity.runOnUiThread(() -> {
+            if (!released) listener.onStatus(message);
+        });
+    }
+}
