@@ -6,9 +6,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -58,11 +58,16 @@ public final class IndependentMeasureOverlayView extends View {
     private int mode = MODE_IDLE;
     private WorldPoint preview;
     private boolean pointerDown;
+    private boolean movedBeyondSlop;
+    private boolean multiTouchBlocked;
+    private float downX, downY;
+    private final int touchSlop;
 
     public IndependentMeasureOverlayView(Context context, Camera camera, Listener listener) {
         super(context);
         this.camera = camera;
         this.listener = listener;
+        this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
         setWillNotDraw(false);
         setClickable(false);
@@ -127,6 +132,21 @@ public final class IndependentMeasureOverlayView extends View {
                 + format(length) + " " + unit + ". این اندازه‌گیری به‌صورت لایه نمایشی است و هنوز داخل DWG ذخیره نمی‌شود.");
     }
 
+    public void cancelCurrent() {
+        if (mode == MODE_IDLE) {
+            report("فرمان فعالی برای لغو وجود ندارد.");
+            return;
+        }
+        current.clear();
+        preview = null;
+        pointerDown = false;
+        movedBeyondSlop = false;
+        multiTouchBlocked = false;
+        mode = MODE_IDLE;
+        invalidate();
+        report("فرمان جاری لغو شد؛ اندازه‌گیری‌های نهایی قبلی حفظ شدند.");
+    }
+
     public void undo() {
         if (mode == MODE_IDLE || current.isEmpty()) {
             report("رأس فعالی برای Undo وجود ندارد.");
@@ -150,21 +170,45 @@ public final class IndependentMeasureOverlayView extends View {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (mode == MODE_IDLE) return false;
         int action = event.getActionMasked();
+
         if (action == MotionEvent.ACTION_CANCEL) {
             pointerDown = false;
+            movedBeyondSlop = false;
+            multiTouchBlocked = false;
             preview = null;
             invalidate();
             return true;
         }
+
+        // A second finger must never be mistaken for another survey vertex.
+        // This overlay intentionally keeps the active command isolated from native
+        // map gestures; cancel/finish the command before panning or pinching the map.
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            multiTouchBlocked = true;
+            pointerDown = false;
+            preview = null;
+            invalidate();
+            report("برای جابه‌جایی یا بزرگ‌نمایی نقشه، ابتدا فرمان را پایان بده یا لغو کن.");
+            return true;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP) return true;
         if (event.getPointerCount() != 1) return true;
+
         if (action == MotionEvent.ACTION_DOWN) {
             pointerDown = true;
-            preview = toWorld(event.getX(), event.getY());
+            movedBeyondSlop = false;
+            multiTouchBlocked = false;
+            downX = event.getX();
+            downY = event.getY();
+            preview = toWorld(downX, downY);
             invalidate();
             return true;
         }
         if (action == MotionEvent.ACTION_MOVE) {
-            if (pointerDown) {
+            if (pointerDown && !multiTouchBlocked) {
+                float dx = event.getX() - downX;
+                float dy = event.getY() - downY;
+                if (dx * dx + dy * dy > touchSlop * touchSlop) movedBeyondSlop = true;
                 preview = toWorld(event.getX(), event.getY());
                 invalidate();
             }
@@ -172,6 +216,20 @@ public final class IndependentMeasureOverlayView extends View {
         }
         if (action == MotionEvent.ACTION_UP) {
             pointerDown = false;
+            if (multiTouchBlocked) {
+                multiTouchBlocked = false;
+                movedBeyondSlop = false;
+                preview = null;
+                invalidate();
+                return true;
+            }
+            if (movedBeyondSlop) {
+                movedBeyondSlop = false;
+                preview = null;
+                invalidate();
+                report("حرکت انگشت تشخیص داده شد؛ رأسی ثبت نشد. برای ثبت رأس فقط لمس کوتاه انجام بده.");
+                return true;
+            }
             WorldPoint p = toWorld(event.getX(), event.getY());
             preview = null;
             if (p != null) {
