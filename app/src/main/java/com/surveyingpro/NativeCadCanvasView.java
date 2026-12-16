@@ -194,6 +194,26 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("تغییر Snap ناموفق بود: " + error.getMessage()); return false; }
     }
 
+    public boolean updateNativeGps(double latitude, double longitude, double accuracyMeters) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            boolean accepted = engine.nativeSetLocation(h, latitude, longitude, accuracyMeters);
+            if (accepted) scheduleFrame();
+            return accepted;
+        } catch (Throwable error) {
+            report("ارسال موقعیت GPS به موتور uCAD ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public void clearNativeGps() {
+        long h = handle;
+        if (h == 0L || released) return;
+        try { engine.nativeClearLocation(h); scheduleFrame(); }
+        catch (Throwable error) { report("پاک‌کردن نشانگر GPS ناموفق بود: " + error.getMessage()); }
+    }
+
     public String getNativeLayers() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return null;
