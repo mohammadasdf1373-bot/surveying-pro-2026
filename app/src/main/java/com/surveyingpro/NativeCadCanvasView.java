@@ -323,47 +323,50 @@ public final class NativeCadCanvasView extends SurfaceView
         int index = event.getActionIndex();
         if (activeNativeDrawTool == NativeBridge.DRAW_LINE
                 || activeNativeDrawTool == NativeBridge.DRAW_POLYLINE) {
+            // Drawing tools are modes of the main ViewerSession. Feed them through
+            // the same nativeTouch pipeline as pan/selection so the engine owns
+            // coordinate transforms, snapping, point acceptance and invalidation.
             try {
                 switch (action) {
                     case MotionEvent.ACTION_DOWN:
                         singlePointerActive = true;
-                        engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
+                        sendTouch(PHASE_BEGAN, event, 0);
                         scheduleFrame();
                         break;
                     case MotionEvent.ACTION_MOVE:
                         if (singlePointerActive && event.getPointerCount() == 1
                                 && !scaleDetector.isInProgress()) {
-                            engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
+                            sendTouch(PHASE_MOVED, event, 0);
                             scheduleFrame();
                         }
                         break;
                     case MotionEvent.ACTION_UP:
                         if (singlePointerActive) {
-                            engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
-                            float tapX = event.getX(0);
-                            float tapY = event.getY(0);
-                            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, tapX, tapY);
+                            sendTouch(PHASE_ENDED, event, 0);
                             String prompt = engine.nativeDrawPrompt(h);
                             double[] dynamic = engine.nativeDrawDynamic(h);
                             float[] overlay = engine.nativeDrawOverlay(h);
                             boolean dirty = engine.nativeIsDirty(h);
-                            String message = prompt == null || prompt.isEmpty() ? "" : prompt;
-                            if (result != null && !result.isEmpty()) message += " | پاسخ: " + result;
-                            message += " | tap=(" + Math.round(tapX) + "," + Math.round(tapY) + ")"
+                            String message = prompt == null ? "" : prompt;
+                            message += " | touch=END(" + Math.round(event.getX(0)) + ","
+                                    + Math.round(event.getY(0)) + ")"
                                     + " dyn=" + (dynamic == null ? "null" : dynamic.length)
                                     + " overlay=" + (overlay == null ? "null" : overlay.length)
                                     + " dirty=" + dirty;
                             report(message);
-                            scheduleFrame();
                         }
                         singlePointerActive = false;
+                        scheduleFrame();
                         break;
                     case MotionEvent.ACTION_POINTER_DOWN:
+                        if (singlePointerActive) sendTouch(PHASE_CANCELLED, event, 0);
                         singlePointerActive = false;
                         break;
                     case MotionEvent.ACTION_POINTER_UP:
                     case MotionEvent.ACTION_CANCEL:
+                        if (singlePointerActive) sendTouch(PHASE_CANCELLED, event, 0);
                         singlePointerActive = false;
+                        scheduleFrame();
                         break;
                     default:
                         break;
