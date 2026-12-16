@@ -136,6 +136,85 @@ public final class NativeCadCanvasView extends SurfaceView
         });
     }
 
+    public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
+
+    public boolean activateDrawTool(int tool) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
+        try {
+            engine.nativeDrawTool(h, tool);
+            String prompt = engine.nativeDrawPrompt(h);
+            report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) { report("فعال‌سازی ابزار ترسیم ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean activateMeasureTool(int tool) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
+        try {
+            engine.nativeMeasureTool(h, tool);
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty() ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean undoNative(boolean redo) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای Undo/Redo در uCAD باز نیست."); return false; }
+        try {
+            engine.nativeUndo(h, redo);
+            scheduleFrame();
+            report(redo ? "Redo در موتور uCAD اجرا شد." : "Undo در موتور uCAD اجرا شد.");
+            return true;
+        } catch (Throwable error) { report("Undo/Redo ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean setPreciseSnap(boolean enabled) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) { report("برای تغییر Snap ابتدا نقشه را در uCAD باز کن."); return false; }
+        try {
+            engine.nativeSetPreciseSnap(h, enabled);
+            report(enabled ? "اسنپ دقیق موتور uCAD روشن شد." : "اسنپ دقیق موتور uCAD خاموش شد.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) { report("تغییر Snap ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public String getNativeLayers() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try { return engine.nativeLayers(h); }
+        catch (Throwable error) { report("خواندن لایه‌های uCAD ناموفق بود: " + error.getMessage()); return null; }
+    }
+
+    public boolean setNativeCurrentLayer(String name) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            boolean ok = engine.nativeSetCurrentLayer(h, name);
+            report(ok ? "لایه فعال uCAD به «" + name + "» تغییر کرد." : "تغییر لایه فعال انجام نشد.");
+            scheduleFrame();
+            return ok;
+        } catch (Throwable error) { report("تغییر لایه ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public String addNativeLayer(String name, int aci) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "نقشه‌ای در uCAD باز نیست.";
+        try {
+            String result = engine.nativeAddLayer(h, name, aci);
+            report(result == null || result.isEmpty() ? "درخواست افزودن لایه ارسال شد." : result);
+            scheduleFrame();
+            return result;
+        } catch (Throwable error) { return "افزودن لایه ناموفق بود: " + error.getMessage(); }
+    }
+
+    public void refreshNativeFrame() { scheduleFrame(); }
+
     public void fitView() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
