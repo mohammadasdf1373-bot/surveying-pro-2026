@@ -382,10 +382,6 @@ public final class NativeCadCanvasView extends SurfaceView
             return true;
         }
         scaleDetector.onTouchEvent(event);
-        if (event.getPointerCount() == 1 && !scaleDetector.isInProgress()
-                && event.getActionMasked() != MotionEvent.ACTION_CANCEL) {
-            updateCoordinateCursor(event.getX(0), event.getY(0));
-        }
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return true;
         int action = event.getActionMasked();
@@ -434,6 +430,8 @@ public final class NativeCadCanvasView extends SurfaceView
                 singlePointerActive = false;
                 report("ورودی ترسیم native ناموفق بود: " + error.getMessage());
             }
+            if (event.getPointerCount() == 1 && !scaleDetector.isInProgress()
+                    && action != MotionEvent.ACTION_CANCEL) updateCoordinateCursor(event.getX(0), event.getY(0));
             return true;
         }
         if (activeNativeMeasureTool >= 0) {
@@ -478,6 +476,8 @@ public final class NativeCadCanvasView extends SurfaceView
                 singlePointerActive = false;
                 report("ورودی اندازه‌گیری native ناموفق بود: " + error.getMessage());
             }
+            if (event.getPointerCount() == 1 && !scaleDetector.isInProgress()
+                    && action != MotionEvent.ACTION_CANCEL) updateCoordinateCursor(event.getX(0), event.getY(0));
             return true;
         }
         try {
@@ -520,6 +520,8 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) {
             report("خطای ورودی بوم uCAD: " + error.getMessage());
         }
+        if (event.getPointerCount() == 1 && !scaleDetector.isInProgress()
+                && action != MotionEvent.ACTION_CANCEL) updateCoordinateCursor(event.getX(0), event.getY(0));
         return true;
     }
 
