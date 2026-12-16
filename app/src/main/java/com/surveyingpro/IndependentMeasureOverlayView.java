@@ -1,0 +1,283 @@
+package com.surveyingpro;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Independent LINE / POLELINE measurement layer.
+ * All stored vertices are drawing-world coordinates; screen pixels are used
+ * only for rendering and are converted through the native camera transform.
+ * This view never calls or mutates the native CAD drawing engine.
+ */
+public final class IndependentMeasureOverlayView extends View {
+    public interface Camera {
+        double[] screenToWorld(float x, float y);
+        float[] worldToScreen(double x, double y);
+        String distanceUnitSuffix();
+    }
+
+    public interface Listener {
+        void onStatus(String message);
+    }
+
+    private static final int MODE_IDLE = 0;
+    private static final int MODE_LINE = 1;
+    private static final int MODE_POLELINE = 2;
+
+    private static final class WorldPoint {
+        final double x, y;
+        WorldPoint(double x, double y) { this.x = x; this.y = y; }
+    }
+
+    private static final class Measurement {
+        final List<WorldPoint> points;
+        final int mode;
+        Measurement(List<WorldPoint> points, int mode) {
+            this.points = new ArrayList<>(points);
+            this.mode = mode;
+        }
+    }
+
+    private final Camera camera;
+    private final Listener listener;
+    private final List<Measurement> completed = new ArrayList<>();
+    private final List<WorldPoint> current = new ArrayList<>();
+    private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pointPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int mode = MODE_IDLE;
+    private WorldPoint preview;
+    private boolean pointerDown;
+
+    public IndependentMeasureOverlayView(Context context, Camera camera, Listener listener) {
+        super(context);
+        this.camera = camera;
+        this.listener = listener;
+        setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        setWillNotDraw(false);
+        setClickable(false);
+        linePaint.setColor(0xFFFFC247);
+        linePaint.setStyle(Paint.Style.STROKE);
+        linePaint.setStrokeWidth(dp(2.2f));
+        linePaint.setStrokeCap(Paint.Cap.ROUND);
+        linePaint.setStrokeJoin(Paint.Join.ROUND);
+        pointPaint.setColor(0xFF35E6C2);
+        pointPaint.setStyle(Paint.Style.FILL);
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setTextSize(dp(12));
+        textPaint.setFakeBoldText(true);
+        textPaint.setShadowLayer(dp(3), 0, dp(1), 0xFF000000);
+        haloPaint.setColor(0xCC102333);
+        haloPaint.setStyle(Paint.Style.FILL);
+    }
+
+    public boolean activateLine() {
+        if (!cameraReady()) return false;
+        current.clear();
+        preview = null;
+        mode = MODE_LINE;
+        invalidate();
+        report("LINE مستقل فعال شد؛ نقطه شروع و سپس نقطه پایان را روی نقشه لمس کن.");
+        return true;
+    }
+
+    public boolean activatePolyline() {
+        if (!cameraReady()) return false;
+        current.clear();
+        preview = null;
+        mode = MODE_POLELINE;
+        invalidate();
+        report("POLELINE مستقل فعال شد؛ رأس‌ها را به‌ترتیب لمس کن و در پایان «پایان» را بزن.");
+        return true;
+    }
+
+    private boolean cameraReady() {
+        if (camera == null) { report("اتصال مختصات نقشه آماده نیست."); return false; }
+        return true;
+    }
+
+    public boolean isActive() { return mode != MODE_IDLE; }
+
+    public void finishCurrent() {
+        if (mode == MODE_IDLE) { report("فرمان LINE/POLELINE فعالی وجود ندارد."); return; }
+        preview = null;
+        if (current.size() < 2) {
+            report("برای نهایی‌کردن اندازه‌گیری حداقل دو نقطه لازم است.");
+            invalidate();
+            return;
+        }
+        completed.add(new Measurement(current, mode));
+        double length = length(current);
+        String unit = camera.distanceUnitSuffix();
+        int finishedMode = mode;
+        current.clear();
+        mode = MODE_IDLE;
+        invalidate();
+        report((finishedMode == MODE_LINE ? "LINE" : "POLELINE") + " نهایی شد؛ طول = "
+                + format(length) + " " + unit + ". این اندازه‌گیری به‌صورت لایه نمایشی است و هنوز داخل DWG ذخیره نمی‌شود.");
+    }
+
+    public void undo() {
+        if (mode == MODE_IDLE || current.isEmpty()) {
+            report("رأس فعالی برای Undo وجود ندارد.");
+            return;
+        }
+        current.remove(current.size() - 1);
+        preview = null;
+        invalidate();
+        report("آخرین رأس حذف شد؛ تعداد رأس‌ها: " + current.size());
+    }
+
+    public void clearAll() {
+        completed.clear();
+        current.clear();
+        preview = null;
+        mode = MODE_IDLE;
+        invalidate();
+        report("اندازه‌گیری‌های مستقل پاک شدند.");
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (mode == MODE_IDLE) return false;
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_CANCEL) {
+            pointerDown = false;
+            preview = null;
+            invalidate();
+            return true;
+        }
+        if (event.getPointerCount() != 1) return true;
+        if (action == MotionEvent.ACTION_DOWN) {
+            pointerDown = true;
+            preview = toWorld(event.getX(), event.getY());
+            invalidate();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (pointerDown) {
+                preview = toWorld(event.getX(), event.getY());
+                invalidate();
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            pointerDown = false;
+            WorldPoint p = toWorld(event.getX(), event.getY());
+            preview = null;
+            if (p != null) {
+                current.add(p);
+                if (mode == MODE_LINE && current.size() == 2) {
+                    completed.add(new Measurement(current, MODE_LINE));
+                    double value = length(current);
+                    current.clear();
+                    mode = MODE_IDLE;
+                    report("LINE کامل شد؛ فاصله = " + format(value) + " " + camera.distanceUnitSuffix() + ".");
+                } else {
+                    report((mode == MODE_LINE ? "LINE" : "POLELINE") + " | رأس ثبت شد: "
+                            + current.size() + " | طول فعلی: " + format(lengthWithPreview()) + " "
+                            + camera.distanceUnitSuffix());
+                }
+            } else {
+                report("تبدیل محل لمس به مختصات نقشه ناموفق بود؛ دوباره تلاش کن.");
+            }
+            invalidate();
+            return true;
+        }
+        return true;
+    }
+
+    private WorldPoint toWorld(float x, float y) {
+        try {
+            double[] p = camera.screenToWorld(x, y);
+            if (p == null || p.length < 2 || !Double.isFinite(p[0]) || !Double.isFinite(p[1])) return null;
+            return new WorldPoint(p[0], p[1]);
+        } catch (Throwable ignored) { return null; }
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        for (Measurement m : completed) drawMeasurement(canvas, m.points, null, m.mode);
+        if (!current.isEmpty() || preview != null) drawMeasurement(canvas, current, preview, mode);
+    }
+
+    private void drawMeasurement(Canvas canvas, List<WorldPoint> points, WorldPoint dynamic, int drawMode) {
+        Path path = new Path();
+        boolean started = false;
+        List<float[]> screen = new ArrayList<>();
+        for (WorldPoint p : points) {
+            float[] s = project(p);
+            if (s == null) continue;
+            screen.add(s);
+            if (!started) { path.moveTo(s[0], s[1]); started = true; }
+            else path.lineTo(s[0], s[1]);
+        }
+        float[] dynamicScreen = dynamic == null ? null : project(dynamic);
+        if (dynamicScreen != null) {
+            if (!started) path.moveTo(dynamicScreen[0], dynamicScreen[1]);
+            else path.lineTo(dynamicScreen[0], dynamicScreen[1]);
+        }
+        if (started || dynamicScreen != null) {
+            canvas.drawPath(path, linePaint);
+            for (float[] s : screen) drawVertex(canvas, s[0], s[1]);
+            if (dynamicScreen != null) drawVertex(canvas, dynamicScreen[0], dynamicScreen[1]);
+        }
+        double total = length(points);
+        if (dynamic != null && !points.isEmpty()) {
+            WorldPoint last = points.get(points.size() - 1);
+            total += distance(last, dynamic);
+        }
+        if (total > 0 && !screen.isEmpty()) {
+            float x = screen.get(screen.size() - 1)[0] + dp(9);
+            float y = screen.get(screen.size() - 1)[1] - dp(12);
+            if (dynamicScreen != null) { x = dynamicScreen[0] + dp(9); y = dynamicScreen[1] - dp(12); }
+            String label = (drawMode == MODE_LINE ? "LINE " : "POLELINE ") + format(total)
+                    + " " + camera.distanceUnitSuffix();
+            float width = textPaint.measureText(label);
+            canvas.drawRoundRect(x - dp(5), y - dp(17), x + width + dp(5), y + dp(4),
+                    dp(5), dp(5), haloPaint);
+            canvas.drawText(label, x, y, textPaint);
+        }
+    }
+
+    private void drawVertex(Canvas canvas, float x, float y) {
+        canvas.drawCircle(x, y, dp(5), pointPaint);
+        canvas.drawCircle(x, y, dp(2), haloPaint);
+    }
+
+    private float[] project(WorldPoint p) {
+        try {
+            float[] s = camera.worldToScreen(p.x, p.y);
+            return s != null && s.length >= 2 && Float.isFinite(s[0]) && Float.isFinite(s[1]) ? s : null;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private double lengthWithPreview() {
+        double v = length(current);
+        if (preview != null && !current.isEmpty()) v += distance(current.get(current.size() - 1), preview);
+        return v;
+    }
+
+    private static double length(List<WorldPoint> points) {
+        double sum = 0;
+        for (int i = 1; i < points.size(); i++) sum += distance(points.get(i - 1), points.get(i));
+        return sum;
+    }
+
+    private static double distance(WorldPoint a, WorldPoint b) {
+        return Math.hypot(b.x - a.x, b.y - a.y);
+    }
+
+    private static String format(double value) { return String.format(Locale.US, "%.3f", value); }
+    private float dp(float value) { return value * getResources().getDisplayMetrics().density; }
+    private void report(String message) { if (listener != null) listener.onStatus(message); }
+}
