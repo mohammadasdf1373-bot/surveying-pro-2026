@@ -139,7 +139,67 @@ public final class NativeCadCanvasView extends SurfaceView
         });
     }
 
+
     public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
+
+    /**
+     * Read-only world/screen conversion shared with the verified coordinate cursor.
+     * The native engine remains untouched; the affine inverse is derived from
+     * nativeVisibleWorld + three nativeWorldToScreen probes.
+     */
+    public double[] screenToWorld(float screenX, float screenY) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try {
+            double[] bounds = engine.nativeVisibleWorld(h);
+            if (bounds == null || bounds.length < 4
+                    || !Double.isFinite(bounds[0]) || !Double.isFinite(bounds[1])
+                    || !Double.isFinite(bounds[2]) || !Double.isFinite(bounds[3])
+                    || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return null;
+            double anchorX = bounds[0] + (bounds[2] - bounds[0]) * 0.5;
+            double anchorY = bounds[1] + (bounds[3] - bounds[1]) * 0.5;
+            double step = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 0.05;
+            if (!Double.isFinite(step) || step <= 0.0) return null;
+            float[] origin = engine.nativeWorldToScreen(h, anchorX, anchorY);
+            float[] eastProbe = engine.nativeWorldToScreen(h, anchorX + step, anchorY);
+            float[] northProbe = engine.nativeWorldToScreen(h, anchorX, anchorY + step);
+            if (!validScreenPoint(origin) || !validScreenPoint(eastProbe) || !validScreenPoint(northProbe)) return null;
+            double a = (eastProbe[0] - origin[0]) / step;
+            double c = (eastProbe[1] - origin[1]) / step;
+            double b = (northProbe[0] - origin[0]) / step;
+            double d = (northProbe[1] - origin[1]) / step;
+            double determinant = a * d - b * c;
+            if (!Double.isFinite(determinant) || Math.abs(determinant) < 1.0e-18) return null;
+            double dx = screenX - origin[0], dy = screenY - origin[1];
+            double east = anchorX + (dx * d - b * dy) / determinant;
+            double north = anchorY + (a * dy - dx * c) / determinant;
+            return Double.isFinite(east) && Double.isFinite(north) ? new double[]{east, north} : null;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    public float[] worldToScreen(double east, double north) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try {
+            float[] point = engine.nativeWorldToScreen(h, east, north);
+            return validScreenPoint(point) ? point : null;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    public String distanceUnitSuffix() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "واحد";
+        try {
+            String crs = engine.nativeCrsName(h);
+            String upper = crs == null ? "" : crs.toUpperCase(java.util.Locale.US);
+            return (upper.contains("UTM") || upper.contains("METER") || upper.contains("METRE")
+                    || upper.contains("EPSG:326") || upper.contains("EPSG:327")) ? "m" : "واحد";
+        } catch (Throwable ignored) { return "واحد"; }
+    }
+
+    private static boolean validScreenPoint(float[] point) {
+        return point != null && point.length >= 2 && Float.isFinite(point[0]) && Float.isFinite(point[1]);
+    }
 
     public boolean beginNativePickMode() {
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
