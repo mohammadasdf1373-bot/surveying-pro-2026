@@ -190,13 +190,18 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public String distanceUnitSuffix() {
         long h = handle;
-        if (h == 0L || !drawingLoaded || released) return "واحد";
+        if (h == 0L || !drawingLoaded || released) return "واحد نقشه";
         try {
+            // UTM zones use metres. For all other/unknown CRSs, avoid falsely
+            // labeling raw drawing coordinates as metres.
+            int epsg = engine.nativeGetCrs(h);
+            if ((epsg >= 32601 && epsg <= 32660) || (epsg >= 32701 && epsg <= 32760)) return "m";
             String crs = engine.nativeCrsName(h);
             String upper = crs == null ? "" : crs.toUpperCase(java.util.Locale.US);
-            return (upper.contains("UTM") || upper.contains("METER") || upper.contains("METRE")
-                    || upper.contains("EPSG:326") || upper.contains("EPSG:327")) ? "m" : "واحد";
-        } catch (Throwable ignored) { return "واحد"; }
+            if (upper.contains("UTM") || upper.contains("METER") || upper.contains("METRE")
+                    || upper.contains("EPSG:326") || upper.contains("EPSG:327")) return "m";
+            return "واحد نقشه";
+        } catch (Throwable ignored) { return "واحد نقشه"; }
     }
 
     private static boolean validScreenPoint(float[] point) {
