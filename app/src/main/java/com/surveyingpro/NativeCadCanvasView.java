@@ -537,6 +537,31 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    public boolean finishNativeMeasurement() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || !nativeMeasureToolActive) {
+            report("اندازه‌گیری فعالی برای ثبت وجود ندارد.");
+            return false;
+        }
+        try {
+            synchronized (nativeDrawLock) {
+                engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            }
+            commitAlignedDimensionIfReady();
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
+            ordinateMode = false;
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.trim().isEmpty()
+                    ? "اندازه‌گیری در نقشه ثبت شد." : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("ثبت اندازه‌گیری native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public void clearNativeMeasurements() {
         ordinateMode = false;
         nativeMeasureToolActive = false;
