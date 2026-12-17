@@ -154,7 +154,7 @@ object KmlKmzImporter {
         val k0 = 0.9996
         val phi = Math.toRadians(lat)
         val lambda = Math.toRadians(lon)
-        val lambda0 = Math.toRadians((zone - 1) * 6 - 180 + 3)
+        val lambda0 = Math.toRadians(((zone - 1) * 6 - 180 + 3).toDouble())
         val eccPrimeSq = eccSq / (1.0 - eccSq)
         val n = a / sqrt(1.0 - eccSq * sin(phi).pow(2))
         val t = tan(phi).pow(2)
