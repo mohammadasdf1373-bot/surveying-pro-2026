@@ -173,6 +173,8 @@ class MainActivity : Activity() {
     private val nativeDrawingNames = linkedMapOf<String, String>()
     private var activeNativeDrawingId: String = ""
     private var pendingPdfPageSize: Pair<Int, Int> = 595 to 842
+    private var pendingPrintRect: android.graphics.RectF? = null
+    private lateinit var printSelectionOverlay: PrintSelectionOverlay
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
 
@@ -583,6 +585,12 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         mapContainer.addView(nativeCadCanvas, FrameLayout.LayoutParams(-1, -1))
+        printSelectionOverlay = PrintSelectionOverlay(this) { selected ->
+            pendingPrintRect = selected
+            printSelectionOverlay.visibility = View.GONE
+            showPrintPaperDialog()
+        }.apply { visibility = View.GONE }
+        mapContainer.addView(printSelectionOverlay, 2, FrameLayout.LayoutParams(-1, -1))
         activeNativeDrawingId = java.util.UUID.randomUUID().toString()
         nativeCanvasesById[activeNativeDrawingId] = nativeCadCanvas
         nativeDrawingNames[activeNativeDrawingId] = "New Drawing"
@@ -1761,6 +1769,14 @@ class MainActivity : Activity() {
             status.text = "برای چاپ، ابتدا یک Drawing را در بوم native باز کن."
             return
         }
+        pendingPrintRect = null
+        printSelectionOverlay.resetSelection()
+        printSelectionOverlay.visibility = View.VISIBLE
+        printSelectionOverlay.bringToFront()
+        status.text = "برای تعیین محدوده چاپ، نیم‌ثانیه روی نقشه نگه دار و سپس کادر را بکش."
+    }
+
+    private fun showPrintPaperDialog() {
         val options = arrayOf("A4 عمودی", "A4 افقی", "A5 عمودی", "A5 افقی")
         AlertDialog.Builder(this)
             .setTitle("اندازه کاغذ و جهت چاپ")
@@ -1778,7 +1794,7 @@ class MainActivity : Activity() {
                 }
                 startActivityForResult(intent, SAVE_NATIVE_PDF)
             }
-            .setNegativeButton("انصراف", null)
+            .setNegativeButton("انصراف") { _, _ -> pendingPrintRect = null }
             .show()
     }
 
@@ -1791,8 +1807,18 @@ class MainActivity : Activity() {
             try {
                 val bytes = canvas.renderNativeImage(4096)
                     ?: throw Exception("موتور native تصویر نقشه را برنگرداند.")
-                val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val fullBitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     ?: throw Exception("تصویر خروجی موتور قابل رمزگشایی نیست.")
+                val selection = pendingPrintRect
+                val bitmap = if (selection != null && printSelectionOverlay.width > 0 && printSelectionOverlay.height > 0) {
+                    val sx = fullBitmap.width.toFloat() / printSelectionOverlay.width.toFloat()
+                    val sy = fullBitmap.height.toFloat() / printSelectionOverlay.height.toFloat()
+                    val left = (selection.left * sx).toInt().coerceIn(0, fullBitmap.width - 1)
+                    val top = (selection.top * sy).toInt().coerceIn(0, fullBitmap.height - 1)
+                    val right = (selection.right * sx).toInt().coerceIn(left + 1, fullBitmap.width)
+                    val bottom = (selection.bottom * sy).toInt().coerceIn(top + 1, fullBitmap.height)
+                    android.graphics.Bitmap.createBitmap(fullBitmap, left, top, right - left, bottom - top)
+                } else fullBitmap
                 document = android.graphics.pdf.PdfDocument()
                 val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(
                     pageSize.first, pageSize.second, 1
@@ -1818,8 +1844,10 @@ class MainActivity : Activity() {
                 document.finishPage(page)
                 contentResolver.openOutputStream(uri)?.use { document.writeTo(it) }
                     ?: throw Exception("محل ذخیره PDF باز نشد.")
-                bitmap.recycle()
-                runOnUiThread { status.text = "PDF نقشهٔ قابل مشاهده با موفقیت ذخیره شد." }
+                if (bitmap !== fullBitmap) bitmap.recycle()
+                fullBitmap.recycle()
+                pendingPrintRect = null
+                runOnUiThread { status.text = "PDF محدوده انتخاب‌شده با موفقیت ذخیره شد." }
             } catch (error: Exception) {
                 runOnUiThread { status.text = "ساخت PDF ناموفق بود: ${error.message ?: "خطای نامشخص"}" }
             } finally {
@@ -3354,6 +3382,92 @@ class MainActivity : Activity() {
             } else {
                 "نقطه ${measuredPoint.id} ثبت شد | مجموع نقاط: ${points.size}"
             }
+        }
+    }
+
+
+    private inner class PrintSelectionOverlay(
+        context: Context,
+        private val onSelected: (android.graphics.RectF) -> Unit
+    ) : View(context) {
+        private val border = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0, 150, 210)
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
+        }
+        private val shade = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x553080a0
+            style = android.graphics.Paint.Style.FILL
+        }
+        private var downX = 0f
+        private var downY = 0f
+        private var startedAt = 0L
+        private var dragging = false
+        private val rect = android.graphics.RectF()
+
+        init {
+            setBackgroundColor(Color.TRANSPARENT)
+            isClickable = true
+            isFocusable = true
+        }
+
+        fun resetSelection() {
+            dragging = false
+            rect.setEmpty()
+            invalidate()
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            if (dragging && !rect.isEmpty) {
+                canvas.drawRect(rect, shade)
+                canvas.drawRect(rect, border)
+            }
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    startedAt = event.eventTime
+                    dragging = false
+                    rect.set(downX, downY, downX, downY)
+                    return true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (!dragging && event.eventTime - startedAt >= 500L) dragging = true
+                    if (dragging) {
+                        rect.set(
+                            minOf(downX, event.x), minOf(downY, event.y),
+                            maxOf(downX, event.x), maxOf(downY, event.y)
+                        )
+                        invalidate()
+                    }
+                    return true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (dragging && rect.width() >= dp(12) && rect.height() >= dp(12)) {
+                        onSelected(android.graphics.RectF(rect))
+                    } else {
+                        visibility = View.GONE
+                        status.text = "انتخاب محدوده چاپ لغو شد؛ برای تلاش دوباره چاپ را بزن."
+                    }
+                    performClick()
+                    return true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    resetSelection()
+                    visibility = View.GONE
+                    return true
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
         }
     }
 
