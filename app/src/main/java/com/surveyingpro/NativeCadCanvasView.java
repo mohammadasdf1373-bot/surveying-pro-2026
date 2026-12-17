@@ -46,6 +46,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean nativePickMode;
     // Aligned is a persistent dimension workflow built on the native distance measurement.
     private volatile boolean alignedDimensionPending;
+    private volatile boolean ordinateMode;
     private long openGeneration;
     private Uri pendingUri;
     private java.io.File pendingFile;
@@ -354,6 +355,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
 
     public boolean activateDrawTool(int tool) {
+        ordinateMode = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
@@ -366,6 +368,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean activateMeasureTool(int tool) {
+        ordinateMode = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
@@ -387,7 +390,8 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
             engine.nativeMeasureTool(h, NativeBridge.MEASURE_POINT);
-            report("Ordinate فعال شد؛ نوک نشانگر را روی نقطهٔ موردنظر قرار بده. نمایش مختصات از موتور native انجام می‌شود.");
+            ordinateMode = true;
+            report("Ordinate فعال شد؛ نوک نشانگر را روی نقطهٔ موردنظر ببر و لمس کن.");
             scheduleFrame();
             return true;
         } catch (Throwable error) {
@@ -685,6 +689,21 @@ public final class NativeCadCanvasView extends SurfaceView
                 case MotionEvent.ACTION_UP:
                     if (singlePointerActive) {
                         sendTouch(PHASE_ENDED, event, 0);
+                        if (ordinateMode) {
+                            try {
+                                String pointInfo = engine.nativeQueryPoint(handle, event.getX(0), event.getY(0));
+                                if (pointInfo != null && !pointInfo.trim().isEmpty()) {
+                                    report("ORDINATE_RESULT:" + pointInfo);
+                                } else {
+                                    String labels = engine.nativeMeasureLabels(handle);
+                                    report(labels == null || labels.trim().isEmpty()
+                                            ? "ORDINATE_RESULT:موتور native برای این محل مختصات برنگرداند."
+                                            : "ORDINATE_RESULT:" + labels);
+                                }
+                            } catch (Throwable error) {
+                                report("ORDINATE_RESULT:خواندن مختصات ناموفق بود: " + error.getMessage());
+                            }
+                        }
                         // The native measurement becomes a persistent Aligned dimension
                         // only after the native engine confirms that a complete measure exists.
                         commitAlignedDimensionIfReady();
