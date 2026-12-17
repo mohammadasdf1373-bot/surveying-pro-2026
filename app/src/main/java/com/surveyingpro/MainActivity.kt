@@ -428,35 +428,44 @@ class MainActivity : Activity() {
             "قطع اتصال" to { disconnectUsb() }
         ))
         category("فایل", Color.rgb(133, 91, 42), listOf(
-            "Copy گروه" to { copyDrawingSelection() },
-            "Move گروه" to { startMoveSelectedGroup() },
-            "Paste" to { startPaste(false) },
-            "Paste to Original Coordinates" to { startPaste(true) },
+            "Copy گروه" to { if (isNativeCanvasActive()) status.text = "کپی گروهی عوارض native هنوز به کلیپ‌بورد وصل نشده؛ چیزی کپی نشد." else copyDrawingSelection() },
+            "Move گروه" to { if (isNativeCanvasActive()) status.text = "انتقال گروهی عوارض native هنوز پیاده‌سازی نشده؛ مختصات تغییر نکرد." else startMoveSelectedGroup() },
+            "Paste" to { if (isNativeCanvasActive()) status.text = "Paste در بوم native هنوز به درج امن عارضه وصل نشده؛ چیزی درج نشد." else startPaste(false) },
+            "Paste to Original Coordinates" to { if (isNativeCanvasActive()) status.text = "Paste مختصات اصلی در بوم native هنوز پیاده‌سازی نشده؛ چیزی درج نشد." else startPaste(true) },
             "نمایش طول قطعات" to {
-                plot.showSegmentLengths = !plot.showSegmentLengths
-                plot.invalidate()
-                status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+                if (isNativeCanvasActive()) status.text = "نمایش طول قطعات فعلاً فقط برای هندسه‌های Surveying Pro فعال است."
+                else {
+                    plot.showSegmentLengths = !plot.showSegmentLengths
+                    plot.invalidate()
+                    status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+                }
             },
-            "باز کردن GSI" to { openGsi() },
+            "باز کردن GSI" to { if (isNativeCanvasActive()) status.text = "ورود GSI به مدل برداشت انجام می‌شود؛ ابتدا به نقشه‌برداری برگرد. فایل انتخاب نشد." else openGsi() },
             "ورود DWG / DXF با uCAD" to { openUcadDwg() },
-            "خروجی DXF" to { requestDxf() },
-            "خروجی CSV" to { requestCsv() },
-            "نقشه جدید" to { newDrawing() },
-            "مدیریت نقشه‌ها" to { showDrawingManager() },
+            "خروجی DXF" to { if (isNativeCanvasActive()) status.text = "خروجی DXF از سند native هنوز متصل نیست؛ برای جلوگیری از فایل ناقص خروجی انجام نشد." else requestDxf() },
+            "خروجی CSV" to { if (isNativeCanvasActive()) status.text = "خروجی CSV فقط نقاط برداشت Surveying Pro را صادر می‌کند، نه عوارض native." else requestCsv() },
+            "نقشه جدید" to { if (isNativeCanvasActive()) status.text = "ایجاد سند جدید در موتور native هنوز پیاده‌سازی نشده؛ نقشه فعلی حفظ شد." else newDrawing() },
+            "مدیریت نقشه‌ها" to { if (isNativeCanvasActive()) status.text = "مدیریت نقشه‌های ذخیره‌شده Surveying Pro جدا از سند باز uCAD است؛ ابتدا به نقشه‌برداری برگرد." else showDrawingManager() },
             "فعال‌سازی GPS گوشی" to { openGpsMap() },
             "غیرفعال‌سازی GPS گوشی" to { stopGpsTracking() }
         ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
-            "ساخت گروه برداشت" to { selectAlignmentGroup() },
+            "ساخت گروه برداشت" to { if (isNativeCanvasActive()) status.text = "گروه برداشت ALIGN فعلاً فقط روی مدل Surveying Pro کار می‌کند، نه عوارض native." else selectAlignmentGroup() },
             "انتخاب گروه با کادر" to {
-                plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+                if (isNativeCanvasActive()) status.text = "انتخاب کادری گروهی native هنوز پیاده‌سازی نشده؛ گروهی انتخاب نشد."
+                else {
+                    plot.mode = PlotView.Mode.SELECT_GROUP
+                    status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+                }
             },
             "تغییر رنگ" to {
-                plot.mode = PlotView.Mode.COLOR_SELECT
-                status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
+                if (isNativeCanvasActive()) status.text = "تغییر رنگ گروهی native هنوز پیاده‌سازی نشده؛ رنگ عوارض تغییر نکرد."
+                else {
+                    plot.mode = PlotView.Mode.COLOR_SELECT
+                    status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
+                }
             },
-            "اجرای ALIGN" to { alignSelectedGroup() },
+            "اجرای ALIGN" to { if (isNativeCanvasActive()) status.text = "ALIGN native هنوز پیاده‌سازی نشده؛ هیچ مختصاتی تغییر نکرد." else alignSelectedGroup() },
             "لغو انتخاب گروه" to {
                 alignmentGroupIndices.clear()
                 alignmentGroupLineIndices.clear()
