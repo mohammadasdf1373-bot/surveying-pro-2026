@@ -1557,6 +1557,52 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             addView(propertiesRow)
         })
+        val advancedRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        advancedRow.addView(Button(this).apply {
+            text = "قفل / بازکردن"
+            setOnClickListener {
+                askLayerName("انتخاب لایه برای تغییر قفل") { name ->
+                    val ok = nativeCadCanvas.applyNativeLayerAction(name, NativeBridge.LAYER_TOGGLE_LOCKED)
+                    status.text = if (ok) "وضعیت قفل لایه «$name» تغییر کرد." else "تغییر قفل لایه انجام نشد."
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        advancedRow.addView(Button(this).apply {
+            text = "Freeze / Thaw"
+            setOnClickListener {
+                askLayerName("انتخاب لایه برای Freeze / Thaw") { name ->
+                    val ok = nativeCadCanvas.applyNativeLayerAction(name, NativeBridge.LAYER_TOGGLE_FROZEN)
+                    status.text = if (ok) "وضعیت Freeze لایه «$name» تغییر کرد." else "تغییر Freeze لایه انجام نشد."
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        advancedRow.addView(Button(this).apply {
+            text = "ضخامت خط"
+            setOnClickListener {
+                askLayerName("انتخاب لایه برای تغییر ضخامت") { name ->
+                    val editor = EditText(this@MainActivity).apply {
+                        hint = "مقدار ضخامت native (0 تا 211)"
+                        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("ضخامت لایه «$name»")
+                        .setView(editor)
+                        .setNegativeButton("انصراف", null)
+                        .setPositiveButton("اعمال") { _, _ ->
+                            val value = editor.text.toString().toIntOrNull()
+                            val ok = value != null && nativeCadCanvas.setNativeLayerLineweight(name, value)
+                            status.text = if (ok) "ضخامت لایه «$name» تغییر کرد." else "مقدار باید بین 0 تا 211 باشد یا موتور تغییر را نپذیرفت."
+                        }.show()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(advancedRow)
+        })
         AlertDialog.Builder(this)
             .setTitle("لایه‌های موتور اصلی uCAD")
             .setView(panel)
