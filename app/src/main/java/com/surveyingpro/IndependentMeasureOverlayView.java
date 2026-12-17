@@ -316,7 +316,8 @@ public final class IndependentMeasureOverlayView extends View {
             if (!started) path.moveTo(dynamicScreen[0], dynamicScreen[1]);
             else path.lineTo(dynamicScreen[0], dynamicScreen[1]);
         }
-        if (drawMode == MODE_AREA && dynamic == null && points.size() >= 3) {
+        int areaPreviewCount = points.size() + (dynamic == null ? 0 : 1);
+        if (drawMode == MODE_AREA && areaPreviewCount >= 3) {
             path.close();
             canvas.drawPath(path, areaFillPaint);
         }
@@ -349,11 +350,15 @@ public final class IndependentMeasureOverlayView extends View {
             total += distance(last, dynamic);
         }
         if (drawMode == MODE_AREA) {
-            if (points.size() >= 3 && !screen.isEmpty()) {
-                float x = screen.get(screen.size() - 1)[0] + dp(12);
-                float y = screen.get(screen.size() - 1)[1] - dp(14);
-                String label = "AREA " + format(area(points)) + " " + camera.distanceUnitSuffix() + "²";
-                if (dynamic != null) label += " | P " + format(total);
+            List<WorldPoint> previewPoints = new ArrayList<>(points);
+            if (dynamic != null) previewPoints.add(dynamic);
+            if (previewPoints.size() >= 3 && !screen.isEmpty()) {
+                float x = dynamicScreen != null ? dynamicScreen[0] + dp(12)
+                        : screen.get(screen.size() - 1)[0] + dp(12);
+                float y = dynamicScreen != null ? dynamicScreen[1] - dp(14)
+                        : screen.get(screen.size() - 1)[1] - dp(14);
+                String label = "AREA " + format(area(previewPoints)) + " " + camera.distanceUnitSuffix() + "²"
+                        + " | P " + format(perimeter(previewPoints));
                 drawLabel(canvas, x, y, label);
             }
         } else if (total > 0 && !screen.isEmpty()) {
