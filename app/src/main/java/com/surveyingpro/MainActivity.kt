@@ -1479,10 +1479,18 @@ class MainActivity : Activity() {
                 }
             }.orEmpty()
             if (fromJson.isNotEmpty()) fromJson.distinct()
-            else raw.split(Regex("[\\r\\n;|]+"))
-                .map { it.trim().trim(',', '\\t') }
-                .filter { it.isNotEmpty() }
-                .distinct()
+            else {
+                val delimiter = when {
+                    raw.contains('\\n') || raw.contains('\\r') -> Regex("[\\r\\n]+")
+                    raw.contains(';') || raw.contains('|') -> Regex("[;|]+")
+                    raw.contains(',') -> Regex(",+")
+                    else -> null
+                }
+                (delimiter?.let { raw.split(it) } ?: listOf(raw))
+                    .map { it.trim().trim(',', '\\t') }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+            }
         }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2402,8 +2410,6 @@ class MainActivity : Activity() {
         val editor = EditText(this).apply {
             hint = "EPSG (4326 یا UTM مثل 32638)"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText("4326")
-            setSelection(text.length)
         }
         AlertDialog.Builder(this)
             .setTitle("سیستم مختصات برای GPS")
