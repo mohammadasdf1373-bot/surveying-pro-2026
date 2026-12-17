@@ -500,7 +500,7 @@ class MainActivity : Activity() {
                 }
             },
             "اندازه‌گیری فاصله" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine()
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false)
                 else status.text = "برای اندازه‌گیری فاصله، ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
             "نمایش کامل نقشه" to {
