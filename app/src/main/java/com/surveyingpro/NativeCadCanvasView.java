@@ -1110,22 +1110,16 @@ public final class NativeCadCanvasView extends SurfaceView
         return true;
     }
     /**
-     * Commits one screen-picked vertex through the native DrawSession.
-     *
-     * uCAD's pointer path is hover -> tap -> commit. The typed-coordinate
-     * path already uses drawCommit after accepting a vertex; keeping the
-     * screen path in the same sequence ensures LINE/POLYLINE taps are not
-     * left as an uncommitted preview point.
+     * Match the proven uCAD screen-input sequence: update hover, then tap.
+     * drawTap consumes the last hover coordinate and advances the active
+     * LINE/POLYLINE command. drawCommit is reserved for typed coordinates;
+     * sending it after a screen tap can commit/advance twice.
      */
     private void commitNativeDrawPoint(long h, float x, float y) {
-        // Refresh the native cursor position on release; drawTap consumes this hover point.
         engine.nativeDraw(h, 0, x, y);
         String tapResult = engine.nativeDraw(h, 9, 0f, 0f);
-        String commitResult = engine.nativeDraw(h, 1, 0f, 0f);
         String prompt = engine.nativeDrawPrompt(h);
-        if (commitResult != null && !commitResult.trim().isEmpty()) {
-            report(commitResult);
-        } else if (tapResult != null && !tapResult.trim().isEmpty()) {
+        if (tapResult != null && !tapResult.trim().isEmpty()) {
             report(tapResult);
         } else if (prompt != null && !prompt.trim().isEmpty()) {
             report(prompt);
