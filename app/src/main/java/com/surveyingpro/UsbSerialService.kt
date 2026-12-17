@@ -102,6 +102,7 @@ class UsbSerialService : Service() {
             val bytes = ByteArray(1024)
             var idleReads = 0
             var noDataReported = false
+            var dataReported = false
             var receivedBytes = 0L
             while (running && !Thread.currentThread().isInterrupted) {
                 try {
@@ -109,9 +110,9 @@ class UsbSerialService : Service() {
                     if (count > 0) {
                         receivedBytes += count
                         idleReads = 0
-                        if (!noDataReported) {
+                        if (!dataReported) {
                             sendState("دادهٔ سریال دریافت شد؛ $receivedBytes بایت تا این لحظه | آمادهٔ پردازش GSI")
-                            noDataReported = true
+                            dataReported = true
                         }
                         val chunk = String(bytes, 0, count, Charsets.ISO_8859_1)
                         sendBroadcast(Intent(ACTION_DATA).setPackage(packageName).putExtra(EXTRA_DATA, chunk))
