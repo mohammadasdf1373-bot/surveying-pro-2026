@@ -719,6 +719,152 @@ class MainActivity : Activity() {
         root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
         root.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(54)))
         
+        // Cruise 1073: visual toolbar inspired by the supplied PDF. (visual-only controls)
+        // Only Open File is wired; every other new control is intentionally inert.
+        root.removeAllViews()
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.rgb(245, 247, 249))
+
+        val brandHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setBackgroundColor(Color.WHITE)
+        }
+        val brandMark = TextView(this).apply {
+            text = "▰"
+            textSize = 31f
+            setTextColor(Color.rgb(0, 145, 95))
+            gravity = Gravity.CENTER
+        }
+        brandHeader.addView(brandMark, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val brandName = TextView(this).apply {
+            text = "SURVEYING PRO"
+            textSize = 21f
+            letterSpacing = 0.08f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Color.rgb(28, 42, 55))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brandHeader.addView(brandName, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(brandHeader, LinearLayout.LayoutParams(-1, dp(66)))
+
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            setBackgroundColor(Color.rgb(232, 236, 239))
+        }
+        fun toolbarItem(symbol: String, caption: String, active: Boolean = false, action: (() -> Unit)? = null): LinearLayout {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(5), dp(2), dp(4))
+                background = GradientDrawable().apply {
+                    setColor(if (active) Color.rgb(0, 117, 153) else Color.WHITE)
+                    cornerRadius = dp(7).toFloat()
+                    setStroke(dp(1), if (active) Color.rgb(0, 117, 153) else Color.rgb(207, 214, 219))
+                }
+                isClickable = action != null
+                isFocusable = action != null
+                if (action != null) setOnClickListener { action() }
+            }
+            val glyph = TextView(this).apply {
+                text = symbol
+                textSize = 23f
+                gravity = Gravity.CENTER
+                setTextColor(if (active) Color.WHITE else Color.rgb(47, 61, 72))
+            }
+            val label = TextView(this).apply {
+                text = caption
+                textSize = 10f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTextColor(if (active) Color.WHITE else Color.rgb(47, 61, 72))
+            }
+            item.addView(glyph, LinearLayout.LayoutParams(-1, dp(29)))
+            item.addView(label, LinearLayout.LayoutParams(-1, dp(18)))
+            return item
+        }
+        toolbar.addView(toolbarItem("▤", "چاپ"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("▣", "توتال استیشن"), LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("↶", "Undo"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("▣", "ذخیره"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(65)))
+
+        val mapTabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            setBackgroundColor(Color.WHITE)
+        }
+        val mapTab = TextView(this).apply {
+            text = "  نقشه ۱  "
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(35, 54, 68))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(246, 248, 249))
+                cornerRadius = dp(4).toFloat()
+                setStroke(dp(1), Color.rgb(194, 204, 211))
+            }
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        mapTabs.addView(mapTab)
+        val addTab = TextView(this).apply {
+            text = "+"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(62, 78, 89))
+            setPadding(dp(10), 0, dp(10), 0)
+        }
+        mapTabs.addView(addTab)
+        root.addView(mapTabs, LinearLayout.LayoutParams(-1, dp(38)))
+
+        plot.visibility = View.GONE
+        nativeCadCanvas.visibility = View.VISIBLE
+        val rightTools = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(37, 48, 65))
+                cornerRadius = dp(5).toFloat()
+            }
+        }
+        fun sideTool(caption: String, symbol: String) {
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(5), dp(4), dp(5))
+                isClickable = false
+                isFocusable = false
+            }
+            tile.addView(TextView(this).apply {
+                text = symbol
+                textSize = 19f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(157, 211, 245))
+            }, LinearLayout.LayoutParams(-1, dp(25)))
+            tile.addView(TextView(this).apply {
+                text = caption
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+            }, LinearLayout.LayoutParams(-1, dp(17)))
+            rightTools.addView(tile, LinearLayout.LayoutParams(dp(78), dp(51)))
+        }
+        sideTool("Line", "／")
+        sideTool("Polyline", "⌁")
+        sideTool("Aligned", "↗")
+        sideTool("Ordinate", "X Y")
+        mapContainer.addView(rightTools, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            rightMargin = dp(5)
+        })
+        root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
+
+
         setContentView(root)
         restoreDrawings()
         restoreAlignmentGroup()
