@@ -405,11 +405,14 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) { }
         val displayName = queryDisplayName(uri) ?: "drawing"
-        pendingTabName = displayName
-        pendingTabFile = snapshotFile()
-        switchingDocument = false
-        status.text = "در حال بازکردن $displayName در موتور native uCAD…"
-        canvas.openDrawing(uri, displayName)
+        preserveActiveDocument {
+            pendingExistingTabId = null
+            pendingTabName = displayName
+            pendingTabFile = snapshotFile()
+            switchingDocument = false
+            status.text = "در حال بازکردن $displayName در موتور native uCAD…"
+            canvas.openDrawing(uri, displayName)
+        }
     }
 
     private fun queryDisplayName(uri: Uri): String? {
