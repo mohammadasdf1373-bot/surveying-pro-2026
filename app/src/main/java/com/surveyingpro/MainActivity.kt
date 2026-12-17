@@ -307,14 +307,22 @@ class MainActivity : Activity() {
                 status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
             },
             "انتخاب نقاط" to {
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.POINTS
-                status.text = "حالت انتخاب نقاط فعال است."
+                if (isNativeCanvasActive()) {
+                    nativeCadCanvas.beginNativePickMode()
+                } else {
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.POINTS
+                    status.text = "حالت انتخاب نقاط فعال است."
+                }
             },
             "حذف نقطه" to {
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.DELETE_POINT
-                status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
+                if (isNativeCanvasActive()) {
+                    status.text = "حذف نقطه از مدل عوارض native هنوز به ابزار ویرایش uCAD متصل نشده است؛ هیچ تغییری اعمال نشد."
+                } else {
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.DELETE_POINT
+                    status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
+                }
             },
             "نمایش همه" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() },
             "Snap روشن/خاموش" to {
@@ -327,7 +335,7 @@ class MainActivity : Activity() {
         category("خطوط", Color.rgb(44, 105, 151), listOf(
             "ترسیم خودکار" to {
                 if (isNativeCanvasActive()) {
-                    status.text = "ترسیم خودکار برداشت هنوز به مدل عوارض native متصل نشده است؛ برای ترسیم مستقیم از ابزار پلی‌لاین uCAD استفاده کن."
+                    nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
                 } else {
                     drawMode = DrawMode.POINTS
                     plot.mode = PlotView.Mode.POINTS
@@ -360,10 +368,14 @@ class MainActivity : Activity() {
             },
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() },
             "پاک‌کردن خطوط" to {
-                lines.clear()
-                activeLine.clear()
-                plot.setData(points, lines, activeLine, designSurface)
-                status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
+                if (isNativeCanvasActive()) {
+                    status.text = "پاک‌کردن گروهی خطوط native هنوز به فرمان حذف uCAD متصل نشده است؛ هندسه‌ای تغییر نکرد."
+                } else {
+                    lines.clear()
+                    activeLine.clear()
+                    plot.setData(points, lines, activeLine, designSurface)
+                    status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
+                }
             }
         ))
         category("اندازه", Color.rgb(83, 117, 151), listOf(
@@ -400,9 +412,13 @@ class MainActivity : Activity() {
             "Paste" to { startPaste(false) },
             "Paste to Original Coordinates" to { startPaste(true) },
             "نمایش طول قطعات" to {
-                plot.showSegmentLengths = !plot.showSegmentLengths
-                plot.invalidate()
-                status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+                if (isNativeCanvasActive()) {
+                    status.text = "نمایش طول قطعات native هنوز به برچسب‌های هندسه uCAD متصل نشده است."
+                } else {
+                    plot.showSegmentLengths = !plot.showSegmentLengths
+                    plot.invalidate()
+                    status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+                }
             },
             "باز کردن GSI" to { openGsi() },
             "ورود DWG / DXF با uCAD" to { openUcadDwg() },
@@ -416,12 +432,18 @@ class MainActivity : Activity() {
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
             "ساخت گروه برداشت" to { selectAlignmentGroup() },
             "انتخاب گروه با کادر" to {
-                plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+                if (isNativeCanvasActive()) nativeCadCanvas.beginNativePickMode()
+                else {
+                    plot.mode = PlotView.Mode.SELECT_GROUP
+                    status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+                }
             },
             "تغییر رنگ" to {
-                plot.mode = PlotView.Mode.COLOR_SELECT
-                status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
+                if (isNativeCanvasActive()) status.text = "انتخاب کادری و تغییر رنگ گروهی native هنوز به فرمان ویرایش uCAD متصل نشده است."
+                else {
+                    plot.mode = PlotView.Mode.COLOR_SELECT
+                    status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
+                }
             },
             "اجرای ALIGN" to { alignSelectedGroup() },
             "لغو انتخاب گروه" to {
