@@ -384,20 +384,11 @@ class MainActivity : Activity() {
             "لغو فرمان" to { independentMeasureOverlay.cancelCurrent() },
             "Undo رأس" to { independentMeasureOverlay.undo() },
             "پاک‌کردن مستقل" to { independentMeasureOverlay.clearAll() },
-            "Dimension موتور" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
-                else {
-                    plot.mode = PlotView.Mode.DIMENSION
-                    status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
-                }
+            "فاصله دو نقطه" to {
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine()
+                else status.text = "برای اندازه‌گیری فاصله، ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
-            "پاک‌کردن ابعاد موتور" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements()
-                else {
-                    plot.clearDimensions()
-                    status.text = "ابعاد ترسیمی پاک شدند."
-                }
-            }
+            "پاک‌کردن اندازه‌های مستقل" to { independentMeasureOverlay.clearAll() }
         ))
         category("لایه‌ها", Color.rgb(82, 104, 126), listOf(
             "مدیریت لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayers() }
@@ -492,7 +483,14 @@ class MainActivity : Activity() {
             "مساحت" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateArea() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "پاک‌کردن اندازه‌ها" to { if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
+            "پایان فرمان" to { independentMeasureOverlay.finishCurrent() },
+            "لغو فرمان" to { independentMeasureOverlay.cancelCurrent() },
+            "Undo رأس" to { independentMeasureOverlay.undo() },
+            "پاک‌کردن اندازه‌ها" to {
+                independentMeasureOverlay.clearAll()
+                if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else plot.clearDimensions()
+                status.text = "اندازه‌گیری‌های مستقل و ابعاد موقت پاک شدند."
+            }
         ))
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else status.text = "برای Undo، یک فایل را در uCAD باز کن." },
