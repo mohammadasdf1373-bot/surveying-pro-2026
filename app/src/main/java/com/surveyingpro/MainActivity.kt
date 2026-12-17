@@ -2520,25 +2520,39 @@ class MainActivity : Activity() {
         gpsLocationListener?.let { try { manager.removeUpdates(it) } catch (_: Exception) {} }
         gpsLocationListener = listener
         try {
-            // Prefer the handset's actual GPS fix. Use network location only when
-            // Android has granted coarse location but not fine/GNSS location.
-            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
-                    latestGpsLocation = it
-                    if (isNativeCanvasActive()) nativeCadCanvas.updateNativeGps(it.latitude, it.longitude, it.accuracy.toDouble())
-                    else plot.updatePhoneGps(it)
-                }
-                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, listener)
-            } else if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
-                    latestGpsLocation = it
-                    if (isNativeCanvasActive()) nativeCadCanvas.updateNativeGps(it.latitude, it.longitude, it.accuracy.toDouble())
-                    else plot.updatePhoneGps(it)
-                }
-                manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 2f, listener)
+            val fineGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarseGranted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val gpsEnabled = manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            val networkEnabled = manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            val provider = when {
+                fineGranted && gpsEnabled -> LocationManager.GPS_PROVIDER
+                (coarseGranted || fineGranted) && networkEnabled -> LocationManager.NETWORK_PROVIDER
+                else -> null
             }
+            if (provider == null) {
+                status.text = if (!fineGranted && !coarseGranted) {
+                    "برای GPS مجوز مکان لازم است."
+                } else {
+                    "موقعیت‌یابی گوشی خاموش است؛ Location را روشن کن."
+                }
+                if (fineGranted || coarseGranted) {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                    catch (_: Exception) { }
+                }
+                return
+            }
+            manager.getLastKnownLocation(provider)?.let {
+                latestGpsLocation = it
+                if (isNativeCanvasActive()) nativeCadCanvas.updateNativeGps(it.latitude, it.longitude, it.accuracy.toDouble())
+                else plot.updatePhoneGps(it)
+            }
+            val gpsProvider = provider == LocationManager.GPS_PROVIDER
+            manager.requestLocationUpdates(provider, if (gpsProvider) 1000L else 2000L,
+                if (gpsProvider) 1f else 2f, listener)
         } catch (_: SecurityException) {
             status.text = "برای ردیابی موقعیت گوشی، مجوز مکان لازم است."
+        } catch (error: IllegalArgumentException) {
+            status.text = "سرویس موقعیت‌یابی انتخاب‌شده در گوشی در دسترس نیست: ${error.message}"
         }
     }
 
