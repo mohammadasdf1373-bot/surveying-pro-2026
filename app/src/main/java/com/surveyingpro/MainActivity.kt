@@ -1507,25 +1507,54 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }
-        layerNames.forEachIndexed { index, name ->
-            layerRows.addView(TextView(this).apply {
-                text = "${index + 1}.   $name"
-                textSize = 13f
-                setTextColor(Color.DKGRAY)
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                background = GradientDrawable().apply {
-                    setColor(if (index % 2 == 0) Color.rgb(246, 249, 252) else Color.WHITE)
-                    cornerRadius = dp(5).toFloat()
-                    setStroke(dp(1), Color.rgb(220, 228, 235))
+        fun layerCategory(name: String): String {
+            val key = name.lowercase(Locale.ROOT)
+            return when {
+                key == "0" || key.contains("defpoints") -> "لایه‌های پایه"
+                listOf("gsi", "survey", "point", "برداشت", "نقطه").any { key.contains(it) } -> "برداشت و نقاط"
+                listOf("line", "poly", "boundary", "خط", "مرز", "محدوده").any { key.contains(it) } -> "خطوط و محدوده‌ها"
+                listOf("dim", "dimension", "اندازه", "بعد").any { key.contains(it) } -> "اندازه‌گذاری"
+                listOf("text", "label", "متن", "برچسب").any { key.contains(it) } -> "متن و برچسب"
+                listOf("hatch", "fill", "هاشور", "سطح").any { key.contains(it) } -> "هاشور و سطوح"
+                else -> "سایر لایه‌ها"
+            }
+        }
+        val categoryOrder = listOf("لایه‌های پایه", "برداشت و نقاط", "خطوط و محدوده‌ها",
+            "اندازه‌گذاری", "متن و برچسب", "هاشور و سطوح", "سایر لایه‌ها")
+        val groupedLayers = layerNames.groupBy { layerCategory(it) }
+        var layerNumber = 0
+        categoryOrder.forEach { categoryName ->
+            val names = groupedLayers[categoryName].orEmpty()
+            if (names.isNotEmpty()) {
+                layerRows.addView(TextView(this).apply {
+                    text = "$categoryName  (${names.size})"
+                    textSize = 12f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(25, 112, 145))
+                    setPadding(dp(7), dp(8), dp(7), dp(4))
+                })
+                names.forEach { name ->
+                    val index = layerNumber++
+                    layerRows.addView(TextView(this).apply {
+                        text = "${index + 1}.   $name"
+                        textSize = 13f
+                        setTextColor(Color.DKGRAY)
+                        setPadding(dp(10), dp(9), dp(10), dp(9))
+                        background = GradientDrawable().apply {
+                            setColor(if (index % 2 == 0) Color.rgb(246, 249, 252) else Color.WHITE)
+                            cornerRadius = dp(5).toFloat()
+                            setStroke(dp(1), Color.rgb(220, 228, 235))
+                        }
+                        isTextSelectable = true
+                        setOnClickListener {
+                            clipboardManagerCopyLayerName(name)
+                            status.text = "نام لایه «$name» کپی شد."
+                        }
+                    }, LinearLayout.LayoutParams(-1, -2).apply {
+                        bottomMargin = dp(3)
+                    })
                 }
-                isTextSelectable = true
-                setOnClickListener {
-                    clipboardManagerCopyLayerName(name)
-                    status.text = "نام لایه «$name» کپی شد."
-                }
-            }, LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(3)
-            })
+            }
         }
         panel.addView(ScrollView(this).apply { addView(layerRows) },
             LinearLayout.LayoutParams(-1, dp(220)))
