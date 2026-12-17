@@ -270,6 +270,70 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
     }
 
+    public boolean hasActiveNativeMeasureTool() { return activeNativeMeasureTool >= 0; }
+
+    public boolean finishNativeMeasure() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeNativeMeasureTool < 0) {
+            report("فرمان اندازه‌گیری native فعالی برای پایان وجود ندارد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            activeNativeMeasureTool = -1;
+            singlePointerActive = false;
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty()
+                    ? (result == null || result.isEmpty() ? "اندازه‌گیری native ثبت شد." : result)
+                    : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("پایان اندازه‌گیری native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean undoNativeMeasure() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeNativeMeasureTool < 0) {
+            report("فرمان اندازه‌گیری native فعالی برای Undo وجود ندارد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeMeasure(h, NativeBridge.MEASURE_UNDO, 0f, 0f);
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty()
+                    ? (result == null || result.isEmpty() ? "آخرین مرحله اندازه‌گیری native برگشت." : result)
+                    : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("Undo اندازه‌گیری native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean cancelNativeMeasure() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeNativeMeasureTool < 0) {
+            report("فرمان اندازه‌گیری native فعالی برای لغو وجود ندارد.");
+            return false;
+        }
+        try {
+            // END_HOVER ends the live preview without clearing completed measurements.
+            engine.nativeMeasure(h, NativeBridge.MEASURE_END_HOVER, 0f, 0f);
+            activeNativeMeasureTool = -1;
+            singlePointerActive = false;
+            report("پیش‌نمایش فرمان اندازه‌گیری متوقف شد؛ اندازه‌های ثبت‌شده حفظ شدند.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("لغو پیش‌نمایش اندازه‌گیری native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public void clearNativeMeasurements() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
