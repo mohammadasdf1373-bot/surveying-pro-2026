@@ -48,6 +48,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile int activeNativeDrawTool = -1;
     private volatile boolean nativeMeasureToolActive;
     private volatile int activeNativeMeasureTool = -1;
+    private final Object nativeDrawLock = new Object();
     // Aligned is a persistent dimension workflow built on the native distance measurement.
     private volatile boolean alignedDimensionPending;
     private volatile boolean ordinateMode;
@@ -859,99 +860,118 @@ public final class NativeCadCanvasView extends SurfaceView
         int action = event.getActionMasked();
         int index = event.getActionIndex();
 
-        // Drawing tools use the native DrawSession event API. nativeTouch is only
-        // the camera/gesture path; it does not place line or polyline vertices.
+        // Drawing tools use native DrawSession events; nativeTouch is only the camera gesture path.
         if (nativeDrawToolActive) {
             try {
                 synchronized (nativeDrawLock) {
-                    when (action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            singlePointerActive = true
-                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0))
-                        }
-                        MotionEvent.ACTION_MOVE -> if (singlePointerActive && event.pointerCount == 1) {
-                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0))
-                        }
-                        MotionEvent.ACTION_UP -> {
-                            if (singlePointerActive) {
-                                engine.nativeDraw(h, 0, event.getX(0), event.getY(0))
-                                val result = engine.nativeDraw(h, 9, event.getX(0), event.getY(0))
-                                val prompt = engine.nativeDrawPrompt(h)
-                                if (!result.isNullOrBlank()) report(result)
-                                else if (!prompt.isNullOrBlank()) report(prompt)
+                    switch (action) {
+                        case MotionEvent.ACTION_DOWN:
+                            singlePointerActive = true;
+                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                            break;
+                        case MotionEvent.ACTION_MOVE:
+                            if (singlePointerActive && event.getPointerCount() == 1) {
+                                engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
                             }
-                            singlePointerActive = false
-                        }
-                        MotionEvent.ACTION_CANCEL -> singlePointerActive = false
-                        MotionEvent.ACTION_POINTER_DOWN -> {
-                            singlePointerActive = false
-                            report("برای ترسیم، یک انگشت را روی نقشه نگه دار؛ برای پایان از فرمان «پایان خط» استفاده کن.")
-                        }
+                            break;
+                        case MotionEvent.ACTION_UP:
+                            if (singlePointerActive) {
+                                engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                                String drawResult = engine.nativeDraw(h, 9, event.getX(0), event.getY(0));
+                                String drawPrompt = engine.nativeDrawPrompt(h);
+                                if (drawResult != null && !drawResult.trim().isEmpty()) report(drawResult);
+                                else if (drawPrompt != null && !drawPrompt.trim().isEmpty()) report(drawPrompt);
+                            }
+                            singlePointerActive = false;
+                            break;
+                        case MotionEvent.ACTION_CANCEL:
+                            singlePointerActive = false;
+                            break;
+                        case MotionEvent.ACTION_POINTER_DOWN:
+                            singlePointerActive = false;
+                            report("برای ترسیم، یک انگشت را روی نقشه نگه دار؛ برای پایان از فرمان «پایان خط» استفاده کن.");
+                            break;
+                        default:
+                            break;
                     }
                 }
-                scheduleFrame()
-            } catch (error: Throwable) {
-                report("ورودی ترسیم native ناموفق بود: ${error.javaClass.simpleName} — ${error.message}")
+                scheduleFrame();
+            } catch (Throwable error) {
+                report("ورودی ترسیم native ناموفق بود: " + error.getClass().getSimpleName()
+                        + " — " + error.getMessage());
             }
-            return true
+            return true;
         }
 
-        // MeasureSession has its own event API too: hover=0 and tap=5.
+        // MeasureSession has its own event API: hover=0 and tap=5.
         if (nativeMeasureToolActive) {
             try {
                 synchronized (nativeDrawLock) {
-                    when (action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            singlePointerActive = true
-                            engine.nativeMeasure(h, 0, event.getX(0), event.getY(0))
-                        }
-                        MotionEvent.ACTION_MOVE -> if (singlePointerActive && event.pointerCount == 1) {
-                            val qx = event.getX(0)
-                            val qy = event.getY(0)
-                            engine.nativeMeasure(h, 0, qx, qy)
-                            if (ordinateMode && (Float.isNaN(lastOrdinateQueryX) ||
-                                Math.hypot(qx - lastOrdinateQueryX, qy - lastOrdinateQueryY) >= 3.0)) {
-                                lastOrdinateQueryX = qx
-                                lastOrdinateQueryY = qy
-                                val live = engine.nativeQueryPoint(h, qx, qy)
-                                if (!live.isNullOrBlank()) report("ORDINATE_LIVE:" + live)
-                            }
-                        }
-                        MotionEvent.ACTION_UP -> {
-                            if (singlePointerActive) {
-                                engine.nativeMeasure(h, 0, event.getX(0), event.getY(0))
-                                val result = engine.nativeMeasure(h, 5, event.getX(0), event.getY(0))
-                                val labels = engine.nativeMeasureLabels(h)
-                                if (ordinateMode) {
-                                    lastOrdinateQueryX = Float.NaN
-                                    lastOrdinateQueryY = Float.NaN
-                                    val pointInfo = engine.nativeQueryPoint(h, event.getX(0), event.getY(0))
-                                    report(if (!pointInfo.isNullOrBlank()) "ORDINATE_RESULT:" + pointInfo
-                                        else "ORDINATE_RESULT:" + (labels ?: result ?: "مختصات این محل برگردانده نشد."))
-                                } else {
-                                    report(if (!result.isNullOrBlank()) result
-                                        else labels ?: "اندازه‌گیری native انجام شد.")
+                    switch (action) {
+                        case MotionEvent.ACTION_DOWN:
+                            singlePointerActive = true;
+                            engine.nativeMeasure(h, 0, event.getX(0), event.getY(0));
+                            break;
+                        case MotionEvent.ACTION_MOVE:
+                            if (singlePointerActive && event.getPointerCount() == 1) {
+                                float qx = event.getX(0);
+                                float qy = event.getY(0);
+                                engine.nativeMeasure(h, 0, qx, qy);
+                                if (ordinateMode && (Float.isNaN(lastOrdinateQueryX)
+                                        || Math.hypot(qx - lastOrdinateQueryX, qy - lastOrdinateQueryY) >= 3.0)) {
+                                    lastOrdinateQueryX = qx;
+                                    lastOrdinateQueryY = qy;
+                                    String live = engine.nativeQueryPoint(h, qx, qy);
+                                    if (live != null && !live.trim().isEmpty()) report("ORDINATE_LIVE:" + live);
                                 }
-                                commitAlignedDimensionIfReady()
                             }
-                            singlePointerActive = false
-                        }
-                        MotionEvent.ACTION_CANCEL -> {
-                            singlePointerActive = false
-                            lastOrdinateQueryX = Float.NaN
-                            lastOrdinateQueryY = Float.NaN
-                        }
-                        MotionEvent.ACTION_POINTER_DOWN -> {
-                            singlePointerActive = false
-                            report("برای اندازه‌گیری، هر بار یک نقطه را با یک انگشت انتخاب کن.")
-                        }
+                            break;
+                        case MotionEvent.ACTION_UP:
+                            if (singlePointerActive) {
+                                engine.nativeMeasure(h, 0, event.getX(0), event.getY(0));
+                                String measureResult = engine.nativeMeasure(h, 5, event.getX(0), event.getY(0));
+                                String measureLabels = engine.nativeMeasureLabels(h);
+                                if (ordinateMode) {
+                                    lastOrdinateQueryX = Float.NaN;
+                                    lastOrdinateQueryY = Float.NaN;
+                                    String pointInfo = engine.nativeQueryPoint(h, event.getX(0), event.getY(0));
+                                    if (pointInfo != null && !pointInfo.trim().isEmpty()) {
+                                        report("ORDINATE_RESULT:" + pointInfo);
+                                    } else if (measureLabels != null && !measureLabels.trim().isEmpty()) {
+                                        report("ORDINATE_RESULT:" + measureLabels);
+                                    } else {
+                                        report("ORDINATE_RESULT:" + (measureResult == null
+                                                ? "مختصات این محل برگردانده نشد." : measureResult));
+                                    }
+                                } else if (measureResult != null && !measureResult.trim().isEmpty()) {
+                                    report(measureResult);
+                                } else {
+                                    report(measureLabels == null || measureLabels.trim().isEmpty()
+                                            ? "اندازه‌گیری native انجام شد." : measureLabels);
+                                }
+                                commitAlignedDimensionIfReady();
+                            }
+                            singlePointerActive = false;
+                            break;
+                        case MotionEvent.ACTION_CANCEL:
+                            singlePointerActive = false;
+                            lastOrdinateQueryX = Float.NaN;
+                            lastOrdinateQueryY = Float.NaN;
+                            break;
+                        case MotionEvent.ACTION_POINTER_DOWN:
+                            singlePointerActive = false;
+                            report("برای اندازه‌گیری، هر بار یک نقطه را با یک انگشت انتخاب کن.");
+                            break;
+                        default:
+                            break;
                     }
                 }
-                scheduleFrame()
-            } catch (error: Throwable) {
-                report("ورودی اندازه‌گیری native ناموفق بود: ${error.javaClass.simpleName} — ${error.message}")
+                scheduleFrame();
+            } catch (Throwable error) {
+                report("ورودی اندازه‌گیری native ناموفق بود: " + error.getClass().getSimpleName()
+                        + " — " + error.getMessage());
             }
-            return true
+            return true;
         }
 
         scaleDetector.onTouchEvent(event);
