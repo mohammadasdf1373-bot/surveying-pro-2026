@@ -301,7 +301,8 @@ public final class NativeCadCanvasView extends SurfaceView
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return false;
         try {
-            boolean accepted = engine.nativeSetLocation(h, latitude, longitude, accuracyMeters);
+            // The specification requires a fixed 40 cm visual marker; real GPS accuracy remains in the status text and is not used by drawing operations.
+            boolean accepted = engine.nativeSetLocation(h, latitude, longitude, 0.4);
             if (accepted) scheduleFrame();
             return accepted;
         } catch (Throwable error) {
