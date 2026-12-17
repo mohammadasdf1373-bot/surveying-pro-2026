@@ -506,7 +506,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean setNativeLayerColor(String name, int aci) {
         long h = handle;
-        if (h == 0L || !drawingLoaded || released || aci !in 1..255) return false;
+        if (h == 0L || !drawingLoaded || released || (aci < 1 || aci > 255)) return false;
         try {
             boolean ok = engine.nativeSetLayerColor(h, name, aci);
             if (ok) scheduleFrame();
