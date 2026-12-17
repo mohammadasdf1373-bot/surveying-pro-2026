@@ -399,10 +399,10 @@ class MainActivity : Activity() {
                 if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateArea()
                 else status.text = "برای AREA مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
             },
-            "پایان" to { independentMeasureOverlay.finishCurrent() },
-            "لغو فرمان" to { independentMeasureOverlay.cancelCurrent() },
-            "Undo رأس" to { independentMeasureOverlay.undo() },
-            "پاک‌کردن مستقل" to { independentMeasureOverlay.clearAll() },
+            "پایان" to { finishMeasurementCommand() },
+            "لغو فرمان" to { cancelMeasurementCommand() },
+            "Undo رأس" to { undoMeasurementCommand() },
+            "پاک‌کردن مستقل" to { clearMeasurementResults() },
             "فاصله دو نقطه" to {
                 if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine()
                 else status.text = "برای اندازه‌گیری فاصله، ابتدا نقشه را در بوم اصلی uCAD باز کن."
@@ -517,14 +517,10 @@ class MainActivity : Activity() {
             "مساحت" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateArea() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "پایان فرمان" to { independentMeasureOverlay.finishCurrent() },
-            "لغو فرمان" to { independentMeasureOverlay.cancelCurrent() },
-            "Undo رأس" to { independentMeasureOverlay.undo() },
-            "پاک‌کردن اندازه‌ها" to {
-                independentMeasureOverlay.clearAll()
-                if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else plot.clearDimensions()
-                status.text = "اندازه‌گیری‌های مستقل و ابعاد موقت پاک شدند."
-            }
+            "پایان فرمان" to { finishMeasurementCommand() },
+            "لغو فرمان" to { cancelMeasurementCommand() },
+            "Undo رأس" to { undoMeasurementCommand() },
+            "پاک‌کردن اندازه‌ها" to { clearMeasurementResults() }
         ))
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else status.text = "برای Undo، یک فایل را در uCAD باز کن." },
@@ -1130,6 +1126,37 @@ class MainActivity : Activity() {
 
     private fun isNativeCanvasActive(): Boolean =
         ::nativeCadCanvas.isInitialized && nativeCadCanvas.visibility == View.VISIBLE && nativeCadCanvas.isDrawingLoaded()
+
+    private fun finishMeasurementCommand() {
+        when {
+            ::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive() -> independentMeasureOverlay.finishCurrent()
+            isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.finishNativeMeasure()
+            else -> status.text = "فرمان اندازه‌گیری فعالی برای پایان وجود ندارد."
+        }
+    }
+
+    private fun cancelMeasurementCommand() {
+        when {
+            ::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive() -> independentMeasureOverlay.cancelCurrent()
+            isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.cancelNativeMeasure()
+            else -> status.text = "فرمان اندازه‌گیری فعالی برای لغو وجود ندارد."
+        }
+    }
+
+    private fun undoMeasurementCommand() {
+        when {
+            ::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive() -> independentMeasureOverlay.undo()
+            isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.undoNativeMeasure()
+            else -> status.text = "مرحله‌ای برای Undo در اندازه‌گیری فعال وجود ندارد."
+        }
+    }
+
+    private fun clearMeasurementResults() {
+        if (::independentMeasureOverlay.isInitialized) independentMeasureOverlay.clearAll()
+        if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements()
+        else if (::plot.isInitialized) plot.clearDimensions()
+        status.text = "اندازه‌گیری‌های مستقل و نتایج موقت پاک شدند."
+    }
 
     private fun showNativeLayerManager() {
         val raw = nativeCadCanvas.getNativeLayers()
