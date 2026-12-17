@@ -2255,6 +2255,44 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun promptKmlImportCrs(uri: Uri, displayName: String) {
+        val editor = EditText(this).apply {
+            hint = "EPSG (مثلاً 4326 یا 32638)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("4326")
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("سیستم مختصات مقصد")
+            .setMessage("فایل KML/KMZ مختصات جغرافیایی WGS84 دارد. چون نقشهٔ فعلی CRS مشخصی ندارد، EPSG نقشهٔ مقصد را تعیین کن. برای نقشهٔ جغرافیایی 4326 را نگه دار؛ برای UTM کد EPSG زون صحیح را وارد کن.")
+            .setView(editor)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("تأیید و ورود") { _, _ ->
+                val epsg = editor.text.toString().trim().toIntOrNull()
+                if (epsg == null || !nativeCadCanvas.setNativeCrsEpsg(epsg)) {
+                    status.text = "EPSG واردشده معتبر نیست یا موتور uCAD آن را نپذیرفت."
+                } else importKmlKmzIntoNative(uri, displayName, epsg)
+            }
+            .show()
+    }
+
+    private fun importKmlKmzIntoNative(uri: Uri, displayName: String, targetEpsg: Int) {
+        status.text = "در حال خواندن $displayName و تبدیل مختصات به EPSG:$targetEpsg…"
+        thread(name = "native-kml-kmz-import") {
+            try {
+                val imported = KmlKmzImporter.read(contentResolver, uri, targetEpsg)
+                val message = nativeCadCanvas.importSurveyGeoJson(imported.geoJson, "KML Import")
+                runOnUiThread {
+                    status.text = "ورود ${imported.featureCount} عارضه از $displayName به نقشه انجام شد. $message"
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    status.text = "ورود KML/KMZ ناموفق بود: ${error.message ?: error.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+
     private var latestGpsLocation: Location? = null
     private var gpsLocationListener: LocationListener? = null
     private var gpsTrackingEnabled: Boolean = false
@@ -2475,6 +2513,17 @@ class MainActivity : Activity() {
                         return
                     }
                     importDelimitedTextNative(uri, name)
+                }
+                "kml", "kmz" -> {
+                    showNativeCadCanvas()
+                    if (!nativeCadCanvas.isDrawingLoaded() &&
+                        !nativeCadCanvas.createNativeDrawing("KML Import")) {
+                        status.text = "برای ورود KML/KMZ نقشه native خالی ساخته نشد."
+                        return
+                    }
+                    val drawingEpsg = nativeCadCanvas.getNativeCrsEpsg()
+                    if (drawingEpsg == 0) promptKmlImportCrs(uri, name)
+                    else importKmlKmzIntoNative(uri, name, drawingEpsg)
                 }
                 else -> {
                     showNativeCadCanvas()
