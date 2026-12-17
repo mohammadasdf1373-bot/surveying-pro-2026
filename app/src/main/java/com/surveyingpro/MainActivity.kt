@@ -773,6 +773,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(210, 222, 231))
         }, LinearLayout.LayoutParams(-1, dp(21)))
+        layerProperties.isClickable = true
+        layerProperties.isFocusable = true
+        layerProperties.setOnClickListener {
+            if (isNativeCanvasActive()) showNativeLayerManager()
+            else status.text = "برای مدیریت لایه‌ها ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+        }
         brandHeader.addView(layerProperties, LinearLayout.LayoutParams(dp(126), dp(48)))
         root.addView(brandHeader, LinearLayout.LayoutParams(-1, dp(66)))
 
