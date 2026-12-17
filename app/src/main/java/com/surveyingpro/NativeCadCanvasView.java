@@ -94,6 +94,7 @@ public final class NativeCadCanvasView extends SurfaceView
         }
         openGeneration++;
         pendingUri = uri;
+        pendingFile = null;
         pendingFileName = fileName == null ? "drawing.dwg" : fileName;
         drawingLoaded = false;
         report("فایل انتخاب شد؛ در انتظار آماده‌شدن سطح native uCAD…");
