@@ -394,26 +394,21 @@ class MainActivity : Activity() {
         ))
         category("اندازه", Color.rgb(83, 117, 151), listOf(
             "LINE" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false)
-                else status.text = "ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+                if (isNativeCanvasActive()) independentMeasureOverlay.activateLine()
+                else status.text = "ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
             "POLELINE" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, true)
-                else status.text = "ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+                if (isNativeCanvasActive()) independentMeasureOverlay.activatePolyline()
+                else status.text = "ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
             "AREA" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA, false)
-                else status.text = "ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+                if (isNativeCanvasActive()) independentMeasureOverlay.activateArea()
+                else status.text = "ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
             "پایان" to { finishMeasurementCommand() },
             "لغو فرمان" to { cancelMeasurementCommand() },
             "Undo رأس" to { undoMeasurementCommand() },
-            "پاک‌کردن مستقل" to { clearMeasurementResults() },
-            "فاصله دو نقطه" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false)
-                else status.text = "برای اندازه‌گیری فاصله، ابتدا نقشه را در بوم اصلی uCAD باز کن."
-            },
-            "پاک‌کردن اندازه‌های مستقل" to { independentMeasureOverlay.clearAll() }
+            "پاک‌کردن نتایج" to { clearMeasurementResults() }
         ))
         category("لایه‌ها", Color.rgb(82, 104, 126), listOf(
             "مدیریت لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayers() }
@@ -596,17 +591,9 @@ class MainActivity : Activity() {
             chooseGroupColor()
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
-        // Route active independent measurement gestures explicitly before the native
-        // SurfaceView can consume them. When no independent command is active,
-        // normal dispatch is preserved so uCAD keeps its pan/zoom/draw input.
-        mapContainer = object : FrameLayout(this) {
-            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                if (::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive()) {
-                    return independentMeasureOverlay.dispatchTouchEvent(event)
-                }
-                return super.dispatchTouchEvent(event)
-            }
-        }
+        // The uCAD SurfaceView remains the sole touch target. Active measurement
+        // gestures are forwarded from its native input path to the visual controller.
+        mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         nativeCadCanvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
             override fun onStatus(message: String) {
@@ -620,6 +607,10 @@ class MainActivity : Activity() {
                     coordinateXValue.text = String.format(Locale.US, "%.3f", east)
                     coordinateYValue.text = String.format(Locale.US, "%.3f", north)
                 }
+            }
+            override fun onMeasureTouch(event: MotionEvent): Boolean {
+                return ::independentMeasureOverlay.isInitialized
+                    && independentMeasureOverlay.handleCanvasTouch(event)
             }
         }).apply {
             visibility = View.GONE
@@ -1172,31 +1163,33 @@ class MainActivity : Activity() {
     }
 
     private fun finishMeasurementCommand() {
-        when {
-            isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.finishNativeMeasure()
-            else -> status.text = "فرمان اندازه‌گیری فعالی برای پایان وجود ندارد."
+        if (isNativeCanvasActive() && independentMeasureOverlay.isActive()) {
+            independentMeasureOverlay.finishCurrent()
+        } else {
+            status.text = "فرمان LINE/POLELINE/AREA فعالی برای پایان وجود ندارد."
         }
     }
 
     private fun cancelMeasurementCommand() {
-        when {
-            isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.cancelNativeMeasure()
-            else -> status.text = "فرمان اندازه‌گیری فعالی برای لغو وجود ندارد."
+        if (isNativeCanvasActive() && independentMeasureOverlay.isActive()) {
+            independentMeasureOverlay.cancelCurrent()
+        } else {
+            status.text = "فرمان اندازه‌گیری فعالی برای لغو وجود ندارد."
         }
     }
 
     private fun undoMeasurementCommand() {
-        when {
-            isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.undoNativeMeasure()
-            else -> status.text = "مرحله‌ای برای Undo در اندازه‌گیری فعال وجود ندارد."
+        if (isNativeCanvasActive() && independentMeasureOverlay.isActive()) {
+            independentMeasureOverlay.undo()
+        } else {
+            status.text = "رأسی برای Undo در فرمان فعال وجود ندارد."
         }
     }
 
     private fun clearMeasurementResults() {
-        if (::independentMeasureOverlay.isInitialized) independentMeasureOverlay.clearAll()
-        if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements()
+        if (isNativeCanvasActive()) independentMeasureOverlay.clearAll()
         else if (::plot.isInitialized) plot.clearDimensions()
-        status.text = "اندازه‌گیری‌های مستقل و نتایج موقت پاک شدند."
+        status.text = "نتایج اندازه‌گیری پاک شدند."
     }
 
     private fun showNativeLayerManager() {
