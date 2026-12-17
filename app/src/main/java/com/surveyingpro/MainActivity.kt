@@ -814,10 +814,11 @@ class MainActivity : Activity() {
             return item
         }
         toolbar.addView(toolbarItem("▤", "چاپ"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        totalStationToolbarItem = toolbarItem("📷", "توتال استیشن", action = {
+        val totalStationItem = toolbarItem("📷", "توتال استیشن", action = {
             if (totalStationConnected) disconnectUsb() else connectUsb()
         })
-        toolbar.addView(totalStationToolbarItem, LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        totalStationToolbarItem = totalStationItem
+        toolbar.addView(totalStationItem, LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
         updateTotalStationIndicator(false)
         toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("↶", "Undo"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
