@@ -44,6 +44,8 @@ public final class NativeCadCanvasView extends SurfaceView
     private boolean frameScheduled;
     private boolean singlePointerActive;
     private volatile boolean nativePickMode;
+    // Aligned is a persistent dimension workflow built on the native distance measurement.
+    private volatile boolean alignedDimensionPending;
     private long openGeneration;
     private Uri pendingUri;
     private String pendingFileName;
@@ -202,7 +204,46 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
     }
 
-    /** Convert the latest native measurement into a persistent aligned dimension. */
+    /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
+    public boolean activateAlignedDimensionTool() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("ابتدا یک نقشه را در بوم uCAD باز کن.");
+            return false;
+        }
+        try {
+            // Clear any previous measurement so it cannot be converted accidentally.
+            engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
+            engine.nativeMeasureTool(h, NativeBridge.MEASURE_DISTANCE);
+            alignedDimensionPending = true;
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty()
+                    ? "Aligned فعال شد؛ دو نقطهٔ ابتدا و انتهای اندازه را انتخاب کن."
+                    : "Aligned فعال شد؛ " + labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            alignedDimensionPending = false;
+            report("فعال‌سازی Aligned ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    private void commitAlignedDimensionIfReady() {
+        if (!alignedDimensionPending || !isDrawingLoaded()) return;
+        try {
+            if (engine.nativeMeasureToDimension(handle)) {
+                alignedDimensionPending = false;
+                report("اندازه‌گذاری Aligned ثبت شد.");
+                scheduleFrame();
+            }
+        } catch (Throwable error) {
+            alignedDimensionPending = false;
+            report("ثبت اندازه‌گذاری Aligned ناموفق بود: " + error.getMessage());
+        }
+    }
+
+    /** Convert an already completed native measurement into a persistent aligned dimension. */
     public boolean convertLastMeasurementToAlignedDimension() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
@@ -373,7 +414,12 @@ public final class NativeCadCanvasView extends SurfaceView
                     }
                     break;
                 case MotionEvent.ACTION_UP:
-                    if (singlePointerActive) sendTouch(PHASE_ENDED, event, 0);
+                    if (singlePointerActive) {
+                        sendTouch(PHASE_ENDED, event, 0);
+                        // The native measurement becomes a persistent Aligned dimension
+                        // only after the native engine confirms that a complete measure exists.
+                        commitAlignedDimensionIfReady();
+                    }
                     singlePointerActive = false;
                     break;
                 case MotionEvent.ACTION_CANCEL:
