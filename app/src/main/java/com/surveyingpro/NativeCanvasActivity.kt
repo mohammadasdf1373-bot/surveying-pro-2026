@@ -33,6 +33,7 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
     private lateinit var status: TextView
     private lateinit var tabsStrip: LinearLayout
     private lateinit var layerButton: Button
+    private lateinit var newDrawingButton: Button
     private val drawings = mutableListOf<DrawingTab>()
     private var activeTabId: String? = null
     private var pendingTabName: String? = null
@@ -71,8 +72,12 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             letterSpacing = 0.04f
         }
         header.addView(title, LinearLayout.LayoutParams(0, dp(46), 1f))
-        val newButton = actionButton("＋ DRAWING", Color.rgb(0, 112, 132)) { createDrawingTab() }
-        header.addView(newButton, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(5) })
+        newDrawingButton = actionButton("NEW DRAWING", Color.rgb(0, 112, 132)) { createDrawingTab() }.apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+        }
+        header.addView(newDrawingButton, LinearLayout.LayoutParams(dp(104), dp(42)).apply { marginEnd = dp(5) })
         layerButton = actionButton("LAYERS", Color.rgb(48, 82, 112)) { showLayerProperties() }
         header.addView(layerButton, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(5) })
         val openButton = actionButton("OPEN FILE", Color.rgb(0, 130, 166)) { chooseDrawingFile() }
@@ -181,12 +186,16 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
     private fun refreshTabs() {
         if (!::tabsStrip.isInitialized) return
         tabsStrip.removeAllViews()
+        val selectedDrawing = drawings.firstOrNull { it.id == activeTabId }
+        newDrawingButton.text = selectedDrawing?.name ?: "NEW DRAWING"
+        newDrawingButton.contentDescription = selectedDrawing?.name ?: "NEW DRAWING"
         drawings.forEach { tab ->
             val selected = tab.id == activeTabId
             val chip = TextView(this).apply {
                 text = (if (selected) "● " else "") + tab.name
                 textSize = 12f
                 maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(if (selected) Color.WHITE else Color.rgb(178, 202, 218))
                 gravity = Gravity.CENTER
                 setPadding(dp(13), 0, dp(13), 0)
