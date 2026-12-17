@@ -1118,6 +1118,8 @@ public final class NativeCadCanvasView extends SurfaceView
      * left as an uncommitted preview point.
      */
     private void commitNativeDrawPoint(long h, float x, float y) {
+        // Refresh the native cursor position on release; drawTap consumes this hover point.
+        engine.nativeDraw(h, 0, x, y);
         String tapResult = engine.nativeDraw(h, 9, 0f, 0f);
         String commitResult = engine.nativeDraw(h, 1, 0f, 0f);
         String prompt = engine.nativeDrawPrompt(h);
