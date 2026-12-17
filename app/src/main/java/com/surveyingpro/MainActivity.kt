@@ -131,6 +131,8 @@ class MainActivity : Activity() {
     private var totalStationPulse: android.animation.ObjectAnimator? = null
 
     private val points = mutableListOf<SurveyPoint>()
+    private val generatedSurveyIdCounter = java.util.concurrent.atomic.AtomicInteger(1)
+    private var nativeAutoLineEnabled = false
     private val drawings = mutableListOf<DrawingDocument>()
     private var activeDrawingId: String = ""
     private var loadingDrawing = false
@@ -351,7 +353,7 @@ class MainActivity : Activity() {
         category("خطوط", Color.rgb(44, 105, 151), listOf(
             "ترسیم خودکار" to {
                 if (isNativeCanvasActive()) {
-                    autoLineEnabled = true
+                    nativeAutoLineEnabled = true
                     nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
                 } else {
                     drawMode = DrawMode.POINTS
@@ -362,7 +364,7 @@ class MainActivity : Activity() {
             },
             "ترسیم پلی‌لاین" to {
                 if (isNativeCanvasActive()) {
-                    autoLineEnabled = false
+                    nativeAutoLineEnabled = false
                     nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
                 } else {
                     autoLineEnabled = false
@@ -375,11 +377,13 @@ class MainActivity : Activity() {
             },
             "قطع ترسیم خودکار" to {
                 autoLineEnabled = false
+                nativeAutoLineEnabled = false
                 if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw()
                 else status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
             "پایان خط" to {
                 autoLineEnabled = false
+                nativeAutoLineEnabled = false
                 if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw()
                 else finishLine()
             },
@@ -3808,6 +3812,9 @@ class MainActivity : Activity() {
         processRecord(record)
     }
 
+    private fun nextGeneratedSurveyId(): String =
+        "TS${System.currentTimeMillis()}-${generatedSurveyIdCounter.getAndIncrement()}"
+
     private fun parseSurveyPoint(record: String): SurveyPoint? {
         parseDelimitedPoint(record)?.let { return it }
         return parseLeicaGsiPoint(record)
@@ -3823,8 +3830,9 @@ class MainActivity : Activity() {
             else -> return null
         }
         if (fields.size < 3) return null
-        val id = fields[0].trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
-        if (id.isBlank() || id.equals("id", true) || id.equals("point", true) || id.equals("pointid", true)) return null
+        val rawId = fields[0].trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
+        if (rawId.isBlank() || rawId.equals("id", true) || rawId.equals("point", true) || rawId.equals("pointid", true)) return null
+        val id = if (rawId == "0") nextGeneratedSurveyId() else rawId
         fun number(value: String): String? {
             val v = value.trim()
             return if (v.toDoubleOrNull()?.isFinite() == true) v else null
@@ -3861,8 +3869,9 @@ class MainActivity : Activity() {
             .find(recordText)?.groupValues?.get(1)
         val serialId = Regex("""(?:^|\s)0*([A-Za-z][A-Za-z0-9_.-]*)\+[^\s]*11\*""")
             .find(recordText)?.groupValues?.get(1)
-        val idRaw = words[11] ?: classicId ?: serialId ?: return null
-        val id = idRaw.trim().trimStart('0').ifBlank { "0" }
+        val idRaw = words[11] ?: classicId ?: serialId
+        val id = idRaw?.trim()?.trimStart('0')?.ifBlank { nextGeneratedSurveyId() }
+            ?: nextGeneratedSurveyId()
 
         val eRaw = words[81]?.toDoubleOrNull() ?: return null
         val nRaw = words[82]?.toDoubleOrNull() ?: return null
@@ -3958,7 +3967,7 @@ class MainActivity : Activity() {
         // Append only: never clear previously surveyed points.
         points.add(measuredPoint)
         val nativeCanvasForSurvey = if (isNativeCanvasActive()) nativeCadCanvas else null
-        val connectToNativePolyline = nativeCanvasForSurvey != null && autoLineEnabled
+        val connectToNativePolyline = nativeCanvasForSurvey != null && nativeAutoLineEnabled
         // Keep the legacy in-memory line only when the legacy renderer is active.
         if (autoLineEnabled && nativeCanvasForSurvey == null) {
             val vertex = Vertex(measuredPoint.east(), measuredPoint.north(), measuredPoint.elev())
