@@ -1493,7 +1493,7 @@ class MainActivity : Activity() {
             if (fromJson.isNotEmpty()) fromJson.distinct()
             else {
                 val delimiter = when {
-                    raw.contains('\n') || raw.contains('\r') -> Regex("[\\r\\n]+")
+                    raw.contains('\n') || raw.contains('\r') || raw.contains('\t') -> Regex("[\\r\\n\\t]+")
                     raw.contains(';') || raw.contains('|') -> Regex("[;|]+")
                     raw.contains(',') -> Regex(",+")
                     else -> null
