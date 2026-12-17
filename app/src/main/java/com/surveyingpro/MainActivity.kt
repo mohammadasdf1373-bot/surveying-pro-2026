@@ -1505,6 +1505,39 @@ class MainActivity : Activity() {
                 }
             }
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        propertiesRow.addView(Button(this).apply {
+            text = "تغییر نام"
+            setOnClickListener {
+                askLayerName("انتخاب لایه برای تغییر نام") { oldName ->
+                    val editor = EditText(this@MainActivity).apply {
+                        setSingleLine(true)
+                        setText(oldName)
+                        setSelection(text.length)
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("نام جدید لایه")
+                        .setView(editor)
+                        .setNegativeButton("انصراف", null)
+                        .setPositiveButton("ذخیره") { _, _ ->
+                            val newName = editor.text.toString().trim()
+                            if (newName.isNotEmpty()) status.text = nativeCadCanvas.renameNativeLayer(oldName, newName)
+                        }.show()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        propertiesRow.addView(Button(this).apply {
+            text = "حذف"
+            setOnClickListener {
+                askLayerName("انتخاب لایه برای حذف") { name ->
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("حذف لایه")
+                        .setMessage("لایه «$name» حذف شود؟")
+                        .setNegativeButton("انصراف", null)
+                        .setPositiveButton("حذف") { _, _ -> status.text = nativeCadCanvas.deleteNativeLayer(name) }
+                        .show()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
         panel.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(propertiesRow)
