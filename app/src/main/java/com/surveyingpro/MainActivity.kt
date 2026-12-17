@@ -719,7 +719,7 @@ class MainActivity : Activity() {
         root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
         root.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(54)))
         
-        // Cruise 1073: visual toolbar inspired by the supplied PDF.
+        // Cruise 1073: visual toolbar inspired by the supplied PDF. (visual-only controls)
         // Only Open File is wired; every other new control is intentionally inert.
         root.removeAllViews()
         root.orientation = LinearLayout.VERTICAL
