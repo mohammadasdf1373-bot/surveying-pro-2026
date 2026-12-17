@@ -436,8 +436,8 @@ class MainActivity : Activity() {
             "ورود DWG / DXF با uCAD" to { openUcadDwg() },
             "خروجی DXF" to { requestDxf() },
             "خروجی CSV" to { requestCsv() },
-            "نقشه جدید" to { newDrawing() },
-            "مدیریت نقشه‌ها" to { showDrawingManager() },
+            "نقشه جدید" to { if (isNativeCanvasActive()) createNativeDrawingTab("New Drawing") else newDrawing() },
+            "مدیریت نقشه‌ها" to { if (isNativeCanvasActive()) showNativeDrawingManager() else showDrawingManager() },
             "فعال‌سازی GPS گوشی" to { openGpsMap() },
             "غیرفعال‌سازی GPS گوشی" to { stopGpsTracking() }
         ))
@@ -832,7 +832,7 @@ class MainActivity : Activity() {
             return item
         }
         toolbar.addView(toolbarItem("▤", "چاپ", action = { printNativeDrawing() }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        val totalStationItem = toolbarItem("📷", "توتال استیشن", action = {
+        val totalStationItem = toolbarItem("TS", "توتال استیشن", action = {
             if (totalStationConnected) disconnectUsb() else connectUsb()
         })
         totalStationToolbarItem = totalStationItem
@@ -1576,6 +1576,48 @@ class MainActivity : Activity() {
         status.text = "Drawing مستقل «$name» ساخته شد."
     }
 
+
+    private fun showNativeDrawingManager() {
+        val ids = nativeCanvasesById.keys.toList()
+        if (ids.isEmpty()) {
+            createNativeDrawingTab("New Drawing")
+            return
+        }
+        val labels = ids.map { id ->
+            val marker = if (id == activeNativeDrawingId) "  ✓ فعال" else ""
+            "${nativeDrawingNames[id] ?: "New Drawing"}$marker"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Drawingهای native")
+            .setItems(labels) { _, which -> activateNativeDrawingTab(ids[which]) }
+            .setPositiveButton("Drawing جدید") { _, _ -> createNativeDrawingTab("New Drawing") }
+            .setNeutralButton("تغییر نام") { _, _ -> renameNativeDrawingTab(activeNativeDrawingId) }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
+    private fun renameNativeDrawingTab(id: String) {
+        if (!nativeCanvasesById.containsKey(id)) return
+        val editor = EditText(this).apply {
+            setSingleLine(true)
+            setText(nativeDrawingNames[id] ?: "New Drawing")
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("نام Drawing")
+            .setView(editor)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ذخیره") { _, _ ->
+                val name = editor.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    nativeDrawingNames[id] = name
+                    renderNativeDrawingTabs()
+                    status.text = "نام Drawing به «$name» تغییر کرد."
+                }
+            }
+            .show()
+    }
+
     private fun closeNativeDrawingTab(id: String) {
         val canvas = nativeCanvasesById[id] ?: return
         val closeNow = {
@@ -1889,6 +1931,25 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        if (requestCode == SAVE_NATIVE_DWG || requestCode == SAVE_NATIVE_DXF) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            val displayName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }?.takeIf { !it.isNullOrBlank() } ?: if (requestCode == SAVE_NATIVE_DWG) "drawing.dwg" else "drawing.dxf"
+            nativeCadCanvas.saveNativeDrawing(uri, displayName, requestCode == SAVE_NATIVE_DWG) { success, message ->
+                status.text = message
+                if (success) Toast.makeText(this, "ذخیره انجام شد", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        if (requestCode == SAVE_NATIVE_PDF) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            writeNativePdf(uri)
+            return
+        }
+
         // DWG/DXF now opens directly in the native uCAD canvas hosted in the main map container.
         if (requestCode == PICK_UCAD_DWG) {
             if (resultCode != RESULT_OK) return
@@ -1900,6 +1961,8 @@ class MainActivity : Activity() {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }?.takeIf { !it.isNullOrBlank() } ?: (uri.lastPathSegment?.substringAfterLast('/') ?: "drawing.dwg")
             val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            nativeDrawingNames[activeNativeDrawingId] = name
+            renderNativeDrawingTabs()
             when (extension) {
                 "gsi" -> {
                     showNativeCadCanvas()
@@ -3207,18 +3270,20 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         saveActiveDrawing()
-        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.onHostPause()
+        nativeCanvasesById.values.forEach { it.onHostPause() }
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
-        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.onHostResume()
+        nativeCanvasesById.values.forEach { it.onHostResume() }
     }
 
     override fun onDestroy() {
         saveActiveDrawing()
-        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.releaseEngine()
+        nativeCanvasesById.values.toList().forEach { it.releaseEngine() }
+        nativeCanvasesById.clear()
+        nativeDrawingNames.clear()
         if (usbReceiverRegistered) {
             try { unregisterReceiver(usbDataReceiver) } catch (_: Exception) {}
             usbReceiverRegistered = false
