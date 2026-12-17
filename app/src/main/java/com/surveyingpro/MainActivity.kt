@@ -1435,6 +1435,11 @@ class MainActivity : Activity() {
     private fun isNativeCanvasActive(): Boolean =
         ::nativeCadCanvas.isInitialized && nativeCadCanvas.visibility == View.VISIBLE && nativeCadCanvas.isDrawingLoaded()
 
+    private fun clipboardManagerCopyLayerName(name: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Layer", name))
+    }
+
     private fun showNativeLayerManager() {
         val raw = nativeCadCanvas.getNativeLayers()
         if (raw.isNullOrBlank()) {
@@ -1453,18 +1458,63 @@ class MainActivity : Activity() {
                     if (name.isNotEmpty()) onApply(name)
                 }.show()
         }
+        val layerNames = run {
+            val array = runCatching { JSONArray(raw) }.getOrNull()
+                ?: runCatching {
+                    val objectValue = JSONObject(raw)
+                    objectValue.optJSONArray("layers") ?: objectValue.optJSONArray("items")
+                }.getOrNull()
+            val fromJson = array?.let { values ->
+                (0 until values.length()).mapNotNull { index ->
+                    val item = values.opt(index)
+                    val name = if (item is JSONObject)
+                        item.optString("name", item.optString("layer", item.optString("id")))
+                    else item?.toString().orEmpty()
+                    name.trim().takeIf { it.isNotEmpty() && it != "null" }
+                }
+            }.orEmpty()
+            if (fromJson.isNotEmpty()) fromJson.distinct()
+            else raw.split(Regex("[\\r\\n;|]+"))
+                .map { it.trim().trim(',', '\\t') }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(4))
         }
-        val body = TextView(this).apply {
-            text = raw
-            textSize = 12f
-            setTextColor(Color.DKGRAY)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            setTextIsSelectable(true)
+        panel.addView(TextView(this).apply {
+            text = "لایه‌های نقشه  |  تعداد: ${layerNames.size}"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(30, 75, 105))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        })
+        val layerRows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
-        panel.addView(ScrollView(this).apply { addView(body) },
+        layerNames.forEachIndexed { index, name ->
+            layerRows.addView(TextView(this).apply {
+                text = "${index + 1}.   $name"
+                textSize = 13f
+                setTextColor(Color.DKGRAY)
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                background = GradientDrawable().apply {
+                    setColor(if (index % 2 == 0) Color.rgb(246, 249, 252) else Color.WHITE)
+                    cornerRadius = dp(5).toFloat()
+                    setStroke(dp(1), Color.rgb(220, 228, 235))
+                }
+                isTextSelectable = true
+                setOnClickListener {
+                    clipboardManagerCopyLayerName(name)
+                    status.text = "نام لایه «$name» کپی شد."
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(3)
+            })
+        }
+        panel.addView(ScrollView(this).apply { addView(layerRows) },
             LinearLayout.LayoutParams(-1, dp(220)))
         val visibilityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
