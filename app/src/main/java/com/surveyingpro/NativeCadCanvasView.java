@@ -499,6 +499,25 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("پاک‌کردن اندازه‌گیری‌ها ناموفق بود: " + error.getMessage()); }
     }
 
+    /** Adds a survey coordinate as a typed vertex to the active native line/polyline tool. */
+    public String appendNativeSurveyVertex(double easting, double northing) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || !nativeDrawToolActive) {
+            return "ابزار پلی‌لاین native برای اتصال برداشت فعال نیست.";
+        }
+        try {
+            String typed = engine.nativeDrawTyped(h, easting, northing);
+            String committed = engine.nativeDraw(h, 1, 0f, 0f);
+            scheduleFrame();
+            if (committed != null && !committed.trim().isEmpty()) return committed;
+            if (typed != null && !typed.trim().isEmpty()) return typed;
+            String prompt = engine.nativeDrawPrompt(h);
+            return prompt == null ? "" : prompt;
+        } catch (Throwable error) {
+            return "اتصال نقطه برداشت به پلی‌لاین native ناموفق بود: " + error.getMessage();
+        }
+    }
+
     public boolean finishNativeDraw() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
