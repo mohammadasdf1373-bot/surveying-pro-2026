@@ -327,6 +327,8 @@ public final class NativeCadCanvasView extends SurfaceView
             drawingLoaded = true;
             alignedDimensionPending = false;
             nativePickMode = false;
+            nativeDrawToolActive = false;
+            ordinateMode = false;
             report(result == null || result.trim().isEmpty()
                     ? "نقشه جدید در بوم اصلی uCAD ساخته شد."
                     : result);
