@@ -596,7 +596,17 @@ class MainActivity : Activity() {
             chooseGroupColor()
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
-        mapContainer = FrameLayout(this)
+        // Route active independent measurement gestures explicitly before the native
+        // SurfaceView can consume them. When no independent command is active,
+        // normal dispatch is preserved so uCAD keeps its pan/zoom/draw input.
+        mapContainer = object : FrameLayout(this) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive()) {
+                    return independentMeasureOverlay.dispatchTouchEvent(event)
+                }
+                return super.dispatchTouchEvent(event)
+            }
+        }
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         nativeCadCanvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
             override fun onStatus(message: String) {
@@ -1235,7 +1245,12 @@ class MainActivity : Activity() {
         if (!::nativeCadCanvas.isInitialized) return
         plot.visibility = View.GONE
         nativeCadCanvas.visibility = View.VISIBLE
-        status.text = "بوم اصلی uCAD فعال شد؛ در حال آماده‌سازی فایل…"
+        if (::independentMeasureOverlay.isInitialized) {
+            independentMeasureOverlay.visibility = View.VISIBLE
+            mapContainer.bringChildToFront(independentMeasureOverlay)
+            independentMeasureOverlay.invalidate()
+        }
+        status.text = "بوم اصلی uCAD فعال شد؛ ورودی ابزارهای مستقل و موتور نقشه آماده است."
     }
 
     private fun showSurveyMap() {
