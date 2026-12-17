@@ -1328,7 +1328,7 @@ class MainActivity : Activity() {
                     .map { line ->
                         else if (line.contains('\t')) line.split('\t').map { it.trim() }
                         else if (line.contains(";")) line.split(";").map { it.trim() }
-                        else if (line.contains("\\t")) line.split("\\t").map { it.trim() }
+                        else if (line.contains('\t')) line.split('\t').map { it.trim() }
                         else line.split(Regex("\\s+")).map { it.trim() }
                     }.filter { it.size >= 3 }.toList()
                 if (rows.isEmpty()) throw Exception("هیچ ردیف معتبر با حداقل سه ستون پیدا نشد.")
