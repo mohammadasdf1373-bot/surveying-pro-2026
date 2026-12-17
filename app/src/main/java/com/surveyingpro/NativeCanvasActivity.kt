@@ -287,8 +287,17 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             }
             row.addView(visible)
             val label = TextView(this).apply {
-                text = layer.name + if (layer.current) "  (Current)" else ""
-                textSize = 13f
+                text = buildString {
+                    append(layer.name)
+                    if (layer.current) append("  (Current)")
+                    val details = mutableListOf<String>()
+                    if (layer.frozen) details.add("Frozen")
+                    if (layer.locked) details.add("Locked")
+                    if (layer.colorIndex >= 0) details.add("ACI ${layer.colorIndex}")
+                    if (layer.id.isNotBlank()) details.add("#${layer.id}")
+                    if (details.isNotEmpty()) append("\n").append(details.joinToString(" · "))
+                }
+                textSize = 12f
                 setTextColor(Color.WHITE)
                 setPadding(dp(6), 0, dp(4), 0)
                 setOnClickListener {
@@ -300,7 +309,7 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
                     true
                 }
             }
-            row.addView(label, LinearLayout.LayoutParams(0, dp(42), 1f))
+            row.addView(label, LinearLayout.LayoutParams(0, dp(46), 1f))
             val edit = TextView(this).apply {
                 text = "⋮"
                 textSize = 23f
@@ -321,44 +330,92 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             .show()
     }
 
-    private data class LayerRow(val name: String, val visible: Boolean, val current: Boolean)
+    private data class LayerRow(
+        val name: String,
+        val visible: Boolean,
+        val current: Boolean,
+        val frozen: Boolean = false,
+        val locked: Boolean = false,
+        val id: String = "",
+        val colorIndex: Int = -1
+    )
 
+    /**
+     * The pinned uCAD serializeLayers() format is:
+     * name US flags US layerId US ACI RS (US=0x1f, RS=0x1e).
+     * JSON/newline fallbacks are retained for alternate engine builds.
+     */
     private fun parseLayers(raw: String): List<LayerRow> {
         val result = mutableListOf<LayerRow>()
-        try {
-            val root = raw.trim()
-            val array = when {
-                root.startsWith("[") -> JSONArray(root)
-                root.startsWith("{") -> {
-                    val obj = JSONObject(root)
-                    when {
-                        obj.optJSONArray("layers") != null -> obj.optJSONArray("layers")
-                        obj.optJSONArray("items") != null -> obj.optJSONArray("items")
-                        else -> null
+        val text = raw.trim()
+        if (text.isEmpty()) return emptyList()
+
+        if (text.any { it == '\u001e' } || text.any { it == '\u001f' }) {
+            text.split('\u001e').forEach { record ->
+                if (record.isBlank()) return@forEach
+                val fields = record.split('\u001f')
+                val name = fields.getOrNull(0)?.trim().orEmpty()
+                if (name.isEmpty()) return@forEach
+                val flags = fields.getOrNull(1).orEmpty()
+                result.add(
+                    LayerRow(
+                        name = name,
+                        visible = flags.contains('o'),
+                        current = flags.contains('c'),
+                        frozen = flags.contains('f'),
+                        locked = flags.contains('l'),
+                        id = fields.getOrNull(2)?.trim().orEmpty(),
+                        colorIndex = fields.getOrNull(3)?.trim()?.toIntOrNull() ?: -1
+                    )
+                )
+            }
+        }
+
+        if (result.isEmpty()) {
+            try {
+                val array = when {
+                    text.startsWith("[") -> JSONArray(text)
+                    text.startsWith("{") -> {
+                        val obj = JSONObject(text)
+                        obj.optJSONArray("layers") ?: obj.optJSONArray("items")
+                    }
+                    else -> null
+                }
+                if (array != null) {
+                    for (i in 0 until array.length()) {
+                        val item = array.opt(i)
+                        if (item is JSONObject) {
+                            val name = item.optString("name", item.optString("layer", item.optString("Name", "")))
+                            if (name.isNotBlank()) result.add(
+                                LayerRow(
+                                    name = name,
+                                    visible = item.optBoolean("visible", item.optBoolean("on", item.optBoolean("isOn", true))),
+                                    current = item.optBoolean("current", item.optBoolean("isCurrent", false)),
+                                    frozen = item.optBoolean("frozen", false),
+                                    locked = item.optBoolean("locked", false),
+                                    id = item.optString("id", ""),
+                                    colorIndex = item.optInt("color", item.optInt("aci", -1))
+                                )
+                            )
+                        } else if (item is String && item.isNotBlank()) {
+                            result.add(LayerRow(item, true, false))
+                        }
                     }
                 }
-                else -> null
-            }
-            if (array != null) {
-                for (i in 0 until array.length()) {
-                    val item = array.opt(i)
-                    if (item is JSONObject) {
-                        val name = item.optString("name", item.optString("layer", item.optString("Name", "")))
-                        if (name.isNotBlank()) {
-                            val visible = item.optBoolean("visible", item.optBoolean("on", item.optBoolean("isOn", true)))
-                            val current = item.optBoolean("current", item.optBoolean("isCurrent", false))
-                            result.add(LayerRow(name, visible, current))
-                        }
-                    } else if (item is String && item.isNotBlank()) result.add(LayerRow(item, true, false))
-                }
-            }
-        } catch (_: Exception) { }
-        if (result.isEmpty() && !raw.trim().startsWith("{") && !raw.trim().startsWith("[")) {
-            raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach {
+            } catch (_: Exception) { }
+        }
+
+        if (result.isEmpty() && !text.startsWith("{") && !text.startsWith("[")) {
+            text.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach {
                 result.add(LayerRow(it, true, false))
             }
         }
-        return result.distinctBy { it.name }
+
+        return result.distinctBy { it.name }.sortedWith(
+            compareByDescending<LayerRow> { it.current }
+                .thenBy { if (it.name.equals("0", ignoreCase = true)) 0 else 1 }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        )
     }
 
     private fun showLayerActions(name: String) {
