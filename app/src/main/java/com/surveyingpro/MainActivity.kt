@@ -1593,6 +1593,7 @@ class MainActivity : Activity() {
                 val file = java.io.File(nativeTabDirectory(), "$id.dwg")
                 canvas.saveNativeSnapshot(file, object : NativeCadCanvasView.NativeSaveCallback {
                     override fun onComplete(success: Boolean, message: String) {
+                        canvas.onHostPause()
                         if (!success && id == activeNativeDrawingId && ::status.isInitialized) {
                             status.text = message
                         }
@@ -1600,8 +1601,6 @@ class MainActivity : Activity() {
                 })
             } else canvas.onHostPause()
         }
-        // The active view also receives the pause lifecycle after its queued snapshot.
-        nativeCanvasesById.values.filter { !it.isDrawingLoaded() }.forEach { it.onHostPause() }
     }
 
     private fun restoreNativeDrawingTabs() {
