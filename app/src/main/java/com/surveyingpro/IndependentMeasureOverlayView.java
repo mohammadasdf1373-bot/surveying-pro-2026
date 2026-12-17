@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Independent LINE / POLELINE measurement layer.
+ * uCAD-integrated LINE / POLELINE / AREA measurement controller.
  * All stored vertices are drawing-world coordinates; screen pixels are used
  * only for rendering and are converted through the native camera transform.
  * This view never calls or mutates the native CAD drawing engine.
@@ -97,7 +97,7 @@ public final class IndependentMeasureOverlayView extends View {
         preview = null;
         mode = MODE_LINE;
         invalidate();
-        report("LINE مستقل فعال شد؛ نقطه شروع و سپس نقطه پایان را روی نقشه لمس کن.");
+        report("LINE در بوم uCAD فعال شد؛ نقطه شروع و سپس نقطه پایان را روی نقشه لمس کن.");
         return true;
     }
 
@@ -108,7 +108,7 @@ public final class IndependentMeasureOverlayView extends View {
         preview = null;
         mode = MODE_POLELINE;
         invalidate();
-        report("POLELINE مستقل فعال شد؛ رأس‌ها را به‌ترتیب لمس کن و در پایان «پایان» را بزن.");
+        report("POLELINE در بوم uCAD فعال شد؛ رأس‌ها را به‌ترتیب لمس کن و در پایان «پایان» را بزن.");
         return true;
     }
 
@@ -119,7 +119,7 @@ public final class IndependentMeasureOverlayView extends View {
         preview = null;
         mode = MODE_AREA;
         invalidate();
-        report("AREA مستقل فعال شد؛ مرز محدوده را به‌ترتیب لمس کن. حداقل سه رأس؛ سپس «پایان».");
+        report("AREA در بوم uCAD فعال شد؛ مرز محدوده را به‌ترتیب لمس کن. حداقل سه رأس؛ سپس «پایان».");
         return true;
     }
 
@@ -129,6 +129,17 @@ public final class IndependentMeasureOverlayView extends View {
     }
 
     public boolean isActive() { return mode != MODE_IDLE; }
+
+    /**
+     * The overlay is visual only in the view hierarchy. It deliberately declines
+     * direct hit-testing so the native uCAD SurfaceView receives every map gesture.
+     * NativeCadCanvasView forwards active measurement events back through this method.
+     */
+    @Override public boolean dispatchTouchEvent(MotionEvent event) { return false; }
+
+    public boolean handleCanvasTouch(MotionEvent event) {
+        return isActive() && onTouchEvent(event);
+    }
 
     public void finishCurrent() {
         if (mode == MODE_IDLE) { report("فرمان LINE/POLELINE فعالی وجود ندارد."); return; }
