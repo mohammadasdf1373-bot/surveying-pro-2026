@@ -376,6 +376,10 @@ class MainActivity : Activity() {
                 if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activatePolyline()
                 else status.text = "برای POLELINE مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
             },
+            "AREA مستقل" to {
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateArea()
+                else status.text = "برای AREA مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+            },
             "پایان" to { independentMeasureOverlay.finishCurrent() },
             "لغو فرمان" to { independentMeasureOverlay.cancelCurrent() },
             "Undo رأس" to { independentMeasureOverlay.undo() },
@@ -462,11 +466,8 @@ class MainActivity : Activity() {
                 }
             },
             "اندازه‌گیری فاصله" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
-                else {
-                    plot.mode = PlotView.Mode.DIMENSION
-                    status.text = "دو نقطه را روی نقشه انتخاب کن."
-                }
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine()
+                else status.text = "برای اندازه‌گیری فاصله، ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
             "نمایش کامل نقشه" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic()
@@ -487,8 +488,8 @@ class MainActivity : Activity() {
             "قلم آزاد" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_PEN) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD اندازه", Color.rgb(70, 103, 150), listOf(
-            "فاصله" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "مساحت" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "فاصله" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "مساحت" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateArea() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "پاک‌کردن اندازه‌ها" to { if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
