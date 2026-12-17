@@ -44,6 +44,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private boolean frameScheduled;
     private boolean singlePointerActive;
     private volatile boolean nativePickMode;
+    private volatile boolean nativeDrawToolActive;
     // Aligned is a persistent dimension workflow built on the native distance measurement.
     private volatile boolean alignedDimensionPending;
     private volatile boolean ordinateMode;
@@ -367,6 +368,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean beginNativePickMode() {
         ordinateMode = false;
+        nativeDrawToolActive = false;
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         nativePickMode = true;
         report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
@@ -376,6 +378,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean activateDrawTool(int tool) {
         ordinateMode = false;
+        nativeDrawToolActive = true;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
@@ -389,6 +392,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean activateMeasureTool(int tool) {
         ordinateMode = false;
+        nativeDrawToolActive = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
@@ -402,6 +406,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Starts the native point-coordinate measurement mode used by Ordinate. */
     public boolean activateOrdinateTool() {
+        nativeDrawToolActive = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
@@ -423,6 +428,7 @@ public final class NativeCadCanvasView extends SurfaceView
     /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
     public boolean activateAlignedDimensionTool() {
         ordinateMode = false;
+        nativeDrawToolActive = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
@@ -493,13 +499,55 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("پاک‌کردن اندازه‌گیری‌ها ناموفق بود: " + error.getMessage()); }
     }
 
+    public boolean finishNativeDraw() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("برای پایان ترسیم، ابتدا نقشه‌ای در uCAD باز کن.");
+            return false;
+        }
+        try {
+            String result = engine.nativeDraw(h, 3, 0f, 0f);
+            nativeDrawToolActive = false;
+            String prompt = engine.nativeDrawPrompt(h);
+            report(result != null && !result.trim().isEmpty() ? result :
+                    (prompt == null || prompt.trim().isEmpty() ? "ترسیم در موتور uCAD پایان یافت." : prompt));
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("پایان ترسیم native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean cancelNativeDraw() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            engine.nativeDraw(h, 5, 0f, 0f);
+            nativeDrawToolActive = false;
+            report("ترسیم جاری لغو شد؛ نقشهٔ ثبت‌شده حفظ شد.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("لغو ترسیم native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public boolean undoNative(boolean redo) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای Undo/Redo در uCAD باز نیست."); return false; }
         try {
-            engine.nativeUndo(h, redo);
+            if (nativeDrawToolActive && !redo) {
+                String result = engine.nativeDraw(h, 4, 0f, 0f);
+                String prompt = engine.nativeDrawPrompt(h);
+                report(result != null && !result.trim().isEmpty() ? result :
+                        (prompt == null || prompt.trim().isEmpty() ? "آخرین رأس ترسیم برگشت داده شد." : prompt));
+            } else {
+                engine.nativeUndo(h, redo);
+                report(redo ? "Redo در موتور uCAD اجرا شد." : "Undo در موتور uCAD اجرا شد.");
+            }
             scheduleFrame();
-            report(redo ? "Redo در موتور uCAD اجرا شد." : "Undo در موتور uCAD اجرا شد.");
             return true;
         } catch (Throwable error) { report("Undo/Redo ناموفق بود: " + error.getMessage()); return false; }
     }
@@ -712,11 +760,55 @@ public final class NativeCadCanvasView extends SurfaceView
             }
             return true;
         }
-        scaleDetector.onTouchEvent(event);
+
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return true;
         int action = event.getActionMasked();
         int index = event.getActionIndex();
+
+        // Drawing tools use the native DrawSession event API. nativeTouch is only
+        // the camera/gesture path; it does not place line or polyline vertices.
+        if (nativeDrawToolActive) {
+            try {
+                switch (action) {
+                    case MotionEvent.ACTION_DOWN:
+                        singlePointerActive = true;
+                        engine.nativeDraw(h, 0, event.getX(0), event.getY(0)); // hover/snap preview
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (singlePointerActive && event.getPointerCount() == 1) {
+                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (singlePointerActive) {
+                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                            String result = engine.nativeDraw(h, 9, event.getX(0), event.getY(0)); // commit one vertex
+                            String prompt = engine.nativeDrawPrompt(h);
+                            if (result != null && !result.trim().isEmpty()) report(result);
+                            else if (prompt != null && !prompt.trim().isEmpty()) report(prompt);
+                        }
+                        singlePointerActive = false;
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                        singlePointerActive = false;
+                        break;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        singlePointerActive = false;
+                        report("برای ترسیم، یک انگشت را روی نقشه نگه دار؛ برای پایان از فرمان «پایان خط» استفاده کن.");
+                        break;
+                    default:
+                        break;
+                }
+                scheduleFrame();
+            } catch (Throwable error) {
+                report("ورودی ترسیم native ناموفق بود: " + error.getClass().getSimpleName()
+                        + " — " + error.getMessage());
+            }
+            return true;
+        }
+
+        scaleDetector.onTouchEvent(event);
         try {
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
@@ -736,9 +828,7 @@ public final class NativeCadCanvasView extends SurfaceView
                                 lastOrdinateQueryY = qy;
                                 try {
                                     String live = engine.nativeQueryPoint(handle, qx, qy);
-                                    if (live != null && !live.trim().isEmpty()) {
-                                        report("ORDINATE_LIVE:" + live);
-                                    }
+                                    if (live != null && !live.trim().isEmpty()) report("ORDINATE_LIVE:" + live);
                                 } catch (Throwable error) {
                                     report("ORDINATE_LIVE:خواندن مختصات زنده ناموفق بود: " + error.getMessage());
                                 }
@@ -769,9 +859,8 @@ public final class NativeCadCanvasView extends SurfaceView
                             lastOrdinateQueryY = Float.NaN;
                             try {
                                 String pointInfo = engine.nativeQueryPoint(handle, event.getX(0), event.getY(0));
-                                if (pointInfo != null && !pointInfo.trim().isEmpty()) {
-                                    report("ORDINATE_RESULT:" + pointInfo);
-                                } else {
+                                if (pointInfo != null && !pointInfo.trim().isEmpty()) report("ORDINATE_RESULT:" + pointInfo);
+                                else {
                                     String labels = engine.nativeMeasureLabels(handle);
                                     report(labels == null || labels.trim().isEmpty()
                                             ? "ORDINATE_RESULT:موتور native برای این محل مختصات برنگرداند."
@@ -781,8 +870,6 @@ public final class NativeCadCanvasView extends SurfaceView
                                 report("ORDINATE_RESULT:خواندن مختصات ناموفق بود: " + error.getMessage());
                             }
                         }
-                        // The native measurement becomes a persistent Aligned dimension
-                        // only after the native engine confirms that a complete measure exists.
                         commitAlignedDimensionIfReady();
                     }
                     singlePointerActive = false;
@@ -800,7 +887,6 @@ public final class NativeCadCanvasView extends SurfaceView
         }
         return true;
     }
-
     private void sendTouch(int phase, MotionEvent event, int pointerIndex) {
         engine.nativeTouch(handle, phase, event.getPointerId(pointerIndex),
                 event.getX(pointerIndex), event.getY(pointerIndex), event.getEventTime());
