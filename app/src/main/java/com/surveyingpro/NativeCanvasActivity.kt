@@ -162,7 +162,7 @@ class NativeCanvasActivity : Activity() {
             }
         }
         created = NativeCadCanvasView(this, listener)
-        return created
+        return created!!
     }
 
     private fun showCanvas(target: NativeCadCanvasView) {
