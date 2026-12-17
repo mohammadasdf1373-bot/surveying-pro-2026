@@ -25,6 +25,10 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public interface Listener {
         void onStatus(String message);
+        void onCameraChanged();
+        void onCursorChanged(double east, double north);
+        /** Returns true when the integrated uCAD measurement controller consumed this event. */
+        boolean onMeasureTouch(MotionEvent event);
     }
 
     private static final int PHASE_BEGAN = 0;
@@ -68,6 +72,7 @@ public final class NativeCadCanvasView extends SurfaceView
                         try {
                             engine.nativeZoomBy(h, Math.max(0.5f, Math.min(2.0f, detector.getScaleFactor())));
                             scheduleFrame();
+                            if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
                         } catch (Throwable error) {
                             report("خطای بزرگنمایی uCAD: " + error.getMessage());
                         }
@@ -139,7 +144,72 @@ public final class NativeCadCanvasView extends SurfaceView
         });
     }
 
+
     public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
+
+    /**
+     * Read-only world/screen conversion shared with the verified coordinate cursor.
+     * The native engine remains untouched; the affine inverse is derived from
+     * nativeVisibleWorld + three nativeWorldToScreen probes.
+     */
+    public double[] screenToWorld(float screenX, float screenY) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try {
+            double[] bounds = engine.nativeVisibleWorld(h);
+            if (bounds == null || bounds.length < 4
+                    || !Double.isFinite(bounds[0]) || !Double.isFinite(bounds[1])
+                    || !Double.isFinite(bounds[2]) || !Double.isFinite(bounds[3])
+                    || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return null;
+            double anchorX = bounds[0] + (bounds[2] - bounds[0]) * 0.5;
+            double anchorY = bounds[1] + (bounds[3] - bounds[1]) * 0.5;
+            double step = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 0.05;
+            if (!Double.isFinite(step) || step <= 0.0) return null;
+            float[] origin = engine.nativeWorldToScreen(h, anchorX, anchorY);
+            float[] eastProbe = engine.nativeWorldToScreen(h, anchorX + step, anchorY);
+            float[] northProbe = engine.nativeWorldToScreen(h, anchorX, anchorY + step);
+            if (!validScreenPoint(origin) || !validScreenPoint(eastProbe) || !validScreenPoint(northProbe)) return null;
+            double a = (eastProbe[0] - origin[0]) / step;
+            double c = (eastProbe[1] - origin[1]) / step;
+            double b = (northProbe[0] - origin[0]) / step;
+            double d = (northProbe[1] - origin[1]) / step;
+            double determinant = a * d - b * c;
+            if (!Double.isFinite(determinant) || Math.abs(determinant) < 1.0e-18) return null;
+            double dx = screenX - origin[0], dy = screenY - origin[1];
+            double east = anchorX + (dx * d - b * dy) / determinant;
+            double north = anchorY + (a * dy - dx * c) / determinant;
+            return Double.isFinite(east) && Double.isFinite(north) ? new double[]{east, north} : null;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    public float[] worldToScreen(double east, double north) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try {
+            float[] point = engine.nativeWorldToScreen(h, east, north);
+            return validScreenPoint(point) ? point : null;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    public String distanceUnitSuffix() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "واحد نقشه";
+        try {
+            // UTM zones use metres. For all other/unknown CRSs, avoid falsely
+            // labeling raw drawing coordinates as metres.
+            int epsg = engine.nativeGetCrs(h);
+            if ((epsg >= 32601 && epsg <= 32660) || (epsg >= 32701 && epsg <= 32760)) return "m";
+            String crs = engine.nativeCrsName(h);
+            String upper = crs == null ? "" : crs.toUpperCase(java.util.Locale.US);
+            if (upper.contains("UTM") || upper.contains("METER") || upper.contains("METRE")
+                    || upper.contains("EPSG:326") || upper.contains("EPSG:327")) return "m";
+            return "واحد نقشه";
+        } catch (Throwable ignored) { return "واحد نقشه"; }
+    }
+
+    private static boolean validScreenPoint(float[] point) {
+        return point != null && point.length >= 2 && Float.isFinite(point[0]) && Float.isFinite(point[1]);
+    }
 
     public boolean beginNativePickMode() {
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
@@ -189,18 +259,97 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean activateMeasureTool(int tool) {
+        return activateMeasureTool(tool, false);
+    }
+
+    /**
+     * Starts a measurement command in the native uCAD drawing model.
+     * chain=true is used for connected multi-segment distance (POLELINE);
+     * all pointer input remains owned by this SurfaceView/native command path.
+     */
+    public boolean activateMeasureTool(int tool, boolean chain) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
+            engine.nativeMeasureChain(h, chain);
             engine.nativeMeasureTool(h, tool);
             activeNativeMeasureTool = tool;
             activeNativeDrawTool = -1;
             singlePointerActive = false;
             String labels = engine.nativeMeasureLabels(h);
-            report(labels == null || labels.isEmpty() ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
+            report(labels == null || labels.isEmpty()
+                    ? (chain ? "اندازه‌گیری مسیر پیوسته در موتور uCAD فعال شد؛ رأس‌ها را انتخاب کن."
+                             : "ابزار اندازه‌گیری native uCAD فعال شد؛ نقاط را انتخاب کن.")
+                    : labels);
             scheduleFrame();
             return true;
-        } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
+        } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری native ناموفق بود: " + error.getMessage()); return false; }
+    }
+
+    public boolean hasActiveNativeMeasureTool() { return activeNativeMeasureTool >= 0; }
+
+    public boolean finishNativeMeasure() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeNativeMeasureTool < 0) {
+            report("فرمان اندازه‌گیری native فعالی برای پایان وجود ندارد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            engine.nativeMeasureChain(h, false);
+            activeNativeMeasureTool = -1;
+            singlePointerActive = false;
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty()
+                    ? (result == null || result.isEmpty() ? "اندازه‌گیری native ثبت شد." : result)
+                    : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("پایان اندازه‌گیری native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean undoNativeMeasure() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeNativeMeasureTool < 0) {
+            report("فرمان اندازه‌گیری native فعالی برای Undo وجود ندارد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeMeasure(h, NativeBridge.MEASURE_UNDO, 0f, 0f);
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty()
+                    ? (result == null || result.isEmpty() ? "آخرین مرحله اندازه‌گیری native برگشت." : result)
+                    : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("Undo اندازه‌گیری native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean cancelNativeMeasure() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeNativeMeasureTool < 0) {
+            report("فرمان اندازه‌گیری native فعالی برای لغو وجود ندارد.");
+            return false;
+        }
+        try {
+            // END_HOVER ends the live preview without clearing completed measurements.
+            engine.nativeMeasure(h, NativeBridge.MEASURE_END_HOVER, 0f, 0f);
+            engine.nativeMeasureChain(h, false);
+            activeNativeMeasureTool = -1;
+            singlePointerActive = false;
+            report("پیش‌نمایش فرمان اندازه‌گیری متوقف شد؛ اندازه‌های ثبت‌شده حفظ شدند.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("لغو پیش‌نمایش اندازه‌گیری native ناموفق بود: " + error.getMessage());
+            return false;
+        }
     }
 
     public void clearNativeMeasurements() {
@@ -208,6 +357,7 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
         try {
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
+            engine.nativeMeasureChain(h, false);
             activeNativeMeasureTool = -1;
             report("اندازه‌گیری‌های موقت uCAD پاک شدند.");
             scheduleFrame();
@@ -287,6 +437,31 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public void refreshNativeFrame() { scheduleFrame(); }
 
+    public boolean createNativeDrawing(String name) {
+        long h = handle;
+        if (h == 0L || released) {
+            report("موتور uCAD آماده نیست؛ نقشه جدید ساخته نشد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeNewDrawing(h, name == null || name.trim().isEmpty() ? "SurveyingPro.dwg" : name.trim());
+            drawingLoaded = engine.nativeHasDrawing(h);
+            activeNativeDrawTool = -1;
+            activeNativeMeasureTool = -1;
+            nativePickMode = false;
+            singlePointerActive = false;
+            report(result == null || result.isEmpty() ? "سند جدید native ایجاد شد." : result);
+            if (drawingLoaded) {
+                scheduleFrame();
+                if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
+            }
+            return drawingLoaded;
+        } catch (Throwable error) {
+            report("ساخت نقشه جدید native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public void fitView() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
@@ -296,6 +471,7 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             engine.nativeFitView(h);
             scheduleFrame();
+            if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
         } catch (Throwable error) {
             report("نمایش کامل نقشه ناموفق بود: " + error.getMessage());
         }
@@ -322,7 +498,17 @@ public final class NativeCadCanvasView extends SurfaceView
             }
             return true;
         }
+        // Measurement gestures are owned by the controller attached to this uCAD canvas.
+        // This bypasses the uncertain nativeMeasure action protocol while preserving
+        // uCAD's native camera transform and the same SurfaceView input stream.
+        if (listener != null && listener.onMeasureTouch(event)) return true;
         scaleDetector.onTouchEvent(event);
+        if (event.getPointerCount() > 0
+                && (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                    || event.getActionMasked() == MotionEvent.ACTION_MOVE
+                    || event.getActionMasked() == MotionEvent.ACTION_UP)) {
+            notifyCursor(event.getX(0), event.getY(0));
+        }
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return true;
         int action = event.getActionMasked();
@@ -457,7 +643,15 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) {
             report("خطای ورودی بوم uCAD: " + error.getMessage());
         }
+        if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
         return true;
+    }
+
+    private void notifyCursor(float x, float y) {
+        if (listener == null || !drawingLoaded) return;
+        double[] world = screenToWorld(x, y);
+        if (world == null || world.length < 2) return;
+        listener.onCursorChanged(world[0], world[1]);
     }
 
     private void sendTouch(int phase, MotionEvent event, int pointerIndex) {

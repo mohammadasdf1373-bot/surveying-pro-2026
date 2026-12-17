@@ -161,8 +161,12 @@ class MainActivity : Activity() {
     private lateinit var pointList: TextView
     private lateinit var coordinateReadout: TextView
     private lateinit var coordinatePanel: FrameLayout
+    private lateinit var coordinateXValue: TextView
+    private lateinit var coordinateYValue: TextView
+    private var nativeCoordinateCursorEnabled = false
     private lateinit var plot: PlotView
     private lateinit var nativeCadCanvas: NativeCadCanvasView
+    private lateinit var independentMeasureOverlay: IndependentMeasureOverlayView
     private lateinit var mapContainer: FrameLayout
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
@@ -303,25 +307,41 @@ class MainActivity : Activity() {
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
                 coordinatePanel.visibility = View.VISIBLE
-                plot.mode = PlotView.Mode.CURSOR
-                status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
+                if (isNativeCanvasActive()) {
+                    nativeCoordinateCursorEnabled = true
+                    status.text = "کروزر مختصات native فعال است؛ مختصات X/Y با حرکت انگشت روی نقشه به‌روز می‌شود."
+                } else {
+                    nativeCoordinateCursorEnabled = false
+                    plot.mode = PlotView.Mode.CURSOR
+                    status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
+                }
             },
             "انتخاب نقاط" to {
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.POINTS
-                status.text = "حالت انتخاب نقاط فعال است."
+                if (isNativeCanvasActive()) status.text = "انتخاب گروهی نقاط native هنوز پیاده‌سازی نشده؛ از انتخاب عارضه برای بررسی تکی استفاده کن."
+                else {
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.POINTS
+                    status.text = "حالت انتخاب نقاط فعال است."
+                }
             },
             "حذف نقطه" to {
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.DELETE_POINT
-                status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
+                if (isNativeCanvasActive()) status.text = "حذف نقطه native هنوز به انتخاب و حذف امن وصل نشده؛ هیچ داده‌ای حذف نشد."
+                else {
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.DELETE_POINT
+                    status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
+                }
             },
             "نمایش همه" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() },
             "Snap روشن/خاموش" to {
-                snapEnabled = !snapEnabled
-                if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(snapEnabled)
-                else plot.snapEnabled = snapEnabled
-                status.text = if (snapEnabled) "اسنپ روشن است." else "اسنپ خاموش است."
+                val next = !snapEnabled
+                val applied = if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(next)
+                    else { plot.snapEnabled = next; true }
+                if (applied) {
+                    snapEnabled = next
+                    status.text = if (snapEnabled) "درخواست Snap به موتور ارسال شد؛ اتصال Snap به عوارض واقعی هنوز نیازمند آزمون است."
+                        else "Snap خاموش شد."
+                }
             }
         ))
         category("خطوط", Color.rgb(44, 105, 151), listOf(
@@ -347,8 +367,11 @@ class MainActivity : Activity() {
                 }
             },
             "قطع ترسیم خودکار" to {
-                autoLineEnabled = false
-                status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
+                if (isNativeCanvasActive()) status.text = "ترسیم خودکار برداشت در بوم native هنوز متصل نیست؛ خطی تغییر نکرد."
+                else {
+                    autoLineEnabled = false
+                    status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
+                }
             },
             "پایان خط" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(false)
@@ -360,70 +383,93 @@ class MainActivity : Activity() {
             },
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() },
             "پاک‌کردن خطوط" to {
-                lines.clear()
-                activeLine.clear()
-                plot.setData(points, lines, activeLine, designSurface)
-                status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
+                if (isNativeCanvasActive()) status.text = "پاک‌کردن گروهی خطوط native هنوز پیاده‌سازی نشده؛ هیچ عارضه‌ای حذف نشد."
+                else {
+                    lines.clear()
+                    activeLine.clear()
+                    plot.setData(points, lines, activeLine, designSurface)
+                    status.text = "خطوط نقشه‌برداری پاک شدند؛ نقاط حفظ شدند."
+                }
             }
         ))
         category("اندازه", Color.rgb(83, 117, 151), listOf(
-            "Dimension" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
-                else {
-                    plot.mode = PlotView.Mode.DIMENSION
-                    status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
-                }
+            "LINE" to {
+                if (isNativeCanvasActive()) independentMeasureOverlay.activateLine()
+                else status.text = "ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
-            "پاک‌کردن ابعاد" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements()
-                else {
-                    plot.clearDimensions()
-                    status.text = "ابعاد ترسیمی پاک شدند."
-                }
-            }
+            "POLELINE" to {
+                if (isNativeCanvasActive()) independentMeasureOverlay.activatePolyline()
+                else status.text = "ابتدا نقشه را در بوم اصلی uCAD باز کن."
+            },
+            "AREA" to {
+                if (isNativeCanvasActive()) independentMeasureOverlay.activateArea()
+                else status.text = "ابتدا نقشه را در بوم اصلی uCAD باز کن."
+            },
+            "پایان" to { finishMeasurementCommand() },
+            "لغو فرمان" to { cancelMeasurementCommand() },
+            "Undo رأس" to { undoMeasurementCommand() },
+            "پاک‌کردن نتایج" to { clearMeasurementResults() }
         ))
         category("لایه‌ها", Color.rgb(82, 104, 126), listOf(
             "مدیریت لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayers() }
         ))
         category("سطح", Color.rgb(105, 83, 155), listOf(
-            "تعریف سطح طراحی" to { configureDesignSurface() },
-            "شروع کنترل سطح" to { startSurfaceControl() },
+            "تعریف سطح طراحی" to {
+                if (isNativeCanvasActive()) status.text = "سطح طراحی فعلاً بر اساس مدل برداشت Surveying Pro محاسبه می‌شود؛ ابتدا به نقشه‌برداری برگرد."
+                else configureDesignSurface()
+            },
+            "شروع کنترل سطح" to {
+                if (isNativeCanvasActive()) status.text = "کنترل سطح native هنوز به جریان برداشت توتال‌استیشن متصل نیست."
+                else startSurfaceControl()
+            },
             "توقف کنترل" to { stopSurfaceControl() }
         ))
         category("توتال", Color.rgb(26, 130, 102), listOf(
-            "اتصال توتال‌استیشن" to { connectUsb() },
+            "اتصال توتال‌استیشن" to {
+                if (isNativeCanvasActive()) status.text = "برداشت توتال‌استیشن فعلاً به عوارض native متصل نیست؛ برای جلوگیری از ثبت در نقشه پنهان، ابتدا به نقشه‌برداری برگرد."
+                else connectUsb()
+            },
             "قطع اتصال" to { disconnectUsb() }
         ))
         category("فایل", Color.rgb(133, 91, 42), listOf(
-            "Copy گروه" to { copyDrawingSelection() },
-            "Move گروه" to { startMoveSelectedGroup() },
-            "Paste" to { startPaste(false) },
-            "Paste to Original Coordinates" to { startPaste(true) },
+            "Copy گروه" to { if (isNativeCanvasActive()) status.text = "کپی گروهی عوارض native هنوز به کلیپ‌بورد وصل نشده؛ چیزی کپی نشد." else copyDrawingSelection() },
+            "Move گروه" to { if (isNativeCanvasActive()) status.text = "انتقال گروهی عوارض native هنوز پیاده‌سازی نشده؛ مختصات تغییر نکرد." else startMoveSelectedGroup() },
+            "Paste" to { if (isNativeCanvasActive()) status.text = "Paste در بوم native هنوز به درج امن عارضه وصل نشده؛ چیزی درج نشد." else startPaste(false) },
+            "Paste to Original Coordinates" to { if (isNativeCanvasActive()) status.text = "Paste مختصات اصلی در بوم native هنوز پیاده‌سازی نشده؛ چیزی درج نشد." else startPaste(true) },
             "نمایش طول قطعات" to {
-                plot.showSegmentLengths = !plot.showSegmentLengths
-                plot.invalidate()
-                status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+                if (isNativeCanvasActive()) status.text = "نمایش طول قطعات فعلاً فقط برای هندسه‌های Surveying Pro فعال است."
+                else {
+                    plot.showSegmentLengths = !plot.showSegmentLengths
+                    plot.invalidate()
+                    status.text = if (plot.showSegmentLengths) "نمایش طول هر قطعه فعال شد." else "نمایش طول قطعات غیرفعال شد؛ برای نقشه خلوت‌تر."
+                }
             },
-            "باز کردن GSI" to { openGsi() },
+            "باز کردن GSI" to { if (isNativeCanvasActive()) status.text = "ورود GSI به مدل برداشت انجام می‌شود؛ ابتدا به نقشه‌برداری برگرد. فایل انتخاب نشد." else openGsi() },
             "ورود DWG / DXF با uCAD" to { openUcadDwg() },
-            "خروجی DXF" to { requestDxf() },
-            "خروجی CSV" to { requestCsv() },
-            "نقشه جدید" to { newDrawing() },
-            "مدیریت نقشه‌ها" to { showDrawingManager() },
+            "خروجی DXF" to { if (isNativeCanvasActive()) status.text = "خروجی DXF از سند native هنوز متصل نیست؛ برای جلوگیری از فایل ناقص خروجی انجام نشد." else requestDxf() },
+            "خروجی CSV" to { if (isNativeCanvasActive()) status.text = "خروجی CSV فقط نقاط برداشت Surveying Pro را صادر می‌کند، نه عوارض native." else requestCsv() },
+            "نقشه جدید" to { if (isNativeCanvasActive()) confirmNewNativeDrawing() else newDrawing() },
+            "مدیریت نقشه‌ها" to { if (isNativeCanvasActive()) status.text = "مدیریت نقشه‌های ذخیره‌شده Surveying Pro جدا از سند باز uCAD است؛ ابتدا به نقشه‌برداری برگرد." else showDrawingManager() },
             "فعال‌سازی GPS گوشی" to { openGpsMap() },
             "غیرفعال‌سازی GPS گوشی" to { stopGpsTracking() }
         ))
         category("ALIGN", Color.rgb(116, 83, 150), listOf(
-            "ساخت گروه برداشت" to { selectAlignmentGroup() },
+            "ساخت گروه برداشت" to { if (isNativeCanvasActive()) status.text = "گروه برداشت ALIGN فعلاً فقط روی مدل Surveying Pro کار می‌کند، نه عوارض native." else selectAlignmentGroup() },
             "انتخاب گروه با کادر" to {
-                plot.mode = PlotView.Mode.SELECT_GROUP
-                status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+                if (isNativeCanvasActive()) status.text = "انتخاب کادری گروهی native هنوز پیاده‌سازی نشده؛ گروهی انتخاب نشد."
+                else {
+                    plot.mode = PlotView.Mode.SELECT_GROUP
+                    status.text = "کادر سبز را دور نقاط و پلی‌لاین‌های موردنظر بکش."
+                }
             },
             "تغییر رنگ" to {
-                plot.mode = PlotView.Mode.COLOR_SELECT
-                status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
+                if (isNativeCanvasActive()) status.text = "تغییر رنگ گروهی native هنوز پیاده‌سازی نشده؛ رنگ عوارض تغییر نکرد."
+                else {
+                    plot.mode = PlotView.Mode.COLOR_SELECT
+                    status.text = "کادر را دور نقاط و پلی‌لاین‌هایی بکش که می‌خواهی رنگشان تغییر کند."
+                }
             },
-            "اجرای ALIGN" to { alignSelectedGroup() },
+            "اجرای ALIGN" to { if (isNativeCanvasActive()) status.text = "ALIGN native هنوز پیاده‌سازی نشده؛ هیچ مختصاتی تغییر نکرد." else alignSelectedGroup() },
             "لغو انتخاب گروه" to {
                 alignmentGroupIndices.clear()
                 alignmentGroupLineIndices.clear()
@@ -440,7 +486,7 @@ class MainActivity : Activity() {
             "بازگشت به نقشه‌برداری" to { showSurveyMap() },
             "نمایش کامل در uCAD" to { nativeCadCanvas.fitView() },
             "مدیریت لایه‌های نقشه" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayerManager() },
-            "انتخاب کادری عوارض" to {
+            "انتخاب عارضه (تکی)" to {
                 if (isNativeCanvasActive()) {
                     nativeCadCanvas.beginNativePickMode()
                 } else {
@@ -449,11 +495,8 @@ class MainActivity : Activity() {
                 }
             },
             "اندازه‌گیری فاصله" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
-                else {
-                    plot.mode = PlotView.Mode.DIMENSION
-                    status.text = "دو نقطه را روی نقشه انتخاب کن."
-                }
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false)
+                else status.text = "برای اندازه‌گیری فاصله، ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
             "نمایش کامل نقشه" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic()
@@ -474,20 +517,29 @@ class MainActivity : Activity() {
             "قلم آزاد" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_PEN) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD اندازه", Color.rgb(70, 103, 150), listOf(
-            "فاصله" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "مساحت" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "فاصله" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "مساحت" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA, false) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "پاک‌کردن اندازه‌ها" to { if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
+            "پایان فرمان" to { finishMeasurementCommand() },
+            "لغو فرمان" to { cancelMeasurementCommand() },
+            "Undo رأس" to { undoMeasurementCommand() },
+            "پاک‌کردن اندازه‌ها" to { clearMeasurementResults() }
         ))
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else status.text = "برای Undo، یک فایل را در uCAD باز کن." },
             "Redo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(true) else status.text = "برای Redo، یک فایل را در uCAD باز کن." },
             "انتخاب عارضه" to { if (isNativeCanvasActive()) nativeCadCanvas.beginNativePickMode() else status.text = "برای انتخاب native، یک فایل را در uCAD باز کن." },
             "Snap روشن/خاموش" to {
-                snapEnabled = !snapEnabled
-                if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(snapEnabled)
-                else status.text = "برای تغییر Snap، ابتدا یک فایل را در بوم uCAD باز کن."
+                if (!isNativeCanvasActive()) status.text = "برای تغییر Snap، ابتدا یک فایل را در بوم uCAD باز کن."
+                else {
+                    val next = !snapEnabled
+                    if (nativeCadCanvas.setPreciseSnap(next)) {
+                        snapEnabled = next
+                        status.text = if (next) "درخواست Snap دقیق به موتور ارسال شد؛ انطباق با عوارض باید روی نقشه آزمایش شود."
+                            else "Snap خاموش شد."
+                    }
+                }
             },
             "لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else status.text = "برای مدیریت لایه‌ها، یک فایل را در uCAD باز کن." },
             "نمایش کامل" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() }
@@ -539,16 +591,45 @@ class MainActivity : Activity() {
             chooseGroupColor()
         }
         plot.onMoveGroup = { de, dn -> moveSelectedGroupBy(de, dn) }
+        // The uCAD SurfaceView remains the sole touch target. Active measurement
+        // gestures are forwarded from its native input path to the visual controller.
         mapContainer = FrameLayout(this)
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         nativeCadCanvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
             override fun onStatus(message: String) {
                 if (::status.isInitialized) status.text = message
             }
+            override fun onCameraChanged() {
+                if (::independentMeasureOverlay.isInitialized) independentMeasureOverlay.invalidate()
+            }
+            override fun onCursorChanged(east: Double, north: Double) {
+                if (nativeCoordinateCursorEnabled && ::coordinateXValue.isInitialized && ::coordinateYValue.isInitialized) {
+                    coordinateXValue.text = String.format(Locale.US, "%.3f", east)
+                    coordinateYValue.text = String.format(Locale.US, "%.3f", north)
+                }
+            }
+            override fun onMeasureTouch(event: MotionEvent): Boolean {
+                return ::independentMeasureOverlay.isInitialized
+                    && independentMeasureOverlay.handleCanvasTouch(event)
+            }
         }).apply {
             visibility = View.GONE
         }
         mapContainer.addView(nativeCadCanvas, FrameLayout.LayoutParams(-1, -1))
+        independentMeasureOverlay = IndependentMeasureOverlayView(
+            this,
+            object : IndependentMeasureOverlayView.Camera {
+                override fun screenToWorld(x: Float, y: Float): DoubleArray? = nativeCadCanvas.screenToWorld(x, y)
+                override fun worldToScreen(east: Double, north: Double): FloatArray? = nativeCadCanvas.worldToScreen(east, north)
+                override fun distanceUnitSuffix(): String = nativeCadCanvas.distanceUnitSuffix()
+            },
+            object : IndependentMeasureOverlayView.Listener {
+                override fun onStatus(message: String) {
+                    if (::status.isInitialized) status.text = message
+                }
+            }
+        )
+        mapContainer.addView(independentMeasureOverlay, FrameLayout.LayoutParams(-1, -1))
 
         // Compact live polyline measurement overlay; the close control finishes and saves the line.
         polylineLengthPanel = LinearLayout(this).apply {
@@ -640,6 +721,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "مختصات $axis کپی شد", Toast.LENGTH_SHORT).show()
                 }
             }
+            if (axis == "X") coordinateXValue = value else coordinateYValue = value
             cell.addView(axisLabel)
             cell.addView(value)
             cell.tag = value
@@ -671,7 +753,8 @@ class MainActivity : Activity() {
                 }
                 contentDescription = "بستن کروزر مختصات"
                 setOnClickListener {
-                    plot.mode = PlotView.Mode.POINTS
+                    nativeCoordinateCursorEnabled = false
+                    if (!isNativeCanvasActive()) plot.mode = PlotView.Mode.POINTS
                     coordinatePanel.visibility = View.GONE
                     plot.invalidate()
                     status.text = "کروزر بسته شد."
@@ -1068,6 +1151,47 @@ class MainActivity : Activity() {
     private fun isNativeCanvasActive(): Boolean =
         ::nativeCadCanvas.isInitialized && nativeCadCanvas.visibility == View.VISIBLE && nativeCadCanvas.isDrawingLoaded()
 
+    private fun confirmNewNativeDrawing() {
+        AlertDialog.Builder(this)
+            .setTitle("ایجاد نقشه native جدید؟")
+            .setMessage("سند فعلی uCAD با یک نقشه خالی جایگزین می‌شود. مطمئن شو تغییراتت ذخیره شده‌اند.")
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ایجاد نقشه جدید") { _, _ ->
+                nativeCadCanvas.createNativeDrawing("SurveyingPro.dwg")
+            }
+            .show()
+    }
+
+    private fun finishMeasurementCommand() {
+        if (isNativeCanvasActive() && independentMeasureOverlay.isActive()) {
+            independentMeasureOverlay.finishCurrent()
+        } else {
+            status.text = "فرمان LINE/POLELINE/AREA فعالی برای پایان وجود ندارد."
+        }
+    }
+
+    private fun cancelMeasurementCommand() {
+        if (isNativeCanvasActive() && independentMeasureOverlay.isActive()) {
+            independentMeasureOverlay.cancelCurrent()
+        } else {
+            status.text = "فرمان اندازه‌گیری فعالی برای لغو وجود ندارد."
+        }
+    }
+
+    private fun undoMeasurementCommand() {
+        if (isNativeCanvasActive() && independentMeasureOverlay.isActive()) {
+            independentMeasureOverlay.undo()
+        } else {
+            status.text = "رأسی برای Undo در فرمان فعال وجود ندارد."
+        }
+    }
+
+    private fun clearMeasurementResults() {
+        if (isNativeCanvasActive()) independentMeasureOverlay.clearAll()
+        else if (::plot.isInitialized) plot.clearDimensions()
+        status.text = "نتایج اندازه‌گیری پاک شدند."
+    }
+
     private fun showNativeLayerManager() {
         val raw = nativeCadCanvas.getNativeLayers()
         if (raw.isNullOrBlank()) {
@@ -1111,7 +1235,12 @@ class MainActivity : Activity() {
         if (!::nativeCadCanvas.isInitialized) return
         plot.visibility = View.GONE
         nativeCadCanvas.visibility = View.VISIBLE
-        status.text = "بوم اصلی uCAD فعال شد؛ در حال آماده‌سازی فایل…"
+        if (::independentMeasureOverlay.isInitialized) {
+            independentMeasureOverlay.visibility = View.VISIBLE
+            mapContainer.bringChildToFront(independentMeasureOverlay)
+            independentMeasureOverlay.invalidate()
+        }
+        status.text = "بوم اصلی uCAD فعال شد؛ ورودی ابزارهای مستقل و موتور نقشه آماده است."
     }
 
     private fun showSurveyMap() {
