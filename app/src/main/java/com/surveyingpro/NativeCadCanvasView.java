@@ -189,6 +189,35 @@ public final class NativeCadCanvasView extends SurfaceView
         });
     }
 
+    public int getNativeCrsEpsg() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return 0;
+        try { return engine.nativeGetCrs(h); }
+        catch (Throwable error) {
+            report("خواندن سیستم مختصات نقشه ناموفق بود: " + error.getMessage());
+            return 0;
+        }
+    }
+
+    /** Export the complete native drawing as GeoJSON (format 0 is used by the existing uCAD import dialog). */
+    public String exportNativeGeoJson(java.io.File destination) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || destination == null) {
+            return "نقشه native برای خروجی آماده نیست.";
+        }
+        try {
+            String result = engine.nativeExportGis(h, destination.getAbsolutePath(), 0);
+            if (!destination.isFile() || destination.length() == 0L) {
+                return result == null || result.isEmpty()
+                        ? "موتور uCAD فایل GeoJSON تولید نکرد."
+                        : result;
+            }
+            return result == null ? "" : result;
+        } catch (Throwable error) {
+            return "خروجی GeoJSON از موتور native ناموفق بود: " + error.getMessage();
+        }
+    }
+
     /** Returns a raster snapshot of the currently visible native drawing, if supported. */
     public byte[] renderNativeImage(int maxPixels) {
         long h = handle;
