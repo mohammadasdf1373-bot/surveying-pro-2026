@@ -533,6 +533,7 @@ class MainActivity : Activity() {
             "مساحت" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "پایان اندازه‌گیری" to { if (isNativeCanvasActive()) nativeCadCanvas.finishNativeMeasurement() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "پاک‌کردن اندازه‌ها" to { if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
