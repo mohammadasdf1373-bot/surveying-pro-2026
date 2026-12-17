@@ -16,9 +16,9 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
 import kotlin.concurrent.thread
 
 /**
- * Keeps the USB serial connection alive while MainActivity is backgrounded.
- * The service owns the UsbSerialPort; the Activity receives data broadcasts
- * and continues using its existing GSI parser.
+ * Keeps the USB serial connection alive independently of the drawing Activity.
+ * Serial bytes and connection state are published as package-scoped broadcasts
+ * for the native workspace to consume when its surveying workflow is added.
  */
 class UsbSerialService : Service() {
     companion object {
@@ -161,7 +161,7 @@ class UsbSerialService : Service() {
         val openApp = PendingIntent.getActivity(
             this,
             7302,
-            Intent(this, MainActivity::class.java).apply {
+            Intent(this, NativeCanvasActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or

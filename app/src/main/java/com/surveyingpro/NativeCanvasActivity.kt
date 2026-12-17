@@ -16,10 +16,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * First clean entry point for the rebuilt native-only drawing workspace.
- *
- * The old MainActivity/PlotView workflow is deliberately not mounted here.
- * NativeCadCanvasView is the only map surface in this activity.
+ * Entry point for the native-only drawing workspace.
+ * NativeCadCanvasView is the only map surface in this application.
  */
 class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
 

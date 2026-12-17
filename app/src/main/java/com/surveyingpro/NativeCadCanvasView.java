@@ -18,8 +18,7 @@ import java.util.concurrent.Executors;
 
 /**
  * The single native map surface for the rebuilt Surveying Pro workspace.
- * This view owns map rendering and pointer input; legacy PlotView is not mounted
- * by NativeCanvasActivity and is not a fallback renderer.
+ * This view owns map rendering and pointer input for the native workspace.
  */
 public final class NativeCadCanvasView extends SurfaceView
         implements SurfaceHolder.Callback, Choreographer.FrameCallback {

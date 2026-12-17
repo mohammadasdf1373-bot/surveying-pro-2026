@@ -23,29 +23,5 @@
             android:name=".UsbSerialService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
-
-        <activity
-            android:name=".CadEngineDemoActivity"
-            android:exported="false"
-            android:screenOrientation="landscape" />
-
-        <activity
-            android:name=".MainActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
-        <activity
-            android:name=".NativeCanvasActivity"
-            android:exported="true"
-            android:screenOrientation="portrait">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
-        </activity>
-
-    </application>
+            android:foregroundServiceType="connectedDevice" /></application>
 </manifest>
