@@ -45,6 +45,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private boolean singlePointerActive;
     private volatile boolean nativePickMode;
     private volatile boolean nativeDrawToolActive;
+    private volatile int activeNativeDrawTool = -1;
     // Aligned is a persistent dimension workflow built on the native distance measurement.
     private volatile boolean alignedDimensionPending;
     private volatile boolean ordinateMode;
@@ -102,6 +103,7 @@ public final class NativeCadCanvasView extends SurfaceView
         pendingFileName = fileName == null ? "drawing.dwg" : fileName;
         drawingLoaded = false;
         nativeDrawToolActive = false;
+        activeNativeDrawTool = -1;
         nativePickMode = false;
         report("فایل انتخاب شد؛ در انتظار آماده‌شدن سطح native uCAD…");
         startPendingOpenIfReady();
@@ -118,6 +120,7 @@ public final class NativeCadCanvasView extends SurfaceView
         pendingFileName = fileName == null ? file.getName() : fileName;
         drawingLoaded = false;
         nativeDrawToolActive = false;
+        activeNativeDrawTool = -1;
         nativePickMode = false;
         report("در حال بازیابی Drawing ذخیره‌شده…");
         startPendingOpenIfReady();
@@ -328,6 +331,7 @@ public final class NativeCadCanvasView extends SurfaceView
             alignedDimensionPending = false;
             nativePickMode = false;
             nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
             ordinateMode = false;
             report(result == null || result.trim().isEmpty()
                     ? "نقشه جدید در بوم اصلی uCAD ساخته شد."
@@ -373,6 +377,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean beginNativePickMode() {
+        activeNativeDrawTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
@@ -385,10 +390,12 @@ public final class NativeCadCanvasView extends SurfaceView
     public boolean activateDrawTool(int tool) {
         ordinateMode = false;
         nativeDrawToolActive = false;
+        activeNativeDrawTool = -1;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
             engine.nativeDrawTool(h, tool);
+            activeNativeDrawTool = tool;
             nativeDrawToolActive = true;
             String prompt = engine.nativeDrawPrompt(h);
             report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
@@ -398,6 +405,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean activateMeasureTool(int tool) {
+        activeNativeDrawTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
         long h = handle;
@@ -413,6 +421,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Starts the native point-coordinate measurement mode used by Ordinate. */
     public boolean activateOrdinateTool() {
+        activeNativeDrawTool = -1;
         nativeDrawToolActive = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
@@ -434,6 +443,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
     public boolean activateAlignedDimensionTool() {
+        activeNativeDrawTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
         long h = handle;
@@ -525,6 +535,10 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    public boolean isNativePolylineToolActive() {
+        return nativeDrawToolActive && activeNativeDrawTool == NativeBridge.DRAW_POLYLINE;
+    }
+
     public boolean finishNativeDraw() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
@@ -534,6 +548,7 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             String result = engine.nativeDraw(h, 3, 0f, 0f);
             nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
             String prompt = engine.nativeDrawPrompt(h);
             report(result != null && !result.trim().isEmpty() ? result :
                     (prompt == null || prompt.trim().isEmpty() ? "ترسیم در موتور uCAD پایان یافت." : prompt));
@@ -551,6 +566,7 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             engine.nativeDraw(h, 5, 0f, 0f);
             nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
             report("ترسیم جاری لغو شد؛ نقشهٔ ثبت‌شده حفظ شد.");
             scheduleFrame();
             return true;
