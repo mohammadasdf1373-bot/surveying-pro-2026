@@ -26,6 +26,7 @@ class UsbSerialService : Service() {
         const val ACTION_DATA = "com.surveyingpro.usb.DATA"
         const val ACTION_STATE = "com.surveyingpro.usb.STATE"
         const val EXTRA_DEVICE = "usb_device"
+        const val EXTRA_BAUD_RATE = "usb_baud_rate"
         const val EXTRA_DATA = "usb_data"
         const val EXTRA_MESSAGE = "usb_message"
         private const val CHANNEL_ID = "surveying_usb_connection"
@@ -53,12 +54,14 @@ class UsbSerialService : Service() {
 
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification("در حال اتصال به توتال‌استیشن…"))
+        val requestedBaud = intent.getIntExtra(EXTRA_BAUD_RATE, 9600)
+        val baudRate = if (requestedBaud == 19200) 19200 else 9600
         closeSerial()
-        openSerial(device)
+        openSerial(device, baudRate)
         return START_REDELIVER_INTENT
     }
 
-    private fun openSerial(device: UsbDevice) {
+    private fun openSerial(device: UsbDevice, baudRate: Int) {
         try {
             val manager = getSystemService(Context.USB_SERVICE) as UsbManager
             if (!manager.hasPermission(device)) {
@@ -77,7 +80,7 @@ class UsbSerialService : Service() {
                 ?: throw IllegalStateException("درگاه سریال در دسترس نیست.")
             try {
                 port.open(connection)
-                port.setParameters(9600, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+                port.setParameters(baudRate, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
             } catch (e: Exception) {
                 try { port.close() } catch (_: Exception) {}
                 try { connection.close() } catch (_: Exception) {}
@@ -85,7 +88,7 @@ class UsbSerialService : Service() {
             }
             serialPort = port
             running = true
-            sendState("اتصال پایدار برقرار است | 9600 / 8-N-1 | تا زمان قطع دستی فعال می‌ماند.")
+            sendState("اتصال پایدار برقرار است | $baudRate / 8-N-1 | تا زمان قطع دستی فعال می‌ماند.")
             startReader(port)
         } catch (e: Exception) {
             sendState("اتصال USB ناموفق: ${e.message ?: e.javaClass.simpleName}")

@@ -125,6 +125,10 @@ class MainActivity : Activity() {
     private var usbReceiverRegistered = false
     private lateinit var usbDataReceiver: android.content.BroadcastReceiver
     private lateinit var toolsPanel: LinearLayout
+    private var selectedBaudRate: Int = 9600
+    private var totalStationConnected: Boolean = false
+    private var totalStationToolbarItem: LinearLayout? = null
+    private var totalStationPulse: android.animation.ObjectAnimator? = null
 
     private val points = mutableListOf<SurveyPoint>()
     private val drawings = mutableListOf<DrawingDocument>()
@@ -810,9 +814,16 @@ class MainActivity : Activity() {
             return item
         }
         toolbar.addView(toolbarItem("▤", "چاپ"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        toolbar.addView(toolbarItem("📷", "توتال استیشن"), LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        val totalStationItem = toolbarItem("📷", "توتال استیشن", action = {
+            if (totalStationConnected) disconnectUsb() else connectUsb()
+        })
+        totalStationToolbarItem = totalStationItem
+        toolbar.addView(totalStationItem, LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        updateTotalStationIndicator(false)
         toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        toolbar.addView(toolbarItem("↶", "Undo"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("↶", "Undo", action = {
+            if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo()
+        }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("💾", "ذخیره"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(65)))
 
@@ -907,7 +918,9 @@ class MainActivity : Activity() {
             }
         }
         sideTool("Aligned", "↗") {
-            nativeCadCanvas.convertLastMeasurementToAlignedDimension()
+            if (!nativeCadCanvas.activateAlignedDimensionTool()) {
+                status.text = "فرمان Aligned در بوم uCAD فعال نشد."
+            }
         }
         sideTool("Ordinate", "X Y") {
             status.text = "Ordinate هنوز در API native این نسخه پیاده‌سازی نشده است؛ برای جلوگیری از اجرای فرمان اشتباه غیرفعال است."
@@ -948,6 +961,11 @@ class MainActivity : Activity() {
                     UsbSerialService.ACTION_STATE -> {
                         val message = intent.getStringExtra(UsbSerialService.EXTRA_MESSAGE) ?: return
                         status.text = message
+                        when {
+                            message.contains("اتصال پایدار برقرار است") -> updateTotalStationIndicator(true)
+                            message.contains("قطع") || message.contains("ناموفق") ||
+                                message.contains("متوقف") || message.contains("مجوز") -> updateTotalStationIndicator(false)
+                        }
                     }
                 }
             }
@@ -2505,11 +2523,26 @@ class MainActivity : Activity() {
         out.append("0\nENDSEC\n0\nEOF\n")
         return out.toString()
     }
-    // USB serial connection is owned by a foreground service so it survives app switching.
+    // The operator explicitly chooses the total-station serial rate before connecting.
     private fun connectUsb() {
+        val rates = arrayOf("9600", "19200")
+        AlertDialog.Builder(this)
+            .setTitle("نرخ انتقال توتال‌استیشن")
+            .setSingleChoiceItems(rates, if (selectedBaudRate == 19200) 1 else 0) { dialog, which ->
+                selectedBaudRate = if (which == 1) 19200 else 9600
+                dialog.dismiss()
+                connectUsbAtSelectedBaud()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    // USB serial connection is owned by a foreground service so it survives app switching.
+    private fun connectUsbAtSelectedBaud() {
         val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usb)
         if (drivers.isEmpty()) {
             status.text = "مبدل USB-Serial پیدا نشد."
+            updateTotalStationIndicator(false)
             return
         }
         val driver = drivers[0]
@@ -2526,20 +2559,24 @@ class MainActivity : Activity() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     unregisterReceiver(this)
                     if (intent?.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) == true) {
-                        startUsbSerialService(dev)
-                    } else status.text = "مجوز USB داده نشد."
+                        startUsbSerialService(dev, selectedBaudRate)
+                    } else {
+                        status.text = "مجوز USB داده نشد."
+                        updateTotalStationIndicator(false)
+                    }
                 }
             }
             registerReceiver(receiver, android.content.IntentFilter(action))
             usb.requestPermission(dev, pi)
-        } else startUsbSerialService(dev)
-        status.text = "در حال راه‌اندازی ارتباط پایدار: $usbInfo"
+        } else startUsbSerialService(dev, selectedBaudRate)
+        status.text = "در حال راه‌اندازی ارتباط پایدار: $usbInfo | نرخ $selectedBaudRate"
     }
 
-    private fun startUsbSerialService(device: android.hardware.usb.UsbDevice) {
+    private fun startUsbSerialService(device: android.hardware.usb.UsbDevice, baudRate: Int) {
         val serviceIntent = Intent(this, UsbSerialService::class.java).apply {
             action = UsbSerialService.ACTION_START
             putExtra(UsbSerialService.EXTRA_DEVICE, device)
+            putExtra(UsbSerialService.EXTRA_BAUD_RATE, if (baudRate == 19200) 19200 else 9600)
         }
         if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
         else startService(serviceIntent)
@@ -2547,7 +2584,29 @@ class MainActivity : Activity() {
 
     private fun disconnectUsb() {
         stopService(Intent(this, UsbSerialService::class.java))
-        status.text = "درخواست قطع ارتباط ارسال شد."
+        updateTotalStationIndicator(false)
+        status.text = "درخواست قطع دستی ارتباط ارسال شد."
+    }
+
+    private fun updateTotalStationIndicator(connected: Boolean) {
+        totalStationConnected = connected
+        val view = totalStationToolbarItem ?: return
+        totalStationPulse?.cancel()
+        totalStationPulse = null
+        view.alpha = 1f
+        view.background = GradientDrawable().apply {
+            setColor(if (connected) Color.rgb(205, 244, 222) else Color.rgb(255, 222, 222))
+            cornerRadius = dp(7).toFloat()
+            setStroke(dp(1), if (connected) Color.rgb(35, 155, 91) else Color.rgb(205, 82, 82))
+        }
+        if (!connected) {
+            totalStationPulse = android.animation.ObjectAnimator.ofFloat(view, "alpha", 1f, 0.35f).apply {
+                duration = 650L
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                start()
+            }
+        }
     }
 
     // داده سریال ممکن است با CR، LF یا CRLF تمام شود؛ هر سه حالت پشتیبانی می‌شوند.
