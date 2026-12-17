@@ -141,6 +141,65 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
 
+    public interface NativeSaveCallback {
+        void onComplete(boolean success, String message);
+    }
+
+    public boolean isNativeDirty() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try { return engine.nativeIsDirty(h); }
+        catch (Throwable error) {
+            report("بررسی وضعیت ذخیره نقشه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    /** Save the active native document directly to a user-selected destination. */
+    public void saveNativeDrawing(Uri destination, String fileName, boolean asDwg,
+                                  NativeSaveCallback callback) {
+        long h = handle;
+        if (destination == null || h == 0L || !drawingLoaded || released) {
+            if (callback != null) callback.onComplete(false, "نقشه native برای ذخیره آماده نیست.");
+            return;
+        }
+        io.execute(() -> {
+            try {
+                ParcelFileDescriptor descriptor =
+                        activity.getContentResolver().openFileDescriptor(destination, "w");
+                if (descriptor == null) throw new IOException("فایل مقصد باز نشد.");
+                int fd = descriptor.detachFd();
+                String result = engine.nativeSave(h, fd, asDwg);
+                boolean stillLoaded = engine.nativeHasDrawing(h);
+                if (!stillLoaded) throw new IOException("موتور پس از ذخیره، وضعیت نقشه را تأیید نکرد.");
+                engine.nativeMarkSaved(h);
+                final String message = (result == null || result.trim().isEmpty())
+                        ? "نقشه در " + fileName + " ذخیره شد."
+                        : result;
+                activity.runOnUiThread(() -> {
+                    if (!released && callback != null) callback.onComplete(true, message);
+                });
+            } catch (Throwable error) {
+                final String message = "ذخیره نقشه ناموفق بود: " + error.getClass().getSimpleName()
+                        + " — " + error.getMessage();
+                activity.runOnUiThread(() -> {
+                    if (!released && callback != null) callback.onComplete(false, message);
+                });
+            }
+        });
+    }
+
+    /** Returns a raster snapshot of the currently visible native drawing, if supported. */
+    public byte[] renderNativeImage(int maxPixels) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try { return engine.nativeRenderImage(h, Math.max(512, Math.min(8192, maxPixels))); }
+        catch (Throwable error) {
+            report("گرفتن تصویر از نقشه native ناموفق بود: " + error.getMessage());
+            return null;
+        }
+    }
+
     /**
      * Creates a blank document through the pinned uCAD bridge. Survey imports
      * then enter this same native drawing rather than a parallel PlotView model.
