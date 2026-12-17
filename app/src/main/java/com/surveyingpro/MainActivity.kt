@@ -351,6 +351,7 @@ class MainActivity : Activity() {
         category("خطوط", Color.rgb(44, 105, 151), listOf(
             "ترسیم خودکار" to {
                 if (isNativeCanvasActive()) {
+                    autoLineEnabled = true
                     nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
                 } else {
                     drawMode = DrawMode.POINTS
@@ -360,8 +361,10 @@ class MainActivity : Activity() {
                 }
             },
             "ترسیم پلی‌لاین" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
-                else {
+                if (isNativeCanvasActive()) {
+                    autoLineEnabled = false
+                    nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+                } else {
                     autoLineEnabled = false
                     drawMode = DrawMode.POINTS
                     plot.mode = PlotView.Mode.POLYLINE
@@ -372,10 +375,12 @@ class MainActivity : Activity() {
             },
             "قطع ترسیم خودکار" to {
                 autoLineEnabled = false
-                status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
+                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw()
+                else status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
             "پایان خط" to {
-                if (isNativeCanvasActive()) status.text = "پایان/ثبت پلی‌لاین از فرمان‌های native انجام می‌شود؛ برای اتمام، دستور uCAD روی بوم را دنبال کن."
+                autoLineEnabled = false
+                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw()
                 else finishLine()
             },
             "بستن محدوده" to {
