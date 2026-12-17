@@ -221,6 +221,23 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /** Set the active drawing CRS only after an explicit operator choice. */
+    public boolean setNativeCrsEpsg(int epsg) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released ||
+                !(epsg == 4326 || epsg == 3857 || (epsg >= 32601 && epsg <= 32660) ||
+                  (epsg >= 32701 && epsg <= 32760))) return false;
+        try {
+            engine.nativeSetCrs(h, epsg);
+            boolean accepted = engine.nativeGetCrs(h) == epsg;
+            if (accepted) scheduleFrame();
+            return accepted;
+        } catch (Throwable error) {
+            report("تنظیم سیستم مختصات نقشه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     /** Export the complete native drawing as GeoJSON (format 0 is used by the existing uCAD import dialog). */
     public String exportNativeGeoJson(java.io.File destination) {
         long h = handle;
