@@ -585,6 +585,8 @@ class MainActivity : Activity() {
                 if (!::status.isInitialized) return
                 if (message.startsWith("ORDINATE_RESULT:")) {
                     showOrdinateResultDialog(message.removePrefix("ORDINATE_RESULT:"))
+                } else if (message.startsWith("ORDINATE_LIVE:")) {
+                    status.text = "Ordinate | " + message.removePrefix("ORDINATE_LIVE:")
                 } else status.text = message
             }
         }).apply {
