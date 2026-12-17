@@ -347,6 +347,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean beginNativePickMode() {
+        ordinateMode = false;
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         nativePickMode = true;
         report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
@@ -402,6 +403,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
     public boolean activateAlignedDimensionTool() {
+        ordinateMode = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
@@ -462,6 +464,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public void clearNativeMeasurements() {
+        ordinateMode = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
         try {
