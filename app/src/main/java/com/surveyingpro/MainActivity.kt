@@ -2382,8 +2382,9 @@ class MainActivity : Activity() {
             try {
                 val imported = KmlKmzImporter.read(contentResolver, uri, targetEpsg)
                 val message = nativeCadCanvas.importSurveyGeoJson(imported.geoJson, "KML Import")
+                nativeCadCanvas.fitView()
                 runOnUiThread {
-                    status.text = "ورود ${imported.featureCount} عارضه از $displayName به نقشه انجام شد. $message"
+                    status.text = "ورود ${imported.featureCount} عارضه از $displayName به نقشه انجام شد و نمایش کامل نقشه درخواست شد. $message"
                 }
             } catch (error: Exception) {
                 runOnUiThread {
