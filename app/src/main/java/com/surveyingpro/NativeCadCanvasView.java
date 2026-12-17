@@ -298,6 +298,25 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
     }
 
+    /** Starts the native point-coordinate measurement mode used by Ordinate. */
+    public boolean activateOrdinateTool() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("ابتدا یک نقشه را در بوم uCAD باز کن.");
+            return false;
+        }
+        try {
+            engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
+            engine.nativeMeasureTool(h, NativeBridge.MEASURE_POINT);
+            report("Ordinate فعال شد؛ نوک نشانگر را روی نقطهٔ موردنظر قرار بده. نمایش مختصات از موتور native انجام می‌شود.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("فعال‌سازی Ordinate ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
     public boolean activateAlignedDimensionTool() {
         long h = handle;
