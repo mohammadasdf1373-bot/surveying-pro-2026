@@ -1595,6 +1595,47 @@ class MainActivity : Activity() {
             runOnUiThread { status.text = "در فایل AA هیچ رکورد کامل دارای شناسه Word 11 و مختصات 81/82/83 پیدا نشد." }
             return
         }
+        // When the native uCAD canvas is active, import the observations into its
+        // own drawing model as GeoJSON. Keep the legacy point cache intact for
+        // persistence/fallback, but do not draw these points through PlotView.
+        if (::nativeCadCanvas.isInitialized &&
+            nativeCadCanvas.visibility == View.VISIBLE &&
+            nativeCadCanvas.isDrawingLoaded()) {
+            val features = JSONArray()
+            imported.forEach { point ->
+                val properties = JSONObject()
+                    .put("id", point.id)
+                    .put("description", point.description)
+                    .put("elevation", point.elev())
+                val geometry = JSONObject()
+                    .put("type", "Point")
+                    .put("coordinates", JSONArray()
+                        .put(point.east())
+                        .put(point.north())
+                        .put(point.elev()))
+                features.put(JSONObject()
+                    .put("type", "Feature")
+                    .put("properties", properties)
+                    .put("geometry", geometry))
+            }
+            val geoJson = JSONObject()
+                .put("type", "FeatureCollection")
+                .put("features", features)
+                .toString()
+            val nativeResult = nativeCadCanvas.importSurveyGeoJson(geoJson, "GSI Points")
+            runOnUiThread {
+                points.addAll(imported)
+                persistPoints()
+                status.text = if (nativeResult.isNullOrBlank()) {
+                    "${imported.size} نقطه GSI به درخواست ورود در بوم uCAD ارسال شد."
+                } else {
+                    nativeResult
+                }
+            }
+            return
+        }
+
+        // Compatibility path remains unchanged when the legacy map is active.
         runOnUiThread {
             points.addAll(imported)
             persistPoints()
