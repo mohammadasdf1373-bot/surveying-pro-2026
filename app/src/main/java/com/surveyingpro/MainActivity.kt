@@ -1551,6 +1551,8 @@ class MainActivity : Activity() {
     }
 
     private fun createNativeDrawingTab(name: String) {
+        val previousId = activeNativeDrawingId
+        val previousCanvas = if (::nativeCadCanvas.isInitialized) nativeCadCanvas else null
         val id = java.util.UUID.randomUUID().toString()
         val canvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
             override fun onStatus(message: String) {
@@ -1571,7 +1573,13 @@ class MainActivity : Activity() {
             mapContainer.removeView(canvas)
             nativeCanvasesById.remove(id)
             nativeDrawingNames.remove(id)
-            status.text = "ساخت Drawing مستقل در موتور native ناموفق بود."
+            if (previousCanvas != null && nativeCanvasesById.containsKey(previousId)) {
+                activeNativeDrawingId = previousId
+                nativeCadCanvas = previousCanvas
+                previousCanvas.visibility = View.VISIBLE
+            }
+            renderNativeDrawingTabs()
+            status.text = "ساخت Drawing مستقل در موتور native ناموفق بود؛ نقشه قبلی حفظ شد."
             return
         }
         renderNativeDrawingTabs()
@@ -1715,7 +1723,7 @@ class MainActivity : Activity() {
                 ).create()
                 val page = document.startPage(pageInfo)
                 page.canvas.drawColor(Color.WHITE)
-                val margin = dp(24).toFloat()
+                val margin = 24f
                 val available = android.graphics.RectF(
                     margin, margin,
                     pageSize.first - margin, pageSize.second - margin
@@ -1963,6 +1971,9 @@ class MainActivity : Activity() {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }?.takeIf { !it.isNullOrBlank() } ?: (uri.lastPathSegment?.substringAfterLast('/') ?: "drawing.dwg")
             val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (extension !in setOf("gsi", "txt", "csv", "asc") && nativeCadCanvas.isNativeDirty()) {
+                createNativeDrawingTab(name)
+            }
             nativeDrawingNames[activeNativeDrawingId] = name
             renderNativeDrawingTabs()
             when (extension) {
