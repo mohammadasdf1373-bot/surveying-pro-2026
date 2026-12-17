@@ -1479,7 +1479,7 @@ class MainActivity : Activity() {
             val array = runCatching { JSONArray(raw) }.getOrNull()
                 ?: runCatching {
                     val objectValue = JSONObject(raw)
-                    objectValue.optJSONArray("layers") ?: objectValue.optJSONArray("items")
+                    objectValue.optJSONArray("layers") ?: objectValue.optJSONArray("items") ?: objectValue.optJSONArray("layerNames")
                 }.getOrNull()
             val fromJson = array?.let { values ->
                 (0 until values.length()).mapNotNull { index ->
