@@ -194,6 +194,8 @@ class MainActivity : Activity() {
         private const val SAVE_NATIVE_DWG = 1007
         private const val SAVE_NATIVE_DXF = 1008
         private const val SAVE_NATIVE_PDF = 1009
+        private const val SAVE_NATIVE_KML = 1010
+        private const val SAVE_NATIVE_KMZ = 1011
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -436,7 +438,8 @@ class MainActivity : Activity() {
             },
             "باز کردن GSI" to { openGsi() },
             "ورود DWG / DXF با uCAD" to { openUcadDwg() },
-            "خروجی DXF" to { requestDxf() },
+            "خروجی DXF" to { if (isNativeCanvasActive()) requestNativeSave(false) else requestDxf() },
+            "خروجی DWG / DXF / KML / KMZ" to { exportNativeDrawing() },
             "خروجی CSV" to { requestCsv() },
             "نقشه جدید" to { if (isNativeCanvasActive()) createNativeDrawingTab("New Drawing") else newDrawing() },
             "مدیریت نقشه‌ها" to { if (isNativeCanvasActive()) showNativeDrawingManager() else showDrawingManager() },
@@ -1764,6 +1767,168 @@ class MainActivity : Activity() {
             .show()
     }
 
+
+    private fun exportNativeDrawing() {
+        if (!isNativeCanvasActive() || !nativeCadCanvas.isDrawingLoaded()) {
+            status.text = "برای خروجی، ابتدا یک Drawing را در بوم native باز کن."
+            return
+        }
+        AlertDialog.Builder(this).setTitle("فرمت خروجی")
+            .setItems(arrayOf("DWG", "DXF", "KML", "KMZ", "PDF")) { _, which ->
+                when (which) {
+                    0 -> requestNativeSave(true)
+                    1 -> requestNativeSave(false)
+                    2, 3 -> {
+                        val kmz = which == 3
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = if (kmz) "application/vnd.google-earth.kmz" else "application/vnd.google-earth.kml+xml"
+                            putExtra(Intent.EXTRA_TITLE, if (kmz) "drawing.kmz" else "drawing.kml")
+                        }
+                        startActivityForResult(intent, if (kmz) SAVE_NATIVE_KMZ else SAVE_NATIVE_KML)
+                    }
+                    4 -> printNativeDrawing()
+                }
+            }.setNegativeButton("انصراف", null).show()
+    }
+
+    private fun writeNativeKml(uri: Uri, asKmz: Boolean) {
+        val canvas = nativeCadCanvas
+        if (!isNativeCanvasActive() || !canvas.isDrawingLoaded()) {
+            status.text = "Drawing native برای خروجی KML/KMZ فعال نیست."
+            return
+        }
+        val epsg = canvas.getNativeCrsEpsg()
+        if (epsg != 4326 && epsg != 3857 && epsg !in 32601..32660 && epsg !in 32701..32760) {
+            status.text = "EPSG:$epsg برای تبدیل مطمئن KML پشتیبانی نمی‌شود؛ CRS معتبر WGS84 یا UTM تنظیم کن."
+            return
+        }
+        val title = nativeDrawingNames[activeNativeDrawingId] ?: "Surveying Pro"
+        status.text = "در حال استخراج عوارض و تبدیل مختصات به WGS84…"
+        thread(name = "native-kml-export") {
+            val temp = java.io.File(cacheDir, "native-export-${System.currentTimeMillis()}.geojson")
+            try {
+                val message = canvas.exportNativeGeoJson(temp)
+                if (!temp.isFile || temp.length() == 0L) throw Exception(message.ifBlank { "خروجی GeoJSON ساخته نشد." })
+                val kml = buildKmlDocument(JSONObject(temp.readText(Charsets.UTF_8)), epsg, title)
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    if (asKmz) {
+                        java.util.zip.ZipOutputStream(output).use { zip ->
+                            zip.putNextEntry(java.util.zip.ZipEntry("doc.kml"))
+                            zip.write(kml.toByteArray(Charsets.UTF_8))
+                            zip.closeEntry()
+                        }
+                    } else output.write(kml.toByteArray(Charsets.UTF_8))
+                } ?: throw Exception("محل ذخیره فایل باز نشد.")
+                runOnUiThread { status.text = if (asKmz) "KMZ با مختصات WGS84 ذخیره شد." else "KML با مختصات WGS84 ذخیره شد." }
+            } catch (error: Exception) {
+                runOnUiThread { status.text = "خروجی KML/KMZ ناموفق بود: ${error.message ?: "خطای نامشخص"}" }
+            } finally { temp.delete() }
+        }
+    }
+
+    private fun buildKmlDocument(root: JSONObject, epsg: Int, title: String): String {
+        val features = root.optJSONArray("features") ?: JSONArray().apply {
+            if (root.optString("type") == "Feature") put(root)
+        }
+        if (features.length() == 0) throw Exception("هیچ عارضه‌ای در خروجی GIS پیدا نشد.")
+        val out = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>")
+        out.append(xmlEscape(title)).append("</name>")
+        for (i in 0 until features.length()) {
+            val feature = features.optJSONObject(i) ?: continue
+            val geometry = feature.optJSONObject("geometry") ?: continue
+            val props = feature.optJSONObject("properties") ?: JSONObject()
+            val name = props.optString("name").ifBlank { props.optString("id").ifBlank { props.optString("P").ifBlank { "Feature ${i + 1}" } } }
+            val desc = props.optString("description").ifBlank { props.optString("D") }
+            out.append("<Placemark><name>").append(xmlEscape(name)).append("</name>")
+            if (desc.isNotBlank()) out.append("<description>").append(xmlEscape(desc)).append("</description>")
+            appendKmlGeometry(out, geometry, epsg)
+            out.append("</Placemark>")
+        }
+        out.append("</Document></kml>")
+        return out.toString()
+    }
+
+    private fun appendKmlGeometry(out: StringBuilder, g: JSONObject, epsg: Int) {
+        when (g.optString("type")) {
+            "Point" -> out.append("<Point><coordinates>").append(kmlPosition(g.getJSONArray("coordinates"), epsg)).append("</coordinates></Point>")
+            "MultiPoint" -> {
+                out.append("<MultiGeometry>"); val a = g.getJSONArray("coordinates")
+                for (i in 0 until a.length()) out.append("<Point><coordinates>").append(kmlPosition(a.getJSONArray(i), epsg)).append("</coordinates></Point>")
+                out.append("</MultiGeometry>")
+            }
+            "LineString" -> out.append("<LineString><tessellate>1</tessellate><coordinates>").append(kmlLine(g.getJSONArray("coordinates"), epsg)).append("</coordinates></LineString>")
+            "MultiLineString" -> {
+                out.append("<MultiGeometry>"); val a = g.getJSONArray("coordinates")
+                for (i in 0 until a.length()) out.append("<LineString><tessellate>1</tessellate><coordinates>").append(kmlLine(a.getJSONArray(i), epsg)).append("</coordinates></LineString>")
+                out.append("</MultiGeometry>")
+            }
+            "Polygon" -> appendKmlPolygon(out, g.getJSONArray("coordinates"), epsg)
+            "MultiPolygon" -> {
+                out.append("<MultiGeometry>"); val a = g.getJSONArray("coordinates")
+                for (i in 0 until a.length()) appendKmlPolygon(out, a.getJSONArray(i), epsg)
+                out.append("</MultiGeometry>")
+            }
+            "GeometryCollection" -> {
+                out.append("<MultiGeometry>"); val a = g.getJSONArray("geometries")
+                for (i in 0 until a.length()) a.optJSONObject(i)?.let { appendKmlGeometry(out, it, epsg) }
+                out.append("</MultiGeometry>")
+            }
+            else -> throw Exception("نوع هندسه ${g.optString("type")} پشتیبانی نشده است.")
+        }
+    }
+
+    private fun appendKmlPolygon(out: StringBuilder, rings: JSONArray, epsg: Int) {
+        if (rings.length() == 0) return
+        out.append("<Polygon><outerBoundaryIs><LinearRing><coordinates>").append(kmlLine(rings.getJSONArray(0), epsg))
+            .append("</coordinates></LinearRing></outerBoundaryIs>")
+        for (i in 1 until rings.length()) out.append("<innerBoundaryIs><LinearRing><coordinates>")
+            .append(kmlLine(rings.getJSONArray(i), epsg)).append("</coordinates></LinearRing></innerBoundaryIs>")
+        out.append("</Polygon>")
+    }
+
+    private fun kmlLine(points: JSONArray, epsg: Int): String =
+        (0 until points.length()).joinToString(" ") { kmlPosition(points.getJSONArray(it), epsg) }
+
+    private fun kmlPosition(p: JSONArray, epsg: Int): String {
+        val x = p.getDouble(0); val y = p.getDouble(1); val z = if (p.length() > 2) p.optDouble(2, 0.0) else 0.0
+        val ll = when (epsg) {
+            4326 -> x to y
+            3857 -> {
+                val r = 6378137.0
+                Math.toDegrees(x / r) to Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.exp(y / r)) - Math.PI / 2.0)
+            }
+            else -> utmToWgs84(x, y, epsg % 100, epsg in 32701..32760)
+        }
+        if (!ll.first.isFinite() || !ll.second.isFinite() || ll.first !in -180.0..180.0 || ll.second !in -90.0..90.0)
+            throw Exception("مختصات تبدیل‌شده خارج از محدوده WGS84 است.")
+        return "${String.format(Locale.US, "%.8f", ll.first)},${String.format(Locale.US, "%.8f", ll.second)},${String.format(Locale.US, "%.3f", z)}"
+    }
+
+    private fun utmToWgs84(e: Double, n: Double, zone: Int, south: Boolean): Pair<Double, Double> {
+        val a = 6378137.0; val ecc = 0.00669437999014; val ep = ecc / (1.0 - ecc); val k = 0.9996
+        val x = e - 500000.0; val y = n - if (south) 10000000.0 else 0.0
+        val m = y / k
+        val mu = m / (a * (1.0 - ecc/4.0 - 3.0*ecc*ecc/64.0 - 5.0*ecc*ecc*ecc/256.0))
+        val e1 = (1.0 - kotlin.math.sqrt(1.0-ecc)) / (1.0 + kotlin.math.sqrt(1.0-ecc))
+        val e12=e1*e1; val e13=e12*e1; val e14=e13*e1
+        val phi = mu + (3.0*e1/2.0-27.0*e13/32.0)*kotlin.math.sin(2.0*mu) +
+            (21.0*e12/16.0-55.0*e14/32.0)*kotlin.math.sin(4.0*mu) +
+            151.0*e13/96.0*kotlin.math.sin(6.0*mu) + 1097.0*e14/512.0*kotlin.math.sin(8.0*mu)
+        val sin=kotlin.math.sin(phi); val cos=kotlin.math.cos(phi); val tan=kotlin.math.tan(phi)
+        val nn=a/kotlin.math.sqrt(1.0-ecc*sin*sin); val t=tan*tan; val c=ep*cos*cos
+        val rr=a*(1.0-ecc)/Math.pow(1.0-ecc*sin*sin,1.5)
+        val d=x/(nn*k); val d2=d*d; val d3=d2*d; val d4=d3*d; val d5=d4*d; val d6=d5*d
+        val lat=phi-(nn*tan/rr)*(d2/2.0-(5.0+3.0*t+10.0*c-4.0*c*c-9.0*ep)*d4/24.0+
+            (61.0+90.0*t+298.0*c+45.0*t*t-252.0*ep-3.0*c*c)*d6/720.0)
+        val lon=(d-(1.0+2.0*t+c)*d3/6.0+(5.0-2.0*t+28.0*c-3.0*c*c+8.0*ep+24.0*t*t)*d5/120.0)/cos
+        val lon0=Math.toRadians((zone-1)*6-180+3)
+        return Math.toDegrees(lon0+lon) to Math.toDegrees(lat)
+    }
+
+    private fun xmlEscape(v: String): String = v.replace("&","&amp;").replace("<","&lt;")
+        .replace(">","&gt;").replace("\"", "&quot;").replace("'","&apos;")
+
     private fun printNativeDrawing() {
         if (!isNativeCanvasActive() || !nativeCadCanvas.isDrawingLoaded()) {
             status.text = "برای چاپ، ابتدا یک Drawing را در بوم native باز کن."
@@ -2061,6 +2226,13 @@ class MainActivity : Activity() {
             if (resultCode != RESULT_OK) return
             val uri = data?.data ?: return
             writeNativePdf(uri)
+            return
+        }
+
+        if (requestCode == SAVE_NATIVE_KML || requestCode == SAVE_NATIVE_KMZ) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            writeNativeKml(uri, requestCode == SAVE_NATIVE_KMZ)
             return
         }
 
