@@ -361,8 +361,11 @@ class MainActivity : Activity() {
                 }
             },
             "قطع ترسیم خودکار" to {
-                autoLineEnabled = false
-                status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
+                if (isNativeCanvasActive()) status.text = "ترسیم خودکار برداشت در بوم native هنوز متصل نیست؛ خطی تغییر نکرد."
+                else {
+                    autoLineEnabled = false
+                    status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
+                }
             },
             "پایان خط" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(false)
@@ -374,10 +377,13 @@ class MainActivity : Activity() {
             },
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() },
             "پاک‌کردن خطوط" to {
-                lines.clear()
-                activeLine.clear()
-                plot.setData(points, lines, activeLine, designSurface)
-                status.text = "خطوط پاک شدند؛ نقاط حفظ شدند."
+                if (isNativeCanvasActive()) status.text = "پاک‌کردن گروهی خطوط native هنوز پیاده‌سازی نشده؛ هیچ عارضه‌ای حذف نشد."
+                else {
+                    lines.clear()
+                    activeLine.clear()
+                    plot.setData(points, lines, activeLine, designSurface)
+                    status.text = "خطوط نقشه‌برداری پاک شدند؛ نقاط حفظ شدند."
+                }
             }
         ))
         category("اندازه", Color.rgb(83, 117, 151), listOf(
@@ -407,8 +413,14 @@ class MainActivity : Activity() {
             "مدیریت لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayers() }
         ))
         category("سطح", Color.rgb(105, 83, 155), listOf(
-            "تعریف سطح طراحی" to { configureDesignSurface() },
-            "شروع کنترل سطح" to { startSurfaceControl() },
+            "تعریف سطح طراحی" to {
+                if (isNativeCanvasActive()) status.text = "سطح طراحی فعلاً بر اساس مدل برداشت Surveying Pro محاسبه می‌شود؛ ابتدا به نقشه‌برداری برگرد."
+                else configureDesignSurface()
+            },
+            "شروع کنترل سطح" to {
+                if (isNativeCanvasActive()) status.text = "کنترل سطح native هنوز به جریان برداشت توتال‌استیشن متصل نیست."
+                else startSurfaceControl()
+            },
             "توقف کنترل" to { stopSurfaceControl() }
         ))
         category("توتال", Color.rgb(26, 130, 102), listOf(
