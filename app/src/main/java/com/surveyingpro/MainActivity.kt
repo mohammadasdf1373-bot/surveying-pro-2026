@@ -719,6 +719,22 @@ class MainActivity : Activity() {
         root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
         root.addView(categoryScroll, LinearLayout.LayoutParams(-1, dp(54)))
         
+        // Minimal file-first interface: hide every tool/control and keep one Open File action.
+        root.removeAllViews()
+        val openFileButton = Button(this).apply {
+            text = "Open File"
+            textSize = 16f
+            isAllCaps = false
+            minHeight = dp(52)
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0, 125, 165))
+            setOnClickListener { openUcadDwg() }
+        }
+        root.addView(openFileButton, LinearLayout.LayoutParams(-1, dp(56)))
+        plot.visibility = View.GONE
+        nativeCadCanvas.visibility = View.VISIBLE
+        root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
+
         setContentView(root)
         restoreDrawings()
         restoreAlignmentGroup()
