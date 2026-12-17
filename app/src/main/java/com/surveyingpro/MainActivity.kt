@@ -3896,23 +3896,55 @@ class MainActivity : Activity() {
         pendingGsiRecord.clear()
         // Append only: never clear previously surveyed points.
         points.add(measuredPoint)
-        // Each live measurement becomes the next vertex without manual point selection.
-        if (autoLineEnabled) {
+        val nativeCanvasForSurvey = if (isNativeCanvasActive()) nativeCadCanvas else null
+        val connectToNativePolyline = nativeCanvasForSurvey != null && autoLineEnabled
+        // Keep the legacy in-memory line only when the legacy renderer is active.
+        if (autoLineEnabled && nativeCanvasForSurvey == null) {
             val vertex = Vertex(measuredPoint.east(), measuredPoint.north(), measuredPoint.elev())
             val previous = activeLine.lastOrNull()
             if (previous == null || previous.e != vertex.e || previous.n != vertex.n) activeLine.add(vertex)
         }
         persistPoints()
         val surfaceMessage = if (surfaceControlActive) surfaceResultFor(measuredPoint) else null
+        if (nativeCanvasForSurvey != null) {
+            val properties = JSONObject()
+                .put("id", measuredPoint.id)
+                .put("description", measuredPoint.description)
+                .put("easting", measuredPoint.east())
+                .put("northing", measuredPoint.north())
+                .put("elevation", measuredPoint.elev())
+            val geometry = JSONObject().put("type", "Point").put("coordinates",
+                JSONArray().put(measuredPoint.east()).put(measuredPoint.north()).put(measuredPoint.elev()))
+            val feature = JSONObject().put("type", "Feature")
+                .put("properties", properties).put("geometry", geometry)
+            val geoJson = JSONObject().put("type", "FeatureCollection")
+                .put("features", JSONArray().put(feature)).toString()
+            thread(name = "native-live-survey-point") {
+                val pointResult = nativeCanvasForSurvey.importSurveyGeoJson(geoJson, "GSI Points")
+                val lineResult = if (connectToNativePolyline)
+                    nativeCanvasForSurvey.appendNativeSurveyVertex(measuredPoint.east(), measuredPoint.north()) else ""
+                runOnUiThread {
+                    if (activeNativeDrawingId.isNotBlank() && nativeCadCanvas === nativeCanvasForSurvey) {
+                        status.text = surfaceMessage ?: if (connectToNativePolyline) {
+                            "نقطه ${measuredPoint.id} به لایه GSI Points وارد و به پلی‌لاین native ارسال شد. $lineResult"
+                        } else {
+                            "نقطه ${measuredPoint.id} دریافت شد و به بوم uCAD ارسال شد. $pointResult"
+                        }
+                    }
+                }
+            }
+        }
         runOnUiThread {
             pointList.text = points.takeLast(80).joinToString("\n") {
-                "●  ${it.id}  |  X=${formatMeters(it.east())}  Y=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
+                "●  ${it.id}  |  E=${formatMeters(it.east())}  N=${formatMeters(it.north())}  Z=${formatMeters(it.elev())}" + if (it.description.isNotBlank()) " | ${it.description}" else ""
             }
-            plot.setData(points, lines, activeLine, designSurface)
-            status.text = surfaceMessage ?: if (autoLineEnabled) {
-                "نقطه ${measuredPoint.id} ثبت و به خط جاری وصل شد | رأس‌های خط: ${activeLine.size}"
-            } else {
-                "نقطه ${measuredPoint.id} ثبت شد | مجموع نقاط: ${points.size}"
+            if (nativeCanvasForSurvey == null) plot.setData(points, lines, activeLine, designSurface)
+            if (nativeCanvasForSurvey == null) {
+                status.text = surfaceMessage ?: if (autoLineEnabled) {
+                    "نقطه ${measuredPoint.id} ثبت و به خط جاری وصل شد | رأس‌های خط: ${activeLine.size}"
+                } else {
+                    "نقطه ${measuredPoint.id} ثبت شد | مجموع نقاط: ${points.size}"
+                }
             }
         }
     }
