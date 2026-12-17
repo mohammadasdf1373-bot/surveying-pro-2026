@@ -393,24 +393,24 @@ class MainActivity : Activity() {
             }
         ))
         category("اندازه", Color.rgb(83, 117, 151), listOf(
-            "LINE مستقل" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine()
-                else status.text = "برای LINE مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+            "LINE" to {
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false)
+                else status.text = "ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
             },
-            "POLELINE مستقل" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activatePolyline()
-                else status.text = "برای POLELINE مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+            "POLELINE" to {
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, true)
+                else status.text = "ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
             },
-            "AREA مستقل" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateArea()
-                else status.text = "برای AREA مستقل ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
+            "AREA" to {
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA, false)
+                else status.text = "ابتدا یک نقشه را در بوم اصلی uCAD باز کن."
             },
             "پایان" to { finishMeasurementCommand() },
             "لغو فرمان" to { cancelMeasurementCommand() },
             "Undo رأس" to { undoMeasurementCommand() },
             "پاک‌کردن مستقل" to { clearMeasurementResults() },
             "فاصله دو نقطه" to {
-                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine()
+                if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false)
                 else status.text = "برای اندازه‌گیری فاصله، ابتدا نقشه را در بوم اصلی uCAD باز کن."
             },
             "پاک‌کردن اندازه‌های مستقل" to { independentMeasureOverlay.clearAll() }
@@ -522,8 +522,8 @@ class MainActivity : Activity() {
             "قلم آزاد" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_PEN) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD اندازه", Color.rgb(70, 103, 150), listOf(
-            "فاصله" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateLine() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "مساحت" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) independentMeasureOverlay.activateArea() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "فاصله" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE, false) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "مساحت" to { if (isNativeCanvasActive() && nativeCadCanvas.isDrawingLoaded()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA, false) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "پایان فرمان" to { finishMeasurementCommand() },
@@ -1173,7 +1173,6 @@ class MainActivity : Activity() {
 
     private fun finishMeasurementCommand() {
         when {
-            ::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive() -> independentMeasureOverlay.finishCurrent()
             isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.finishNativeMeasure()
             else -> status.text = "فرمان اندازه‌گیری فعالی برای پایان وجود ندارد."
         }
@@ -1181,7 +1180,6 @@ class MainActivity : Activity() {
 
     private fun cancelMeasurementCommand() {
         when {
-            ::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive() -> independentMeasureOverlay.cancelCurrent()
             isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.cancelNativeMeasure()
             else -> status.text = "فرمان اندازه‌گیری فعالی برای لغو وجود ندارد."
         }
@@ -1189,7 +1187,6 @@ class MainActivity : Activity() {
 
     private fun undoMeasurementCommand() {
         when {
-            ::independentMeasureOverlay.isInitialized && independentMeasureOverlay.isActive() -> independentMeasureOverlay.undo()
             isNativeCanvasActive() && nativeCadCanvas.hasActiveNativeMeasureTool() -> nativeCadCanvas.undoNativeMeasure()
             else -> status.text = "مرحله‌ای برای Undo در اندازه‌گیری فعال وجود ندارد."
         }
