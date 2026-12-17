@@ -40,9 +40,10 @@ object KmlKmzImporter {
                             require(total <= 64 * 1024 * 1024) { "حجم doc.kml بیش از حد مجاز است." }
                             out.write(buffer, 0, n)
                         }
-                        if (first == null) first = out.toByteArray()
-                        if (entry.name.substringAfterLast('/') == "doc.kml") {
-                            selected = first
+                        val current = out.toByteArray()
+                        if (first == null) first = current
+                        if (entry.name.substringAfterLast('/').equals("doc.kml", true)) {
+                            selected = current
                             break
                         }
                     }
