@@ -318,7 +318,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /**
      * Creates a blank document through the pinned uCAD bridge. Survey imports
-     * then enter this same native drawing rather than a parallel PlotView model.
+     * then enter this same native drawing rather than a parallel drawing model.
      */
     public boolean createNativeDrawing(String name) {
         long h = handle;
