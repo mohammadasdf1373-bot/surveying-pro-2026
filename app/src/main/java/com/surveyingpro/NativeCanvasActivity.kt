@@ -151,12 +151,17 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun createCanvas(): NativeCadCanvasView {
-        lateinit var created: NativeCadCanvasView
-        created = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
+        // The view reports its initial "engine ready" status from inside its
+        // constructor, before the Kotlin variable can receive the instance.
+        var created: NativeCadCanvasView? = null
+        val listener = object : NativeCadCanvasView.Listener {
             override fun onStatus(message: String) {
-                onCanvasStatus(created, message)
+                val source = created
+                if (source != null) onCanvasStatus(source, message)
+                else if (::status.isInitialized) status.text = message
             }
-        })
+        }
+        created = NativeCadCanvasView(this, listener)
         return created
     }
 
@@ -183,12 +188,14 @@ class NativeCanvasActivity : Activity() {
             .setPositiveButton("ایجاد") { _, _ ->
                 val name = nameInput.text.toString().trim().ifEmpty { "Drawing ${drawings.size + 1}" }
                 val previous = canvas
+                val previousIsTab = drawings.any { it.canvas === previous }
                 val next = createCanvas()
                 showCanvas(next)
                 if (next.createNativeDrawing(name)) {
                     val tab = DrawingTab(UUID.randomUUID().toString(), name, next)
                     drawings.add(tab)
                     activeTabId = tab.id
+                    if (!previousIsTab) previous.releaseEngine()
                     refreshTabs()
                     status.text = "Drawing «$name» ساخته شد."
                 } else {
@@ -495,9 +502,12 @@ class NativeCanvasActivity : Activity() {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) { }
         val displayName = queryDisplayName(uri) ?: "drawing"
+        val previous = canvas
+        val previousIsTab = drawings.any { it.canvas === previous }
         val next = createCanvas()
         pendingTabName = displayName
         showCanvas(next)
+        if (!previousIsTab) previous.releaseEngine()
         status.text = "در حال بازکردن $displayName در موتور native uCAD…"
         next.openDrawing(uri, displayName)
     }
