@@ -2398,8 +2398,33 @@ class MainActivity : Activity() {
         showGpsIndicator()
     }
 
+    private fun promptGpsDrawingCrs() {
+        val editor = EditText(this).apply {
+            hint = "EPSG (4326 یا UTM مثل 32638)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("4326")
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("سیستم مختصات برای GPS")
+            .setMessage("نقشهٔ فعلی CRS ندارد. برای تبدیل صحیح GPS به مختصات نقشه، EPSG واقعی نقشه را وارد کن. اگر نقشه مختصات جغرافیایی دارد 4326 و اگر UTM است کد زون و نیم‌کرهٔ صحیح را وارد کن.")
+            .setView(editor)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ثبت CRS و فعال‌سازی GPS") { _, _ ->
+                val epsg = editor.text.toString().trim().toIntOrNull()
+                if (epsg == null || !nativeCadCanvas.setNativeCrsEpsg(epsg)) {
+                    status.text = "EPSG معتبر نیست یا موتور uCAD آن را نپذیرفت؛ GPS فعال نشد."
+                } else showGpsIndicator()
+            }
+            .show()
+    }
+
     // Start live GPS tracking on the existing CAD canvas; no second map or imagery.
     private fun showGpsIndicator() {
+        if (isNativeCanvasActive() && nativeCadCanvas.nativeGpsNeedsCrs()) {
+            promptGpsDrawingCrs()
+            return
+        }
         gpsTrackingEnabled = true
         if (isNativeCanvasActive()) {
             status.text = "GPS فعال شد؛ موقعیت زنده به موتور اصلی uCAD ارسال می‌شود."
