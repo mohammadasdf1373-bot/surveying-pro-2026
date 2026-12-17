@@ -172,6 +172,7 @@ class MainActivity : Activity() {
     private val nativeCanvasesById = linkedMapOf<String, NativeCadCanvasView>()
     private val nativeDrawingNames = linkedMapOf<String, String>()
     private var activeNativeDrawingId: String = ""
+    private var pendingPdfPageSize: Pair<Int, Int> = 595 to 842
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
 
@@ -1474,6 +1475,229 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("بستن", null)
             .show()
+    }
+
+
+    private fun renderNativeDrawingTabs() {
+        if (!::mapTabs.isInitialized) return
+        mapTabs.removeAllViews()
+        nativeCanvasesById.forEach { (id, _) ->
+            val selected = id == activeNativeDrawingId
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(5), dp(2), dp(5), dp(2))
+                background = GradientDrawable().apply {
+                    setColor(if (selected) Color.rgb(224, 239, 246) else Color.rgb(246, 248, 249))
+                    cornerRadius = dp(4).toFloat()
+                    setStroke(dp(1), if (selected) Color.rgb(0, 117, 153) else Color.rgb(194, 204, 211))
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { activateNativeDrawingTab(id) }
+            }
+            val close = TextView(this).apply {
+                text = "×"
+                textSize = 17f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(190, 88, 72))
+                setPadding(dp(5), 0, dp(5), 0)
+                isClickable = true
+                setOnClickListener { closeNativeDrawingTab(id) }
+            }
+            val title = TextView(this).apply {
+                text = nativeDrawingNames[id] ?: "New Drawing"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(35, 54, 68))
+                maxLines = 1
+                maxWidth = dp(150)
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(4), 0, dp(7), 0)
+                isClickable = true
+                setOnClickListener { activateNativeDrawingTab(id) }
+            }
+            tab.addView(close, LinearLayout.LayoutParams(dp(24), dp(28)))
+            tab.addView(title, LinearLayout.LayoutParams(-2, dp(28)))
+            mapTabs.addView(tab, LinearLayout.LayoutParams(-2, dp(32)).apply {
+                setMargins(dp(2), 0, dp(4), 0)
+            })
+        }
+        mapTabs.addView(TextView(this).apply {
+            text = "+"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(62, 78, 89))
+            setPadding(dp(10), 0, dp(10), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { createNativeDrawingTab("New Drawing") }
+        }, LinearLayout.LayoutParams(dp(42), dp(32)))
+    }
+
+    private fun activateNativeDrawingTab(id: String) {
+        val target = nativeCanvasesById[id] ?: return
+        if (id == activeNativeDrawingId) return
+        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.visibility = View.GONE
+        activeNativeDrawingId = id
+        nativeCadCanvas = target
+        plot.visibility = View.GONE
+        target.visibility = View.VISIBLE
+        target.onHostResume()
+        renderNativeDrawingTabs()
+        status.text = "Drawing «${nativeDrawingNames[id] ?: "New Drawing"}» فعال شد."
+    }
+
+    private fun createNativeDrawingTab(name: String) {
+        val id = java.util.UUID.randomUUID().toString()
+        val canvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
+            override fun onStatus(message: String) {
+                if (::status.isInitialized && activeNativeDrawingId == id) status.text = message
+            }
+        })
+        canvas.visibility = View.GONE
+        mapContainer.addView(canvas, 1, FrameLayout.LayoutParams(-1, -1))
+        nativeCanvasesById[id] = canvas
+        nativeDrawingNames[id] = name
+        if (::nativeCadCanvas.isInitialized) nativeCadCanvas.visibility = View.GONE
+        activeNativeDrawingId = id
+        nativeCadCanvas = canvas
+        plot.visibility = View.GONE
+        canvas.visibility = View.VISIBLE
+        if (!canvas.createNativeDrawing(name)) {
+            canvas.releaseEngine()
+            mapContainer.removeView(canvas)
+            nativeCanvasesById.remove(id)
+            nativeDrawingNames.remove(id)
+            status.text = "ساخت Drawing مستقل در موتور native ناموفق بود."
+            return
+        }
+        renderNativeDrawingTabs()
+        status.text = "Drawing مستقل «$name» ساخته شد."
+    }
+
+    private fun closeNativeDrawingTab(id: String) {
+        val canvas = nativeCanvasesById[id] ?: return
+        val closeNow = {
+            val wasActive = id == activeNativeDrawingId
+            canvas.releaseEngine()
+            mapContainer.removeView(canvas)
+            nativeCanvasesById.remove(id)
+            nativeDrawingNames.remove(id)
+            if (nativeCanvasesById.isEmpty()) {
+                createNativeDrawingTab("New Drawing")
+            } else if (wasActive) {
+                val nextId = nativeCanvasesById.keys.last()
+                activeNativeDrawingId = nextId
+                nativeCadCanvas = nativeCanvasesById.getValue(nextId)
+                nativeCadCanvas.visibility = View.VISIBLE
+                nativeCadCanvas.onHostResume()
+                renderNativeDrawingTabs()
+            } else {
+                renderNativeDrawingTabs()
+            }
+            status.text = "Drawing بسته شد."
+        }
+        if (canvas.isNativeDirty()) {
+            AlertDialog.Builder(this)
+                .setTitle("بستن Drawing")
+                .setMessage("تغییرات این نقشه ذخیره نشده‌اند. اگر ادامه بدهی، این Drawing بسته می‌شود.")
+                .setNegativeButton("انصراف", null)
+                .setPositiveButton("بستن بدون ذخیره") { _, _ -> closeNow() }
+                .show()
+        } else closeNow()
+    }
+
+    private fun saveNativeDrawingAs() {
+        if (!isNativeCanvasActive() || !nativeCadCanvas.isDrawingLoaded()) {
+            status.text = "برای ذخیره، ابتدا یک Drawing را در بوم native باز کن."
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("ذخیره Drawing")
+            .setItems(arrayOf("ذخیره به DWG", "ذخیره به DXF")) { _, which ->
+                val asDwg = which == 0
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (asDwg) "application/acad" else "application/dxf"
+                    putExtra(Intent.EXTRA_TITLE, if (asDwg) "drawing.dwg" else "drawing.dxf")
+                }
+                startActivityForResult(intent, if (asDwg) SAVE_NATIVE_DWG else SAVE_NATIVE_DXF)
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun printNativeDrawing() {
+        if (!isNativeCanvasActive() || !nativeCadCanvas.isDrawingLoaded()) {
+            status.text = "برای چاپ، ابتدا یک Drawing را در بوم native باز کن."
+            return
+        }
+        val options = arrayOf("A4 عمودی", "A4 افقی", "A5 عمودی", "A5 افقی")
+        AlertDialog.Builder(this)
+            .setTitle("اندازه کاغذ و جهت چاپ")
+            .setItems(options) { _, which ->
+                pendingPdfPageSize = when (which) {
+                    1 -> 842 to 595
+                    2 -> 420 to 595
+                    3 -> 595 to 420
+                    else -> 595 to 842
+                }
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_TITLE, "survey-map.pdf")
+                }
+                startActivityForResult(intent, SAVE_NATIVE_PDF)
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun writeNativePdf(uri: Uri) {
+        val canvas = nativeCadCanvas
+        val pageSize = pendingPdfPageSize
+        status.text = "در حال آماده‌سازی PDF از محدودهٔ قابل مشاهدهٔ نقشه…"
+        thread(name = "native-pdf-export") {
+            var document: android.graphics.pdf.PdfDocument? = null
+            try {
+                val bytes = canvas.renderNativeImage(4096)
+                    ?: throw Exception("موتور native تصویر نقشه را برنگرداند.")
+                val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw Exception("تصویر خروجی موتور قابل رمزگشایی نیست.")
+                document = android.graphics.pdf.PdfDocument()
+                val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(
+                    pageSize.first, pageSize.second, 1
+                ).create()
+                val page = document.startPage(pageInfo)
+                page.canvas.drawColor(Color.WHITE)
+                val margin = dp(24).toFloat()
+                val available = android.graphics.RectF(
+                    margin, margin,
+                    pageSize.first - margin, pageSize.second - margin
+                )
+                val scale = minOf(available.width() / bitmap.width, available.height() / bitmap.height)
+                val width = bitmap.width * scale
+                val height = bitmap.height * scale
+                val destination = android.graphics.RectF(
+                    available.centerX() - width / 2f,
+                    available.centerY() - height / 2f,
+                    available.centerX() + width / 2f,
+                    available.centerY() + height / 2f
+                )
+                page.canvas.drawBitmap(bitmap, null, destination,
+                    android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                document.finishPage(page)
+                contentResolver.openOutputStream(uri)?.use { document.writeTo(it) }
+                    ?: throw Exception("محل ذخیره PDF باز نشد.")
+                bitmap.recycle()
+                runOnUiThread { status.text = "PDF نقشهٔ قابل مشاهده با موفقیت ذخیره شد." }
+            } catch (error: Exception) {
+                runOnUiThread { status.text = "ساخت PDF ناموفق بود: ${error.message ?: "خطای نامشخص"}" }
+            } finally {
+                try { document?.close() } catch (_: Exception) {}
+            }
+        }
     }
 
     private fun showNativeCadCanvas() {
