@@ -2095,37 +2095,74 @@ class MainActivity : Activity() {
 
     private fun showOrdinateResultDialog(raw: String) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        fun valueFor(pattern: String): String? =
-            Regex(pattern, RegexOption.IGNORE_CASE).find(raw)?.groupValues?.getOrNull(1)
-        val east = valueFor("""\b(?:EASTING|E)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
-            ?: valueFor("""\bX\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
-        val north = valueFor("""\b(?:NORTHING|N)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
-            ?: valueFor("""\bY\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
-        val elevation = valueFor("""\b(?:ELEVATION|HEIGHT|Z|H)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
-        if (east != null || north != null || elevation != null) {
-            val rows = listOf("E" to east, "N" to north, "Z" to elevation).filter { it.second != null }
-            val labels = rows.map { "${it.first} = ${it.second}" }.toTypedArray()
+        val jsonObject = runCatching { JSONObject(raw.trim()) }.getOrNull()
+        val jsonArray = runCatching { JSONArray(raw.trim()) }.getOrNull()
+
+        fun jsonValue(vararg keys: String): String? {
+            val obj = jsonObject ?: return null
+            for (key in keys) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val value = obj.opt(key)
+                    val text = value?.toString()?.trim().orEmpty()
+                    if (text.isNotEmpty() && text != "null") return text
+                }
+            }
+            return null
+        }
+        val coordinates = jsonObject?.optJSONArray("coordinates")
+            ?: jsonObject?.optJSONObject("geometry")?.optJSONArray("coordinates")
+            ?: jsonArray
+        fun coordinate(index: Int): String? =
+            if (coordinates != null && coordinates.length() > index && !coordinates.isNull(index))
+                coordinates.opt(index)?.toString() else null
+        fun textValue(vararg patterns: String): String? {
+            for (pattern in patterns) {
+                val match = Regex(pattern, RegexOption.IGNORE_CASE).find(raw)
+                val value = match?.groupValues?.getOrNull(1)?.trim()
+                if (!value.isNullOrBlank()) return value
+            }
+            return null
+        }
+
+        val east = jsonValue("easting", "east", "E", "x", "X")
+            ?: textValue("""\b(?:EASTING|EAST|E|X)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+            ?: coordinate(0)
+        val north = jsonValue("northing", "north", "N", "y", "Y")
+            ?: textValue("""\b(?:NORTHING|NORTH|N|Y)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+            ?: coordinate(1)
+        val elevation = jsonValue("elevation", "height", "Z", "z", "H", "h")
+            ?: textValue("""\b(?:ELEVATION|HEIGHT|Z|H)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+            ?: coordinate(2)
+            ?: "0"
+
+        if (east != null || north != null) {
+            val rows = listOf(
+                "مختصات شرقی (E)" to (east ?: "—"),
+                "مختصات شمالی (N)" to (north ?: "—"),
+                "ارتفاع (Z)" to elevation
+            )
+            val labels = rows.map { "${it.first}    ${it.second}" }.toTypedArray()
             AlertDialog.Builder(this)
-                .setTitle("مختصات Ordinate")
+                .setTitle("مختصات نقطه انتخاب‌شده")
                 .setItems(labels) { _, which ->
                     val (axis, value) = rows[which]
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText(axis, value))
-                    status.text = "مختصات $axis کپی شد."
+                    status.text = "$axis کپی شد."
                 }
                 .setPositiveButton("کپی همه") { _, _ ->
-                    val all = rows.joinToString("\n") { "${it.first} = ${it.second}" }
+                    val all = rows.joinToString("\n") { "${it.first}: ${it.second}" }
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("E N Z", all))
-                    status.text = "مختصات نقطه کپی شد."
+                    status.text = "مختصات E، N و Z کپی شد."
                 }
                 .setNegativeButton("بستن", null)
                 .show()
         } else {
             AlertDialog.Builder(this)
-                .setTitle("خروجی نقطه از موتور native")
+                .setTitle("اطلاعات عارضه از موتور native")
                 .setMessage(raw)
                 .setPositiveButton("کپی متن") { _, _ ->
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Native point", raw))
-                    status.text = "اطلاعات نقطه کپی شد."
+                    status.text = "اطلاعات عارضه کپی شد."
                 }
                 .setNegativeButton("بستن", null)
                 .show()
