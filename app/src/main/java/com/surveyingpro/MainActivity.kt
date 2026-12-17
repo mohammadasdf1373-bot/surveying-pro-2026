@@ -912,7 +912,9 @@ class MainActivity : Activity() {
             }
         }
         sideTool("Ordinate", "X Y") {
-            status.text = "Ordinate هنوز در API native این نسخه پیاده‌سازی نشده است؛ برای جلوگیری از اجرای فرمان اشتباه غیرفعال است."
+            if (!nativeCadCanvas.activateOrdinateTool()) {
+                status.text = "فرمان Ordinate در بوم uCAD فعال نشد."
+            }
         }
         mapContainer.addView(rightTools, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = dp(5)
