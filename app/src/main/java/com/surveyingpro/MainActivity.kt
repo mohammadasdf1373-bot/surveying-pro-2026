@@ -1466,6 +1466,49 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, dp(46), 1f))
         panel.addView(visibilityRow)
+        val propertiesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        propertiesRow.addView(Button(this).apply {
+            text = "نمایش همه"
+            setOnClickListener {
+                status.text = if (nativeCadCanvas.showAllNativeLayers()) "همه لایه‌ها نمایش داده شدند." else "نمایش همه لایه‌ها انجام نشد."
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        propertiesRow.addView(Button(this).apply {
+            text = "ایزوله"
+            setOnClickListener {
+                askLayerName("ایزوله کردن لایه") { name ->
+                    status.text = if (nativeCadCanvas.isolateNativeLayer(name)) "لایه «$name» ایزوله شد." else "ایزوله‌کردن لایه ناموفق بود."
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        propertiesRow.addView(Button(this).apply {
+            text = "رنگ"
+            setOnClickListener {
+                askLayerName("تغییر رنگ لایه") { name ->
+                    val editor = EditText(this@MainActivity).apply {
+                        hint = "شماره رنگ ACI از 1 تا 255"
+                        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("رنگ لایه $name")
+                        .setView(editor)
+                        .setNegativeButton("انصراف", null)
+                        .setPositiveButton("اعمال") { _, _ ->
+                            val aci = editor.text.toString().toIntOrNull()
+                            status.text = if (aci != null && nativeCadCanvas.setNativeLayerColor(name, aci))
+                                "رنگ لایه «$name» تغییر کرد."
+                            else "شماره رنگ باید بین 1 تا 255 باشد یا موتور تغییر رنگ را نپذیرفت."
+                        }.show()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(propertiesRow)
+        })
         AlertDialog.Builder(this)
             .setTitle("لایه‌های موتور اصلی uCAD")
             .setView(panel)
