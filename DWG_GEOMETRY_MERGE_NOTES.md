@@ -1,5 +1,7 @@
-# DWG geometry merge
+# Retired legacy geometry merge path
 
-The uCAD workspace opens DWG files with the native engine. The user can then choose **انتقال هندسه** to export vector geometry as GeoJSON through the native GIS exporter. Surveying Pro streams the GeoJSON feature collection into `GeoJsonCadReader`, appends the resulting `CadEntity` objects to the active `PlotView` geometry store, and keeps existing survey points and CAD entities intact.
+This document describes a former workflow that exported native geometry to GeoJSON, parsed it into `CadEntity` objects, and appended it to the old `PlotView` geometry store.
 
-The transfer is isolated on `feature/ucad-dwg-geometry-merge-0.19` until CI and on-device DWG export/import are verified.
+That workflow has been retired. The legacy `GeometryStore`, `GeoJsonCadReader`, and `PlotView` pipeline have been removed from the active source tree.
+
+Do not use this document as implementation guidance for the current application. DWG/DXF display and editing must remain inside the single uCAD-backed `NativeCadCanvasView` path.
