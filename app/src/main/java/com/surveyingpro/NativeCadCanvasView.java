@@ -46,6 +46,8 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean nativePickMode;
     private volatile boolean nativeDrawToolActive;
     private volatile int activeNativeDrawTool = -1;
+    private volatile boolean nativeMeasureToolActive;
+    private volatile int activeNativeMeasureTool = -1;
     // Aligned is a persistent dimension workflow built on the native distance measurement.
     private volatile boolean alignedDimensionPending;
     private volatile boolean ordinateMode;
@@ -332,6 +334,8 @@ public final class NativeCadCanvasView extends SurfaceView
             nativePickMode = false;
             nativeDrawToolActive = false;
             activeNativeDrawTool = -1;
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
             ordinateMode = false;
             report(result == null || result.trim().isEmpty()
                     ? "نقشه جدید در بوم اصلی uCAD ساخته شد."
@@ -379,6 +383,8 @@ public final class NativeCadCanvasView extends SurfaceView
     public boolean beginNativePickMode() {
         nativePickMode = false;
         activeNativeDrawTool = -1;
+        nativeMeasureToolActive = false;
+        activeNativeMeasureTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
@@ -390,6 +396,8 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean activateDrawTool(int tool) {
         nativePickMode = false;
+        nativeMeasureToolActive = false;
+        activeNativeMeasureTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
         activeNativeDrawTool = -1;
@@ -408,6 +416,8 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean activateMeasureTool(int tool) {
         nativePickMode = false;
+        nativeMeasureToolActive = false;
+        activeNativeMeasureTool = -1;
         activeNativeDrawTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
@@ -415,6 +425,8 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
             engine.nativeMeasureTool(h, tool);
+            nativeMeasureToolActive = true;
+            activeNativeMeasureTool = tool;
             String labels = engine.nativeMeasureLabels(h);
             report(labels == null || labels.isEmpty() ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
             scheduleFrame();
@@ -427,6 +439,8 @@ public final class NativeCadCanvasView extends SurfaceView
         nativePickMode = false;
         activeNativeDrawTool = -1;
         nativeDrawToolActive = false;
+        nativeMeasureToolActive = false;
+        activeNativeMeasureTool = -1;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
@@ -435,6 +449,8 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
             engine.nativeMeasureTool(h, NativeBridge.MEASURE_POINT);
+            nativeMeasureToolActive = true;
+            activeNativeMeasureTool = NativeBridge.MEASURE_POINT;
             ordinateMode = true;
             report("Ordinate فعال شد؛ نوک نشانگر را روی نقطهٔ موردنظر ببر و لمس کن.");
             scheduleFrame();
@@ -449,6 +465,8 @@ public final class NativeCadCanvasView extends SurfaceView
     public boolean activateAlignedDimensionTool() {
         nativePickMode = false;
         activeNativeDrawTool = -1;
+        nativeMeasureToolActive = false;
+        activeNativeMeasureTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
         long h = handle;
@@ -460,6 +478,8 @@ public final class NativeCadCanvasView extends SurfaceView
             // Clear any previous measurement so it cannot be converted accidentally.
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
             engine.nativeMeasureTool(h, NativeBridge.MEASURE_DISTANCE);
+            nativeMeasureToolActive = true;
+            activeNativeMeasureTool = NativeBridge.MEASURE_DISTANCE;
             alignedDimensionPending = true;
             String labels = engine.nativeMeasureLabels(h);
             report(labels == null || labels.isEmpty()
@@ -512,6 +532,8 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public void clearNativeMeasurements() {
         ordinateMode = false;
+        nativeMeasureToolActive = false;
+        activeNativeMeasureTool = -1;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
         try {
@@ -538,6 +560,10 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) {
             return "اتصال نقطه برداشت به پلی‌لاین native ناموفق بود: " + error.getMessage();
         }
+    }
+
+    public boolean isNativeMeasureToolActive() {
+        return nativeMeasureToolActive;
     }
 
     public boolean isNativePolylineToolActive() {
@@ -590,6 +616,11 @@ public final class NativeCadCanvasView extends SurfaceView
                 String prompt = engine.nativeDrawPrompt(h);
                 report(result != null && !result.trim().isEmpty() ? result :
                         (prompt == null || prompt.trim().isEmpty() ? "آخرین رأس ترسیم برگشت داده شد." : prompt));
+            } else if (nativeMeasureToolActive && !redo) {
+                String result = engine.nativeMeasure(h, 3, 0f, 0f);
+                String labels = engine.nativeMeasureLabels(h);
+                report(result != null && !result.trim().isEmpty() ? result :
+                        (labels == null || labels.trim().isEmpty() ? "آخرین نقطه اندازه‌گیری برگشت داده شد." : labels));
             } else {
                 engine.nativeUndo(h, redo);
                 report(redo ? "Redo در موتور uCAD اجرا شد." : "Undo در موتور uCAD اجرا شد.");
@@ -832,42 +863,95 @@ public final class NativeCadCanvasView extends SurfaceView
         // the camera/gesture path; it does not place line or polyline vertices.
         if (nativeDrawToolActive) {
             try {
-                switch (action) {
-                    case MotionEvent.ACTION_DOWN:
-                        singlePointerActive = true;
-                        engine.nativeDraw(h, 0, event.getX(0), event.getY(0)); // hover/snap preview
-                        break;
-                    case MotionEvent.ACTION_MOVE:
-                        if (singlePointerActive && event.getPointerCount() == 1) {
-                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                synchronized (nativeDrawLock) {
+                    when (action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            singlePointerActive = true
+                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0))
                         }
-                        break;
-                    case MotionEvent.ACTION_UP:
-                        if (singlePointerActive) {
-                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
-                            String result = engine.nativeDraw(h, 9, event.getX(0), event.getY(0)); // commit one vertex
-                            String prompt = engine.nativeDrawPrompt(h);
-                            if (result != null && !result.trim().isEmpty()) report(result);
-                            else if (prompt != null && !prompt.trim().isEmpty()) report(prompt);
+                        MotionEvent.ACTION_MOVE -> if (singlePointerActive && event.pointerCount == 1) {
+                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0))
                         }
-                        singlePointerActive = false;
-                        break;
-                    case MotionEvent.ACTION_CANCEL:
-                        singlePointerActive = false;
-                        break;
-                    case MotionEvent.ACTION_POINTER_DOWN:
-                        singlePointerActive = false;
-                        report("برای ترسیم، یک انگشت را روی نقشه نگه دار؛ برای پایان از فرمان «پایان خط» استفاده کن.");
-                        break;
-                    default:
-                        break;
+                        MotionEvent.ACTION_UP -> {
+                            if (singlePointerActive) {
+                                engine.nativeDraw(h, 0, event.getX(0), event.getY(0))
+                                val result = engine.nativeDraw(h, 9, event.getX(0), event.getY(0))
+                                val prompt = engine.nativeDrawPrompt(h)
+                                if (!result.isNullOrBlank()) report(result)
+                                else if (!prompt.isNullOrBlank()) report(prompt)
+                            }
+                            singlePointerActive = false
+                        }
+                        MotionEvent.ACTION_CANCEL -> singlePointerActive = false
+                        MotionEvent.ACTION_POINTER_DOWN -> {
+                            singlePointerActive = false
+                            report("برای ترسیم، یک انگشت را روی نقشه نگه دار؛ برای پایان از فرمان «پایان خط» استفاده کن.")
+                        }
+                    }
                 }
-                scheduleFrame();
-            } catch (Throwable error) {
-                report("ورودی ترسیم native ناموفق بود: " + error.getClass().getSimpleName()
-                        + " — " + error.getMessage());
+                scheduleFrame()
+            } catch (error: Throwable) {
+                report("ورودی ترسیم native ناموفق بود: ${error.javaClass.simpleName} — ${error.message}")
             }
-            return true;
+            return true
+        }
+
+        // MeasureSession has its own event API too: hover=0 and tap=5.
+        if (nativeMeasureToolActive) {
+            try {
+                synchronized (nativeDrawLock) {
+                    when (action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            singlePointerActive = true
+                            engine.nativeMeasure(h, 0, event.getX(0), event.getY(0))
+                        }
+                        MotionEvent.ACTION_MOVE -> if (singlePointerActive && event.pointerCount == 1) {
+                            val qx = event.getX(0)
+                            val qy = event.getY(0)
+                            engine.nativeMeasure(h, 0, qx, qy)
+                            if (ordinateMode && (Float.isNaN(lastOrdinateQueryX) ||
+                                Math.hypot(qx - lastOrdinateQueryX, qy - lastOrdinateQueryY) >= 3.0)) {
+                                lastOrdinateQueryX = qx
+                                lastOrdinateQueryY = qy
+                                val live = engine.nativeQueryPoint(h, qx, qy)
+                                if (!live.isNullOrBlank()) report("ORDINATE_LIVE:" + live)
+                            }
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (singlePointerActive) {
+                                engine.nativeMeasure(h, 0, event.getX(0), event.getY(0))
+                                val result = engine.nativeMeasure(h, 5, event.getX(0), event.getY(0))
+                                val labels = engine.nativeMeasureLabels(h)
+                                if (ordinateMode) {
+                                    lastOrdinateQueryX = Float.NaN
+                                    lastOrdinateQueryY = Float.NaN
+                                    val pointInfo = engine.nativeQueryPoint(h, event.getX(0), event.getY(0))
+                                    report(if (!pointInfo.isNullOrBlank()) "ORDINATE_RESULT:" + pointInfo
+                                        else "ORDINATE_RESULT:" + (labels ?: result ?: "مختصات این محل برگردانده نشد."))
+                                } else {
+                                    report(if (!result.isNullOrBlank()) result
+                                        else labels ?: "اندازه‌گیری native انجام شد.")
+                                }
+                                commitAlignedDimensionIfReady()
+                            }
+                            singlePointerActive = false
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            singlePointerActive = false
+                            lastOrdinateQueryX = Float.NaN
+                            lastOrdinateQueryY = Float.NaN
+                        }
+                        MotionEvent.ACTION_POINTER_DOWN -> {
+                            singlePointerActive = false
+                            report("برای اندازه‌گیری، هر بار یک نقطه را با یک انگشت انتخاب کن.")
+                        }
+                    }
+                }
+                scheduleFrame()
+            } catch (error: Throwable) {
+                report("ورودی اندازه‌گیری native ناموفق بود: ${error.javaClass.simpleName} — ${error.message}")
+            }
+            return true
         }
 
         scaleDetector.onTouchEvent(event);
