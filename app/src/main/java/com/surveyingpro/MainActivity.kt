@@ -132,6 +132,7 @@ class MainActivity : Activity() {
 
     private val points = mutableListOf<SurveyPoint>()
     private val generatedSurveyIdCounter = java.util.concurrent.atomic.AtomicInteger(1)
+    private val nativeSurveyImportExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var nativeAutoLineEnabled = false
     private val drawings = mutableListOf<DrawingDocument>()
     private var activeDrawingId: String = ""
@@ -4011,7 +4012,7 @@ class MainActivity : Activity() {
                 .put("properties", properties).put("geometry", geometry)
             val geoJson = JSONObject().put("type", "FeatureCollection")
                 .put("features", JSONArray().put(feature)).toString()
-            thread(name = "native-live-survey-point") {
+            nativeSurveyImportExecutor.execute {
                 val pointResult = nativeCanvasForSurvey.importSurveyGeoJson(geoJson, "GSI Points")
                 val lineResult = if (connectToNativePolyline)
                     nativeCanvasForSurvey.appendNativeSurveyVertex(measuredPoint.east(), measuredPoint.north()) else ""
