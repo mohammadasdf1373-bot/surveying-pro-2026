@@ -1312,6 +1312,104 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Imports delimited survey coordinates into the active native uCAD drawing.
+     * Column meaning is always selected by the operator; no fixed E/N/Z order
+     * is assumed. The native engine remains the only renderer for this import.
+     */
+    private fun importDelimitedTextNative(uri: Uri, displayName: String) {
+        status.text = "در حال خواندن فایل متنی $displayName…"
+        thread(name = "native-text-import") {
+            try {
+                val source = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw Exception("فایل متنی خوانده نشد.")
+                val rows = source.replace("\\uFEFF", "").lineSequence()
+                    .map { it.trim() }.filter { it.isNotBlank() }
+                    .map { line ->
+                        if (line.contains(",")) line.split(",").map { it.trim() }
+                        else if (line.contains(";")) line.split(";").map { it.trim() }
+                        else if (line.contains("\\t")) line.split("\\t").map { it.trim() }
+                        else line.split(Regex("\\s+")).map { it.trim() }
+                    }.filter { it.size >= 3 }.toList()
+                if (rows.isEmpty()) throw Exception("هیچ ردیف معتبر با حداقل سه ستون پیدا نشد.")
+                val columnCount = rows.maxOf { it.size }
+                runOnUiThread { showTextColumnMapping(rows, columnCount, displayName) }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "خواندن فایل متنی ناموفق بود: ${e.message ?: "نامشخص"}" }
+            }
+        }
+    }
+
+    private fun showTextColumnMapping(rows: List<List<String>>, columnCount: Int, displayName: String) {
+        val choices = (0 until columnCount).map { "ستون ${it + 1}" }.toTypedArray()
+        val fieldNames = listOf("P ـ شماره نقطه", "E ـ مختصات شرقی", "N ـ مختصات شمالی", "Z ـ ارتفاع", "D ـ توضیحات")
+        val defaults = intArrayOf(0, 1, 2, 3, 4)
+        val spinners = mutableListOf<Spinner>()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+        }
+        fieldNames.forEachIndexed { index, field ->
+            val label = TextView(this).apply {
+                text = field
+                textSize = 13f
+                setTextColor(Color.DKGRAY)
+                setPadding(0, dp(5), 0, dp(2))
+            }
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    listOf("— انتخاب نشده —") + choices)
+                setSelection(if (defaults[index] < columnCount) defaults[index] + 1 else 0)
+            }
+            container.addView(label)
+            container.addView(spinner, LinearLayout.LayoutParams(-1, dp(42)))
+            spinners.add(spinner)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("تعیین ستون‌های $displayName")
+            .setMessage("معنی ستون‌ها را مشخص کن. ستون‌های E، N و Z الزامی هستند.")
+            .setView(ScrollView(this).apply { addView(container) })
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ورود نقاط") { _, _ ->
+                val selected = spinners.map { it.selectedItemPosition - 1 }
+                val eIndex = selected[1]
+                val nIndex = selected[2]
+                val zIndex = selected[3]
+                if (eIndex < 0 || nIndex < 0 || zIndex < 0 ||
+                    setOf(eIndex, nIndex, zIndex).size != 3) {
+                    status.text = "ستون‌های E، N و Z باید جداگانه انتخاب شوند."
+                    return@setPositiveButton
+                }
+                val features = JSONArray()
+                var accepted = 0
+                rows.forEach { row ->
+                    fun cell(index: Int): String = row.getOrNull(index)?.trim().orEmpty()
+                    val e = cell(eIndex).replace(",", ".").toDoubleOrNull()
+                    val n = cell(nIndex).replace(",", ".").toDoubleOrNull()
+                    val z = cell(zIndex).replace(",", ".").toDoubleOrNull()
+                    if (e != null && n != null && z != null && e.isFinite() && n.isFinite() && z.isFinite()) {
+                        val props = JSONObject()
+                        if (selected[0] >= 0) props.put("P", cell(selected[0]))
+                        if (selected[4] >= 0) props.put("D", cell(selected[4]))
+                        props.put("easting", e).put("northing", n).put("elevation", z)
+                        val geometry = JSONObject().put("type", "Point")
+                            .put("coordinates", JSONArray().put(e).put(n).put(z))
+                        features.put(JSONObject().put("type", "Feature")
+                            .put("properties", props).put("geometry", geometry))
+                        accepted++
+                    }
+                }
+                if (accepted == 0) {
+                    status.text = "هیچ ردیفی با مقادیر عددی معتبر برای E، N و Z پیدا نشد."
+                    return@setPositiveButton
+                }
+                val geoJson = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+                val result = nativeCadCanvas.importSurveyGeoJson(geoJson, "TXT Points")
+                status.text = "درخواست ورود $accepted نقطه از $displayName به بوم native ارسال شد. $result"
+            }
+            .show()
+    }
+
     private fun openGsi() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -1556,8 +1654,33 @@ class MainActivity : Activity() {
             val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }?.takeIf { !it.isNullOrBlank() } ?: (uri.lastPathSegment?.substringAfterLast('/') ?: "drawing.dwg")
-            showNativeCadCanvas()
-            nativeCadCanvas.openDrawing(uri, name)
+            val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            when (extension) {
+                "gsi" -> {
+                    showNativeCadCanvas()
+                    if (!nativeCadCanvas.isDrawingLoaded() && !nativeCadCanvas.createNativeDrawing("New Drawing")) {
+                        status.text = "برای ورود GSI نقشه native خالی ساخته نشد."
+                        return
+                    }
+                    status.text = "در حال ورود فایل GSI به نقشه native…"
+                    thread(name = "native-gsi-import") {
+                        try { importGsi(uri) }
+                        catch (e: Exception) { runOnUiThread { status.text = "ورود GSI ناموفق بود: ${e.message ?: "نامشخص"}" } }
+                    }
+                }
+                "txt", "csv", "asc" -> {
+                    showNativeCadCanvas()
+                    if (!nativeCadCanvas.isDrawingLoaded() && !nativeCadCanvas.createNativeDrawing("New Drawing")) {
+                        status.text = "برای ورود TXT نقشه native خالی ساخته نشد."
+                        return
+                    }
+                    importDelimitedTextNative(uri, name)
+                }
+                else -> {
+                    showNativeCadCanvas()
+                    nativeCadCanvas.openDrawing(uri, name)
+                }
+            }
             return
         }
 
