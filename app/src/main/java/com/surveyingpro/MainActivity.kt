@@ -1481,13 +1481,13 @@ class MainActivity : Activity() {
             if (fromJson.isNotEmpty()) fromJson.distinct()
             else {
                 val delimiter = when {
-                    raw.contains('\\n') || raw.contains('\\r') -> Regex("[\\r\\n]+")
+                    raw.contains('\n') || raw.contains('\r') -> Regex("[\\r\\n]+")
                     raw.contains(';') || raw.contains('|') -> Regex("[;|]+")
                     raw.contains(',') -> Regex(",+")
                     else -> null
                 }
                 (delimiter?.let { raw.split(it) } ?: listOf(raw))
-                    .map { it.trim().trim(',', '\\t') }
+                    .map { it.trim().trim(',', '\t') }
                     .filter { it.isNotEmpty() }
                     .distinct()
             }
