@@ -868,32 +868,53 @@ class MainActivity : Activity() {
                 cornerRadius = dp(5).toFloat()
             }
         }
-        fun sideTool(caption: String, symbol: String) {
+        fun sideTool(caption: String, symbol: String, action: () -> Unit) {
             val tile = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(4), dp(5), dp(4), dp(5))
-                isClickable = false
-                isFocusable = false
+                isClickable = true
+                isFocusable = true
+                setBackgroundResource(android.R.drawable.list_selector_background)
+                setOnClickListener { action() }
+                contentDescription = caption
             }
             tile.addView(TextView(this).apply {
                 text = symbol
                 textSize = 19f
                 gravity = Gravity.CENTER
                 setTextColor(Color.rgb(157, 211, 245))
+                isClickable = false
             }, LinearLayout.LayoutParams(-1, dp(25)))
             tile.addView(TextView(this).apply {
                 text = caption
                 textSize = 10f
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
+                isClickable = false
             }, LinearLayout.LayoutParams(-1, dp(17)))
             rightTools.addView(tile, LinearLayout.LayoutParams(dp(78), dp(51)))
         }
-        sideTool("Line", "／")
-        sideTool("Polyline", "⌁")
-        sideTool("Aligned", "↗")
-        sideTool("Ordinate", "X Y")
+        sideTool("Line", "／") {
+            if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE)
+            else status.text = "ابتدا یک نقشه را در بوم uCAD باز کن."
+        }
+        sideTool("Polyline", "⌁") {
+            if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+            else status.text = "ابتدا یک نقشه را در بوم uCAD باز کن."
+        }
+        sideTool("Aligned", "↗") {
+            if (isNativeCanvasActive()) {
+                nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
+                status.text = "Aligned در این مرحله با ابزار فاصله native آزمایش می‌شود؛ هنوز Dimension Aligned واقعی نیست."
+            } else status.text = "ابتدا یک نقشه را در بوم uCAD باز کن."
+        }
+        sideTool("Ordinate", "X Y") {
+            if (isNativeCanvasActive()) {
+                nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT)
+                status.text = "Ordinate در این مرحله مختصات نقطه را با ابزار native نمایش می‌دهد؛ هنوز درج Dimension Ordinate نیست."
+            } else status.text = "ابتدا یک نقشه را در بوم uCAD باز کن."
+        }
         mapContainer.addView(rightTools, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = dp(5)
         })
