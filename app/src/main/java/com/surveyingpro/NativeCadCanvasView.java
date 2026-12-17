@@ -1117,7 +1117,7 @@ public final class NativeCadCanvasView extends SurfaceView
      */
     private void commitNativeDrawPoint(long h, float x, float y) {
         engine.nativeDraw(h, 0, x, y);
-        String tapResult = engine.nativeDraw(h, 9, 0f, 0f);
+        String tapResult = engine.nativeDraw(h, 9, x, y);
         String prompt = engine.nativeDrawPrompt(h);
         if (tapResult != null && !tapResult.trim().isEmpty()) {
             report(tapResult);
