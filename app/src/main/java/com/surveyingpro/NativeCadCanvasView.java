@@ -142,6 +142,41 @@ public final class NativeCadCanvasView extends SurfaceView
     public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
 
     /**
+     * Creates a blank document through the pinned uCAD bridge. Survey imports
+     * then enter this same native drawing rather than a parallel PlotView model.
+     */
+    public boolean createNativeDrawing(String name) {
+        long h = handle;
+        if (h == 0L || released) {
+            report("موتور uCAD آماده نیست؛ نقشه جدید ساخته نشد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeNewDrawing(h,
+                    name == null || name.trim().isEmpty() ? "New Drawing" : name.trim());
+            boolean loaded = engine.nativeHasDrawing(h);
+            if (!loaded) {
+                report(result == null || result.trim().isEmpty()
+                        ? "موتور uCAD نقشه جدید را تأیید نکرد."
+                        : result);
+                return false;
+            }
+            drawingLoaded = true;
+            alignedDimensionPending = false;
+            nativePickMode = false;
+            report(result == null || result.trim().isEmpty()
+                    ? "نقشه جدید در بوم اصلی uCAD ساخته شد."
+                    : result);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("ساخت نقشه جدید native ناموفق بود: " + error.getClass().getSimpleName()
+                    + " — " + error.getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Imports survey observations into the active uCAD drawing through its
      * existing vector-import API. The native engine remains the sole renderer
      * and owns the resulting point entities.
