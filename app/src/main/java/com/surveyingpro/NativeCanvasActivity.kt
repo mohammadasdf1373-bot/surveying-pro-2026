@@ -100,7 +100,42 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             background = rounded(Color.rgb(17, 29, 44), Color.rgb(34, 58, 78))
         }
         root.addView(status, LinearLayout.LayoutParams(-1, dp(38)).apply {
-            bottomMargin = dp(6)
+            bottomMargin = dp(5)
+        })
+
+        // Native uCAD drawing and measurement commands; the canvas remains the only renderer.
+        val toolBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun addCanvasTool(label: String, color: Int, action: () -> Unit) {
+            val button = actionButton(label, color, action).apply {
+                textSize = 10f
+                maxLines = 1
+            }
+            toolBar.addView(button, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                marginEnd = dp(4)
+            })
+        }
+        addCanvasTool("LINE", Color.rgb(25, 105, 145)) {
+            canvas.activateDrawTool(com.ucad.mobile.NativeBridge.DRAW_LINE)
+        }
+        addCanvasTool("POLYLINE", Color.rgb(25, 125, 135)) {
+            canvas.activateDrawTool(com.ucad.mobile.NativeBridge.DRAW_POLYLINE)
+        }
+        addCanvasTool("AREA", Color.rgb(85, 105, 145)) {
+            canvas.activateMeasureTool(com.ucad.mobile.NativeBridge.MEASURE_AREA)
+        }
+        addCanvasTool("FINISH", Color.rgb(0, 125, 95)) {
+            if (canvas.isNativeMeasureToolActive()) canvas.finishNativeMeasurement()
+            else canvas.finishNativeDraw()
+        }
+        addCanvasTool("CANCEL", Color.rgb(145, 65, 65)) {
+            if (canvas.isNativeMeasureToolActive()) canvas.clearNativeMeasurements()
+            else canvas.cancelNativeDraw()
+        }
+        root.addView(toolBar, LinearLayout.LayoutParams(-1, dp(44)).apply {
+            bottomMargin = dp(5)
         })
 
         val mapFrame = FrameLayout(this).apply {
