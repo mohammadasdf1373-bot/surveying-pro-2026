@@ -37,6 +37,7 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
     private var activeTabId: String? = null
     private var pendingTabName: String? = null
     private var pendingTabFile: File? = null
+    private var pendingExistingTabId: String? = null
     private var switchingDocument = false
     private var registeringLoadedDocument = false
 
@@ -164,8 +165,9 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
                 status.text = "نسخه ذخیره‌شده این Drawing پیدا نشد؛ نقشه فعلی حفظ شد."
                 return@preserveActiveDocument
             }
-            pendingTabName = tab.name
-            pendingTabFile = tab.snapshot
+            pendingExistingTabId = tab.id
+            pendingTabName = null
+            pendingTabFile = null
             canvas.openDrawingFile(tab.snapshot, tab.name)
         }
     }
@@ -420,7 +422,16 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
 
     override fun onStatus(message: String) {
         if (::status.isInitialized) status.text = message
-        if (!::canvas.isInitialized || !canvas.isDrawingLoaded() || pendingTabName == null || registeringLoadedDocument) return
+        if (!::canvas.isInitialized || !canvas.isDrawingLoaded() || registeringLoadedDocument) return
+        val existingId = pendingExistingTabId
+        if (existingId != null) {
+            activeTabId = existingId
+            pendingExistingTabId = null
+            switchingDocument = false
+            refreshTabs()
+            return
+        }
+        if (pendingTabName == null) return
         registeringLoadedDocument = true
         val name = pendingTabName ?: "Drawing"
         val file = pendingTabFile ?: snapshotFile()
