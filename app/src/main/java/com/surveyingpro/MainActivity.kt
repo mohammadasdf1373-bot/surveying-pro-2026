@@ -1849,18 +1849,25 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("ذخیره Drawing")
             .setItems(arrayOf("ذخیره به DWG", "ذخیره به DXF")) { _, which ->
-                val asDwg = which == 0
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = if (asDwg) "application/acad" else "application/dxf"
-                    putExtra(Intent.EXTRA_TITLE, if (asDwg) "drawing.dwg" else "drawing.dxf")
-                }
-                startActivityForResult(intent, if (asDwg) SAVE_NATIVE_DWG else SAVE_NATIVE_DXF)
+                requestNativeSave(which == 0)
             }
             .setNegativeButton("انصراف", null)
             .show()
     }
 
+
+    private fun requestNativeSave(asDwg: Boolean) {
+        if (!isNativeCanvasActive() || !nativeCadCanvas.isDrawingLoaded()) {
+            status.text = "برای ذخیره، ابتدا یک Drawing را در بوم native باز کن."
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (asDwg) "application/acad" else "application/dxf"
+            putExtra(Intent.EXTRA_TITLE, if (asDwg) "drawing.dwg" else "drawing.dxf")
+        }
+        startActivityForResult(intent, if (asDwg) SAVE_NATIVE_DWG else SAVE_NATIVE_DXF)
+    }
 
     private fun exportNativeDrawing() {
         if (!isNativeCanvasActive() || !nativeCadCanvas.isDrawingLoaded()) {
@@ -2016,7 +2023,7 @@ class MainActivity : Activity() {
         val lat=phi-(nn*tan/rr)*(d2/2.0-(5.0+3.0*t+10.0*c-4.0*c*c-9.0*ep)*d4/24.0+
             (61.0+90.0*t+298.0*c+45.0*t*t-252.0*ep-3.0*c*c)*d6/720.0)
         val lon=(d-(1.0+2.0*t+c)*d3/6.0+(5.0-2.0*t+28.0*c-3.0*c*c+8.0*ep+24.0*t*t)*d5/120.0)/cos
-        val lon0=Math.toRadians((zone-1)*6-180+3)
+        val lon0=Math.toRadians(((zone-1)*6-180+3).toDouble())
         return Math.toDegrees(lon0+lon) to Math.toDegrees(lat)
     }
 
