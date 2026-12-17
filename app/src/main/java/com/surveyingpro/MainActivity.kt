@@ -1787,6 +1787,8 @@ class MainActivity : Activity() {
                 if (!::status.isInitialized || activeNativeDrawingId != id) return
                 if (message.startsWith("ORDINATE_RESULT:")) {
                     showOrdinateResultDialog(message.removePrefix("ORDINATE_RESULT:"))
+                } else if (message.startsWith("ORDINATE_LIVE:")) {
+                    status.text = "Ordinate | " + message.removePrefix("ORDINATE_LIVE:")
                 } else status.text = message
             }
         })
@@ -3017,6 +3019,10 @@ class MainActivity : Activity() {
     }
 
     private fun copyDrawingSelection() {
+        if (isNativeCanvasActive()) {
+            status.text = "کپی گروهی در Drawing native هنوز به API انتخاب/Clipboard موتور uCAD متصل نیست؛ هیچ داده‌ای از نقشهٔ دیگر کپی نشد."
+            return
+        }
         plot.mode = PlotView.Mode.COPY_SELECT
         status.text = "محدوده کپی را با کشیدن کادر روی نقشه مشخص کن؛ پس‌زمینه ثابت می‌ماند."
     }
@@ -3043,6 +3049,10 @@ class MainActivity : Activity() {
     private var moveAnchor: Vertex? = null
 
     private fun startMoveSelectedGroup() {
+        if (isNativeCanvasActive()) {
+            status.text = "Move گروهی native هنوز به فرمان ویرایش/انتخاب موتور uCAD متصل نیست؛ نقشه تغییر نکرد."
+            return
+        }
         val hasPoints = alignmentGroupIndices.any { it in points.indices }
         val hasLines = alignmentGroupLineIndices.any { it in lines.indices } ||
             (alignmentGroupIncludesActiveLine && activeLine.isNotEmpty())
@@ -3110,6 +3120,10 @@ class MainActivity : Activity() {
     }
 
     private fun startPaste(originalCoordinates: Boolean) {
+        if (isNativeCanvasActive()) {
+            status.text = "Paste در Drawing native تا اتصال Clipboard واقعی uCAD غیرفعال است؛ هندسهٔ نقشه تغییر نکرد."
+            return
+        }
         val anchor = clipboardAnchor
         if (anchor == null || (clipboardPoints.isEmpty() && clipboardLines.isEmpty() && clipboardCadEntities.isEmpty())) {
             status.text = "ابتدا یک گروه را Copy کن."
@@ -3173,6 +3187,10 @@ class MainActivity : Activity() {
     }
 
     private fun alignSelectedGroup() {
+        if (isNativeCanvasActive()) {
+            status.text = "ALIGN گروهی native هنوز به API انتخاب گروه موتور uCAD متصل نیست؛ مختصات تغییر نکرد."
+            return
+        }
         val hasPoints = alignmentGroupIndices.any { it in points.indices }
         val hasLines = alignmentGroupLineIndices.any { it in lines.indices } ||
             (alignmentGroupIncludesActiveLine && activeLine.size >= 2)
