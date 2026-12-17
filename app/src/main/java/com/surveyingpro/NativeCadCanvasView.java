@@ -563,12 +563,27 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("تغییر Snap ناموفق بود: " + error.getMessage()); return false; }
     }
 
+    public boolean nativeGpsNeedsCrs() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return true;
+        try { return engine.nativeLocationNeedsCrs(h); }
+        catch (Throwable error) {
+            report("بررسی سیستم مختصات GPS ناموفق بود: " + error.getMessage());
+            return true;
+        }
+    }
+
     public boolean updateNativeGps(double latitude, double longitude, double accuracyMeters) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return false;
         try {
-            // The specification requires a fixed 40 cm visual marker; real GPS accuracy remains in the status text and is not used by drawing operations.
-            boolean accepted = engine.nativeSetLocation(h, latitude, longitude, 0.4);
+            if (engine.nativeLocationNeedsCrs(h)) {
+                report("GPS دریافت شد، اما نقشه سیستم مختصات معتبر ندارد؛ EPSG نقشه را تعیین کن.");
+                return false;
+            }
+            double accuracy = Double.isFinite(accuracyMeters) && accuracyMeters > 0.0
+                    ? Math.max(0.5, Math.min(accuracyMeters, 10000.0)) : 5.0;
+            boolean accepted = engine.nativeSetLocation(h, latitude, longitude, accuracy);
             if (accepted) scheduleFrame();
             return accepted;
         } catch (Throwable error) {
