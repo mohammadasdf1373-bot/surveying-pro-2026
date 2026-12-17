@@ -17,8 +17,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Persistent uCAD renderer hosted in Surveying Pro's main map container.
- * PlotView remains available as a fallback until survey-tool parity is complete.
+ * The single native map surface for the rebuilt Surveying Pro workspace.
+ * This view owns map rendering and pointer input; legacy PlotView is not mounted
+ * by NativeCanvasActivity and is not a fallback renderer.
  */
 public final class NativeCadCanvasView extends SurfaceView
         implements SurfaceHolder.Callback, Choreographer.FrameCallback {
