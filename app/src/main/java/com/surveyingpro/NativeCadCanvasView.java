@@ -890,20 +890,32 @@ public final class NativeCadCanvasView extends SurfaceView
                     switch (action) {
                         case MotionEvent.ACTION_DOWN:
                             singlePointerActive = true;
-                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                            if (activeNativeDrawTool == NativeBridge.DRAW_PEN) {
+                                engine.nativeDraw(h, 6, event.getX(0), event.getY(0));
+                            } else {
+                                engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                            }
                             break;
                         case MotionEvent.ACTION_MOVE:
                             if (singlePointerActive && event.getPointerCount() == 1) {
-                                engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                                if (activeNativeDrawTool == NativeBridge.DRAW_PEN) {
+                                    engine.nativeDraw(h, 7, event.getX(0), event.getY(0));
+                                } else {
+                                    engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                                }
                             }
                             break;
                         case MotionEvent.ACTION_UP:
                             if (singlePointerActive) {
-                                engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
-                                String drawResult = engine.nativeDraw(h, 9, event.getX(0), event.getY(0));
-                                String drawPrompt = engine.nativeDrawPrompt(h);
-                                if (drawResult != null && !drawResult.trim().isEmpty()) report(drawResult);
-                                else if (drawPrompt != null && !drawPrompt.trim().isEmpty()) report(drawPrompt);
+                                if (activeNativeDrawTool == NativeBridge.DRAW_PEN) {
+                                    engine.nativeDraw(h, 8, event.getX(0), event.getY(0));
+                                } else {
+                                    engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                                    String drawResult = engine.nativeDraw(h, 9, event.getX(0), event.getY(0));
+                                    String drawPrompt = engine.nativeDrawPrompt(h);
+                                    if (drawResult != null && !drawResult.trim().isEmpty()) report(drawResult);
+                                    else if (drawPrompt != null && !drawPrompt.trim().isEmpty()) report(drawPrompt);
+                                }
                             }
                             singlePointerActive = false;
                             break;
