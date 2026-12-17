@@ -26,6 +26,7 @@ public final class NativeCadCanvasView extends SurfaceView
     public interface Listener {
         void onStatus(String message);
         void onCameraChanged();
+        void onCursorChanged(double east, double north);
     }
 
     private static final int PHASE_BEGAN = 0;
@@ -480,6 +481,12 @@ public final class NativeCadCanvasView extends SurfaceView
             return true;
         }
         scaleDetector.onTouchEvent(event);
+        if (event.getPointerCount() > 0
+                && (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                    || event.getActionMasked() == MotionEvent.ACTION_MOVE
+                    || event.getActionMasked() == MotionEvent.ACTION_UP)) {
+            notifyCursor(event.getX(0), event.getY(0));
+        }
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return true;
         int action = event.getActionMasked();
@@ -616,6 +623,13 @@ public final class NativeCadCanvasView extends SurfaceView
         }
         if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
         return true;
+    }
+
+    private void notifyCursor(float x, float y) {
+        if (listener == null || !drawingLoaded) return;
+        double[] world = screenToWorld(x, y);
+        if (world == null || world.length < 2) return;
+        listener.onCursorChanged(world[0], world[1]);
     }
 
     private void sendTouch(int phase, MotionEvent event, int pointerIndex) {
