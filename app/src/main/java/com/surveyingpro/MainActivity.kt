@@ -161,6 +161,9 @@ class MainActivity : Activity() {
     private lateinit var pointList: TextView
     private lateinit var coordinateReadout: TextView
     private lateinit var coordinatePanel: FrameLayout
+    private lateinit var coordinateXValue: TextView
+    private lateinit var coordinateYValue: TextView
+    private var nativeCoordinateCursorEnabled = false
     private lateinit var plot: PlotView
     private lateinit var nativeCadCanvas: NativeCadCanvasView
     private lateinit var independentMeasureOverlay: IndependentMeasureOverlayView
@@ -303,9 +306,12 @@ class MainActivity : Activity() {
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
-                if (isNativeCanvasActive()) status.text = "کروزر مختصات زنده در بوم uCAD هنوز وصل نشده است."
-                else {
-                    coordinatePanel.visibility = View.VISIBLE
+                coordinatePanel.visibility = View.VISIBLE
+                if (isNativeCanvasActive()) {
+                    nativeCoordinateCursorEnabled = true
+                    status.text = "کروزر مختصات native فعال است؛ مختصات X/Y با حرکت انگشت روی نقشه به‌روز می‌شود."
+                } else {
+                    nativeCoordinateCursorEnabled = false
                     plot.mode = PlotView.Mode.CURSOR
                     status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
                 }
@@ -599,6 +605,12 @@ class MainActivity : Activity() {
             override fun onCameraChanged() {
                 if (::independentMeasureOverlay.isInitialized) independentMeasureOverlay.invalidate()
             }
+            override fun onCursorChanged(east: Double, north: Double) {
+                if (nativeCoordinateCursorEnabled && ::coordinateXValue.isInitialized && ::coordinateYValue.isInitialized) {
+                    coordinateXValue.text = String.format(Locale.US, "%.3f", east)
+                    coordinateYValue.text = String.format(Locale.US, "%.3f", north)
+                }
+            }
         }).apply {
             visibility = View.GONE
         }
@@ -708,6 +720,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "مختصات $axis کپی شد", Toast.LENGTH_SHORT).show()
                 }
             }
+            if (axis == "X") coordinateXValue = value else coordinateYValue = value
             cell.addView(axisLabel)
             cell.addView(value)
             cell.tag = value
@@ -739,7 +752,8 @@ class MainActivity : Activity() {
                 }
                 contentDescription = "بستن کروزر مختصات"
                 setOnClickListener {
-                    plot.mode = PlotView.Mode.POINTS
+                    nativeCoordinateCursorEnabled = false
+                    if (!isNativeCanvasActive()) plot.mode = PlotView.Mode.POINTS
                     coordinatePanel.visibility = View.GONE
                     plot.invalidate()
                     status.text = "کروزر بسته شد."
