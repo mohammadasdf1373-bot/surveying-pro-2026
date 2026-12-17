@@ -445,11 +445,15 @@ public final class IndependentMeasureOverlayView extends View {
     /** Shoelace area in drawing-world XY; works for simple concave polygons. */
     private static double area(List<WorldPoint> points) {
         if (points == null || points.size() < 3) return 0.0;
+        // Translate to the first vertex before applying shoelace. This avoids
+        // catastrophic cancellation for UTM coordinates with large east/north values.
+        WorldPoint origin = points.get(0);
         double twice = 0.0;
-        for (int i = 0; i < points.size(); i++) {
-            WorldPoint a = points.get(i);
-            WorldPoint b = points.get((i + 1) % points.size());
-            twice += a.x * b.y - b.x * a.y;
+        for (int i = 1; i < points.size() - 1; i++) {
+            WorldPoint a = points.get(i), b = points.get(i + 1);
+            double ax = a.x - origin.x, ay = a.y - origin.y;
+            double bx = b.x - origin.x, by = b.y - origin.y;
+            twice += ax * by - bx * ay;
         }
         return Math.abs(twice) * 0.5;
     }
