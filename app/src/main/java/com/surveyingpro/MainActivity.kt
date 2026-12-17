@@ -582,7 +582,10 @@ class MainActivity : Activity() {
         mapContainer.addView(plot, FrameLayout.LayoutParams(-1, -1))
         nativeCadCanvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
             override fun onStatus(message: String) {
-                if (::status.isInitialized) status.text = message
+                if (!::status.isInitialized) return
+                if (message.startsWith("ORDINATE_RESULT:")) {
+                    showOrdinateResultDialog(message.removePrefix("ORDINATE_RESULT:"))
+                } else status.text = message
             }
         }).apply {
             visibility = View.GONE
@@ -1733,7 +1736,10 @@ class MainActivity : Activity() {
         val id = java.util.UUID.randomUUID().toString()
         val canvas = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
             override fun onStatus(message: String) {
-                if (::status.isInitialized && activeNativeDrawingId == id) status.text = message
+                if (!::status.isInitialized || activeNativeDrawingId != id) return
+                if (message.startsWith("ORDINATE_RESULT:")) {
+                    showOrdinateResultDialog(message.removePrefix("ORDINATE_RESULT:"))
+                } else status.text = message
             }
         })
         canvas.visibility = View.GONE
@@ -2029,6 +2035,46 @@ class MainActivity : Activity() {
 
     private fun xmlEscape(v: String): String = v.replace("&","&amp;").replace("<","&lt;")
         .replace(">","&gt;").replace("\"", "&quot;").replace("'","&apos;")
+
+
+    private fun showOrdinateResultDialog(raw: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        fun valueFor(pattern: String): String? =
+            Regex(pattern, RegexOption.IGNORE_CASE).find(raw)?.groupValues?.getOrNull(1)
+        val east = valueFor("""\b(?:EASTING|E)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+            ?: valueFor("""\bX\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+        val north = valueFor("""\b(?:NORTHING|N)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+            ?: valueFor("""\bY\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+        val elevation = valueFor("""\b(?:ELEVATION|HEIGHT|Z|H)\b["']?\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+        if (east != null || north != null || elevation != null) {
+            val rows = listOf("E" to east, "N" to north, "Z" to elevation).filter { it.second != null }
+            val labels = rows.map { "${it.first} = ${it.second}" }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("مختصات Ordinate")
+                .setItems(labels) { _, which ->
+                    val (axis, value) = rows[which]
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText(axis, value))
+                    status.text = "مختصات $axis کپی شد."
+                }
+                .setPositiveButton("کپی همه") { _, _ ->
+                    val all = rows.joinToString("\n") { "${it.first} = ${it.second}" }
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("E N Z", all))
+                    status.text = "مختصات نقطه کپی شد."
+                }
+                .setNegativeButton("بستن", null)
+                .show()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("خروجی نقطه از موتور native")
+                .setMessage(raw)
+                .setPositiveButton("کپی متن") { _, _ ->
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Native point", raw))
+                    status.text = "اطلاعات نقطه کپی شد."
+                }
+                .setNegativeButton("بستن", null)
+                .show()
+        }
+    }
 
     private fun printNativeDrawing() {
         if (!isNativeCanvasActive() || !nativeCadCanvas.isDrawingLoaded()) {
