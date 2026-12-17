@@ -747,6 +747,29 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         brandHeader.addView(brandName, LinearLayout.LayoutParams(0, -2, 1f))
+        val layerProperties = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(48, 61, 77))
+                cornerRadius = dp(3).toFloat()
+            }
+        }
+        layerProperties.addView(TextView(this).apply {
+            text = "▱  Layer Properties"
+            textSize = 9f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(-1, dp(17)))
+        layerProperties.addView(TextView(this).apply {
+            text = "☼  ◈  ▣  ◉  ▱  ◇"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(210, 222, 231))
+        }, LinearLayout.LayoutParams(-1, dp(21)))
+        brandHeader.addView(layerProperties, LinearLayout.LayoutParams(dp(126), dp(48)))
         root.addView(brandHeader, LinearLayout.LayoutParams(-1, dp(66)))
 
         val toolbar = LinearLayout(this).apply {
@@ -787,10 +810,10 @@ class MainActivity : Activity() {
             return item
         }
         toolbar.addView(toolbarItem("▤", "چاپ"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        toolbar.addView(toolbarItem("▣", "توتال استیشن"), LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("📷", "توتال استیشن"), LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("↶", "Undo"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        toolbar.addView(toolbarItem("▣", "ذخیره"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("💾", "ذخیره"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(65)))
 
         val mapTabs = LinearLayout(this).apply {
@@ -799,18 +822,30 @@ class MainActivity : Activity() {
             setPadding(dp(9), dp(3), dp(9), dp(3))
             setBackgroundColor(Color.WHITE)
         }
-        val mapTab = TextView(this).apply {
-            text = "  نقشه ۱  "
-            textSize = 12f
+        val mapTab = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(35, 54, 68))
             background = GradientDrawable().apply {
                 setColor(Color.rgb(246, 248, 249))
                 cornerRadius = dp(4).toFloat()
                 setStroke(dp(1), Color.rgb(194, 204, 211))
             }
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(5), dp(3), dp(5), dp(3))
         }
+        mapTab.addView(TextView(this).apply {
+            text = "×"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(205, 132, 45))
+            setPadding(dp(4), 0, dp(4), 0)
+        }, LinearLayout.LayoutParams(dp(22), dp(26)))
+        mapTab.addView(TextView(this).apply {
+            text = "نقشه ۱"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(35, 54, 68))
+            setPadding(dp(5), 0, dp(7), 0)
+        }, LinearLayout.LayoutParams(-2, dp(26)))
         mapTabs.addView(mapTab)
         val addTab = TextView(this).apply {
             text = "+"
@@ -861,6 +896,22 @@ class MainActivity : Activity() {
         sideTool("Ordinate", "X Y")
         mapContainer.addView(rightTools, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = dp(5)
+        })
+        val gpsBadge = TextView(this).apply {
+            text = "🗺️\n📍"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                setStroke(dp(1), Color.rgb(205, 213, 218))
+            }
+            isClickable = false
+            isFocusable = false
+        }
+        mapContainer.addView(gpsBadge, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM or Gravity.START).apply {
+            leftMargin = dp(14)
+            bottomMargin = dp(16)
         })
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
