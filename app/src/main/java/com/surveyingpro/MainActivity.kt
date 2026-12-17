@@ -4145,6 +4145,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         nativeCanvasesById.values.forEach { it.onHostResume() }
+        if (gpsTrackingEnabled) {
+            stopGpsUpdates()
+            startGpsUpdates()
+        }
     }
 
     override fun onDestroy() {
