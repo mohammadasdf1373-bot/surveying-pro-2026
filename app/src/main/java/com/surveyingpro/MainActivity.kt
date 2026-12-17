@@ -821,7 +821,9 @@ class MainActivity : Activity() {
         toolbar.addView(totalStationItem, LinearLayout.LayoutParams(0, dp(55), 1.25f).apply { setMargins(dp(2), 0, dp(2), 0) })
         updateTotalStationIndicator(false)
         toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        toolbar.addView(toolbarItem("↶", "Undo"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("↶", "Undo", action = {
+            if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo()
+        }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("💾", "ذخیره"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(65)))
 
