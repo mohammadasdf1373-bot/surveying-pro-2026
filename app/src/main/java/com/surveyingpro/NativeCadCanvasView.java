@@ -935,11 +935,7 @@ public final class NativeCadCanvasView extends SurfaceView
                                 if (activeNativeDrawTool == NativeBridge.DRAW_PEN) {
                                     engine.nativeDraw(h, 8, event.getX(0), event.getY(0));
                                 } else {
-                                    engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
-                                    String drawResult = engine.nativeDraw(h, 9, event.getX(0), event.getY(0));
-                                    String drawPrompt = engine.nativeDrawPrompt(h);
-                                    if (drawResult != null && !drawResult.trim().isEmpty()) report(drawResult);
-                                    else if (drawPrompt != null && !drawPrompt.trim().isEmpty()) report(drawPrompt);
+                                    commitNativeDrawPoint(h, event.getX(0), event.getY(0));
                                 }
                             }
                             singlePointerActive = false;
@@ -1113,6 +1109,27 @@ public final class NativeCadCanvasView extends SurfaceView
         }
         return true;
     }
+    /**
+     * Commits one screen-picked vertex through the native DrawSession.
+     *
+     * uCAD's pointer path is hover -> tap -> commit. The typed-coordinate
+     * path already uses drawCommit after accepting a vertex; keeping the
+     * screen path in the same sequence ensures LINE/POLYLINE taps are not
+     * left as an uncommitted preview point.
+     */
+    private void commitNativeDrawPoint(long h, float x, float y) {
+        String tapResult = engine.nativeDraw(h, 9, 0f, 0f);
+        String commitResult = engine.nativeDraw(h, 1, 0f, 0f);
+        String prompt = engine.nativeDrawPrompt(h);
+        if (commitResult != null && !commitResult.trim().isEmpty()) {
+            report(commitResult);
+        } else if (tapResult != null && !tapResult.trim().isEmpty()) {
+            report(tapResult);
+        } else if (prompt != null && !prompt.trim().isEmpty()) {
+            report(prompt);
+        }
+    }
+
     private void sendTouch(int phase, MotionEvent event, int pointerIndex) {
         engine.nativeTouch(handle, phase, event.getPointerId(pointerIndex),
                 event.getX(pointerIndex), event.getY(pointerIndex), event.getEventTime());
