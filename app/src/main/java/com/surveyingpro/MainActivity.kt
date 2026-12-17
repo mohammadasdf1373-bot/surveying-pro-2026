@@ -132,7 +132,9 @@ class MainActivity : Activity() {
 
     private val points = mutableListOf<SurveyPoint>()
     private val generatedSurveyIdCounter = java.util.concurrent.atomic.AtomicInteger(1)
-    private val nativeSurveyImportExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val nativeSurveyImportExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "native-live-survey-import").apply { isDaemon = true }
+    }
     private var nativeAutoLineEnabled = false
     private val drawings = mutableListOf<DrawingDocument>()
     private var activeDrawingId: String = ""
@@ -4141,6 +4143,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         saveActiveDrawing()
+        nativeSurveyImportExecutor.shutdownNow()
         nativeCanvasesById.values.toList().forEach { it.releaseEngine() }
         nativeCanvasesById.clear()
         nativeDrawingNames.clear()
