@@ -360,6 +360,23 @@ public final class NativeCadCanvasView extends SurfaceView
         catch (Throwable error) { report("خواندن لایه‌های uCAD ناموفق بود: " + error.getMessage()); return null; }
     }
 
+    /** Changes visibility for one named layer using the bridge's explicit layer-set API. */
+    public boolean setNativeLayerVisibility(String name, boolean visible) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || name == null || name.trim().isEmpty()) return false;
+        try {
+            boolean ok = engine.nativeLayersOn(h, new String[]{name.trim()}, visible);
+            report(ok
+                    ? (visible ? "لایه «" + name + "» روشن شد." : "لایه «" + name + "» خاموش شد.")
+                    : "تغییر وضعیت لایه انجام نشد؛ نام لایه را بررسی کن.");
+            if (ok) scheduleFrame();
+            return ok;
+        } catch (Throwable error) {
+            report("تغییر وضعیت لایه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public boolean setNativeCurrentLayer(String name) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return false;
