@@ -32,6 +32,7 @@ public final class IndependentMeasureOverlayView extends View {
     private static final int MODE_IDLE = 0;
     private static final int MODE_LINE = 1;
     private static final int MODE_POLELINE = 2;
+    private static final int MODE_AREA = 3;
 
     private static final class WorldPoint {
         final double x, y;
@@ -55,6 +56,7 @@ public final class IndependentMeasureOverlayView extends View {
     private final Paint pointPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint areaFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int mode = MODE_IDLE;
     private WorldPoint preview;
     private boolean pointerDown;
@@ -84,6 +86,8 @@ public final class IndependentMeasureOverlayView extends View {
         textPaint.setShadowLayer(dp(3), 0, dp(1), 0xFF000000);
         haloPaint.setColor(0xCC102333);
         haloPaint.setStyle(Paint.Style.FILL);
+        areaFillPaint.setColor(0x4435C9B0);
+        areaFillPaint.setStyle(Paint.Style.FILL);
     }
 
     public boolean activateLine() {
@@ -106,6 +110,16 @@ public final class IndependentMeasureOverlayView extends View {
         return true;
     }
 
+    public boolean activateArea() {
+        if (!cameraReady()) return false;
+        current.clear();
+        preview = null;
+        mode = MODE_AREA;
+        invalidate();
+        report("AREA مستقل فعال شد؛ مرز محدوده را به‌ترتیب لمس کن. حداقل سه رأس؛ سپس «پایان».");
+        return true;
+    }
+
     private boolean cameraReady() {
         if (camera == null) { report("اتصال مختصات نقشه آماده نیست."); return false; }
         return true;
@@ -116,20 +130,27 @@ public final class IndependentMeasureOverlayView extends View {
     public void finishCurrent() {
         if (mode == MODE_IDLE) { report("فرمان LINE/POLELINE فعالی وجود ندارد."); return; }
         preview = null;
-        if (current.size() < 2) {
-            report("برای نهایی‌کردن اندازه‌گیری حداقل دو نقطه لازم است.");
+        int minimum = mode == MODE_AREA ? 3 : 2;
+        if (current.size() < minimum) {
+            report(mode == MODE_AREA ? "برای محاسبه مساحت حداقل سه رأس لازم است." : "برای نهایی‌کردن اندازه‌گیری حداقل دو نقطه لازم است.");
             invalidate();
             return;
         }
         completed.add(new Measurement(current, mode));
         double length = length(current);
+        double area = area(current);
         String unit = camera.distanceUnitSuffix();
         int finishedMode = mode;
         current.clear();
         mode = MODE_IDLE;
         invalidate();
-        report((finishedMode == MODE_LINE ? "LINE" : "POLELINE") + " نهایی شد؛ طول = "
-                + format(length) + " " + unit + ". این اندازه‌گیری به‌صورت لایه نمایشی است و هنوز داخل DWG ذخیره نمی‌شود.");
+        if (finishedMode == MODE_AREA) {
+            report("AREA نهایی شد؛ مساحت = " + format(area) + " " + unit + "² | محیط = "
+                    + format(length) + " " + unit + ". محدوده به‌صورت لایه نمایشی است و داخل DWG ذخیره نشده است.");
+        } else {
+            report((finishedMode == MODE_LINE ? "LINE" : "POLELINE") + " نهایی شد؛ طول = "
+                    + format(length) + " " + unit + ". این اندازه‌گیری به‌صورت لایه نمایشی است و هنوز داخل DWG ذخیره نمی‌شود.");
+        }
     }
 
     public void cancelCurrent() {
@@ -240,10 +261,13 @@ public final class IndependentMeasureOverlayView extends View {
                     current.clear();
                     mode = MODE_IDLE;
                     report("LINE کامل شد؛ فاصله = " + format(value) + " " + camera.distanceUnitSuffix() + ".");
+                } else if (mode == MODE_AREA) {
+                    report("AREA | رأس مرز ثبت شد: " + current.size() + " | محیط موقت: "
+                            + format(length(current)) + " " + camera.distanceUnitSuffix()
+                            + " | برای محاسبه، حداقل سه رأس و سپس «پایان».");
                 } else {
-                    report((mode == MODE_LINE ? "LINE" : "POLELINE") + " | رأس ثبت شد: "
-                            + current.size() + " | طول فعلی: " + format(lengthWithPreview()) + " "
-                            + camera.distanceUnitSuffix());
+                    report("POLELINE | رأس ثبت شد: " + current.size() + " | طول فعلی: "
+                            + format(lengthWithPreview()) + " " + camera.distanceUnitSuffix());
                 }
             } else {
                 report("تبدیل محل لمس به مختصات نقشه ناموفق بود؛ دوباره تلاش کن.");
@@ -284,6 +308,10 @@ public final class IndependentMeasureOverlayView extends View {
             if (!started) path.moveTo(dynamicScreen[0], dynamicScreen[1]);
             else path.lineTo(dynamicScreen[0], dynamicScreen[1]);
         }
+        if (drawMode == MODE_AREA && dynamic == null && points.size() >= 3) {
+            path.close();
+            canvas.drawPath(path, areaFillPaint);
+        }
         if (started || dynamicScreen != null) {
             canvas.drawPath(path, linePaint);
             for (float[] s : screen) drawVertex(canvas, s[0], s[1]);
@@ -312,7 +340,15 @@ public final class IndependentMeasureOverlayView extends View {
             WorldPoint last = points.get(points.size() - 1);
             total += distance(last, dynamic);
         }
-        if (total > 0 && !screen.isEmpty()) {
+        if (drawMode == MODE_AREA) {
+            if (points.size() >= 3 && !screen.isEmpty()) {
+                float x = screen.get(screen.size() - 1)[0] + dp(12);
+                float y = screen.get(screen.size() - 1)[1] - dp(14);
+                String label = "AREA " + format(area(points)) + " " + camera.distanceUnitSuffix() + "²";
+                if (dynamic != null) label += " | P " + format(total);
+                drawLabel(canvas, x, y, label);
+            }
+        } else if (total > 0 && !screen.isEmpty()) {
             float x = screen.get(screen.size() - 1)[0] + dp(9);
             float y = screen.get(screen.size() - 1)[1] - dp(12);
             if (dynamicScreen != null) { x = dynamicScreen[0] + dp(9); y = dynamicScreen[1] - dp(12); }
@@ -351,7 +387,20 @@ public final class IndependentMeasureOverlayView extends View {
     private static double length(List<WorldPoint> points) {
         double sum = 0;
         for (int i = 1; i < points.size(); i++) sum += distance(points.get(i - 1), points.get(i));
+        if (points.size() >= 3) sum += distance(points.get(points.size() - 1), points.get(0));
         return sum;
+    }
+
+    /** Shoelace area in drawing-world XY; works for simple concave polygons. */
+    private static double area(List<WorldPoint> points) {
+        if (points == null || points.size() < 3) return 0.0;
+        double twice = 0.0;
+        for (int i = 0; i < points.size(); i++) {
+            WorldPoint a = points.get(i);
+            WorldPoint b = points.get((i + 1) % points.size());
+            twice += a.x * b.y - b.x * a.y;
+        }
+        return Math.abs(twice) * 0.5;
     }
 
     private static double distance(WorldPoint a, WorldPoint b) {
