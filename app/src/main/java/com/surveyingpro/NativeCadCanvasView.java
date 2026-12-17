@@ -127,6 +127,9 @@ public final class NativeCadCanvasView extends SurfaceView
         drawingLoaded = false;
         nativeDrawToolActive = false;
         activeNativeDrawTool = -1;
+        nativeMeasureToolActive = false;
+        activeNativeMeasureTool = -1;
+        ordinateMode = false;
         nativePickMode = false;
         report("در حال بازیابی Drawing ذخیره‌شده…");
         startPendingOpenIfReady();
