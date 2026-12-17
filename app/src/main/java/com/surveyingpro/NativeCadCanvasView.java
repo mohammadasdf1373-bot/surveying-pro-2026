@@ -455,6 +455,65 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    public String renameNativeLayer(String from, String to) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "نقشه‌ای در uCAD باز نیست.";
+        try {
+            String result = engine.nativeRenameLayer(h, from, to);
+            scheduleFrame();
+            return result == null || result.isEmpty() ? "درخواست تغییر نام لایه ارسال شد." : result;
+        } catch (Throwable error) { return "تغییر نام لایه ناموفق بود: " + error.getMessage(); }
+    }
+
+    public String deleteNativeLayer(String name) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "نقشه‌ای در uCAD باز نیست.";
+        try {
+            String result = engine.nativeDeleteLayer(h, name);
+            scheduleFrame();
+            return result == null || result.isEmpty() ? "درخواست حذف لایه ارسال شد." : result;
+        } catch (Throwable error) { return "حذف لایه ناموفق بود: " + error.getMessage(); }
+    }
+
+    public boolean setNativeLayerColor(String name, int aci) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || aci !in 1..255) return false;
+        try {
+            boolean ok = engine.nativeSetLayerColor(h, name, aci);
+            if (ok) scheduleFrame();
+            return ok;
+        } catch (Throwable error) {
+            report("تغییر رنگ لایه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean isolateNativeLayer(String name) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            boolean ok = engine.nativeLayerAction(h, name, NativeBridge.LAYER_ISOLATE);
+            if (ok) scheduleFrame();
+            return ok;
+        } catch (Throwable error) {
+            report("ایزوله‌کردن لایه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean showAllNativeLayers() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            boolean ok = engine.nativeLayerAction(h, "", NativeBridge.LAYER_SHOW_ALL);
+            if (ok) scheduleFrame();
+            return ok;
+        } catch (Throwable error) {
+            report("نمایش همه لایه‌ها ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public boolean setNativeCurrentLayer(String name) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return false;
