@@ -3967,7 +3967,8 @@ class MainActivity : Activity() {
         // Append only: never clear previously surveyed points.
         points.add(measuredPoint)
         val nativeCanvasForSurvey = if (isNativeCanvasActive()) nativeCadCanvas else null
-        val connectToNativePolyline = nativeCanvasForSurvey != null && nativeAutoLineEnabled
+        val connectToNativePolyline = nativeCanvasForSurvey != null &&
+            nativeAutoLineEnabled && nativeCanvasForSurvey.isNativePolylineToolActive()
         // Keep the legacy in-memory line only when the legacy renderer is active.
         if (autoLineEnabled && nativeCanvasForSurvey == null) {
             val vertex = Vertex(measuredPoint.east(), measuredPoint.north(), measuredPoint.elev())
