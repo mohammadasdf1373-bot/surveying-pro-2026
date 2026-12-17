@@ -377,6 +377,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean beginNativePickMode() {
+        nativePickMode = false;
         activeNativeDrawTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
@@ -388,6 +389,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
 
     public boolean activateDrawTool(int tool) {
+        nativePickMode = false;
         ordinateMode = false;
         nativeDrawToolActive = false;
         activeNativeDrawTool = -1;
@@ -405,6 +407,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean activateMeasureTool(int tool) {
+        nativePickMode = false;
         activeNativeDrawTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
@@ -421,6 +424,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Starts the native point-coordinate measurement mode used by Ordinate. */
     public boolean activateOrdinateTool() {
+        nativePickMode = false;
         activeNativeDrawTool = -1;
         nativeDrawToolActive = false;
         long h = handle;
@@ -443,6 +447,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
     public boolean activateAlignedDimensionTool() {
+        nativePickMode = false;
         activeNativeDrawTool = -1;
         ordinateMode = false;
         nativeDrawToolActive = false;
