@@ -168,6 +168,10 @@ class MainActivity : Activity() {
     private lateinit var plot: PlotView
     private lateinit var nativeCadCanvas: NativeCadCanvasView
     private lateinit var mapContainer: FrameLayout
+    private lateinit var mapTabs: LinearLayout
+    private val nativeCanvasesById = linkedMapOf<String, NativeCadCanvasView>()
+    private val nativeDrawingNames = linkedMapOf<String, String>()
+    private var activeNativeDrawingId: String = ""
     private lateinit var polylineLengthPanel: LinearLayout
     private lateinit var polylineLengthText: TextView
 
@@ -184,6 +188,9 @@ class MainActivity : Activity() {
         private const val SAVE_DXF = 1003
         private const val GPS_PERMISSION = 1005
         private const val PICK_UCAD_DWG = 1006
+        private const val SAVE_NATIVE_DWG = 1007
+        private const val SAVE_NATIVE_DXF = 1008
+        private const val SAVE_NATIVE_PDF = 1009
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -575,6 +582,10 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         mapContainer.addView(nativeCadCanvas, FrameLayout.LayoutParams(-1, -1))
+        activeNativeDrawingId = java.util.UUID.randomUUID().toString()
+        nativeCanvasesById[activeNativeDrawingId] = nativeCadCanvas
+        nativeDrawingNames[activeNativeDrawingId] = "New Drawing"
+        nativeCadCanvas.createNativeDrawing("New Drawing")
 
         // Compact live polyline measurement overlay; the close control finishes and saves the line.
         polylineLengthPanel = LinearLayout(this).apply {
@@ -819,7 +830,7 @@ class MainActivity : Activity() {
             item.addView(label, LinearLayout.LayoutParams(-1, dp(18)))
             return item
         }
-        toolbar.addView(toolbarItem("▤", "چاپ"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("▤", "چاپ", action = { printNativeDrawing() }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         val totalStationItem = toolbarItem("📷", "توتال استیشن", action = {
             if (totalStationConnected) disconnectUsb() else connectUsb()
         })
@@ -830,49 +841,20 @@ class MainActivity : Activity() {
         toolbar.addView(toolbarItem("↶", "Undo", action = {
             if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo()
         }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        toolbar.addView(toolbarItem("💾", "ذخیره"), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolbar.addView(toolbarItem("💾", "ذخیره", action = { saveNativeDrawingAs() }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(65)))
 
-        val mapTabs = LinearLayout(this).apply {
+        mapTabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(9), dp(3), dp(9), dp(3))
             setBackgroundColor(Color.WHITE)
         }
-        val mapTab = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(246, 248, 249))
-                cornerRadius = dp(4).toFloat()
-                setStroke(dp(1), Color.rgb(194, 204, 211))
-            }
-            setPadding(dp(5), dp(3), dp(5), dp(3))
-        }
-        mapTab.addView(TextView(this).apply {
-            text = "×"
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(205, 132, 45))
-            setPadding(dp(4), 0, dp(4), 0)
-        }, LinearLayout.LayoutParams(dp(22), dp(26)))
-        mapTab.addView(TextView(this).apply {
-            text = "نقشه ۱"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(35, 54, 68))
-            setPadding(dp(5), 0, dp(7), 0)
-        }, LinearLayout.LayoutParams(-2, dp(26)))
-        mapTabs.addView(mapTab)
-        val addTab = TextView(this).apply {
-            text = "+"
-            textSize = 23f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(62, 78, 89))
-            setPadding(dp(10), 0, dp(10), 0)
-        }
-        mapTabs.addView(addTab)
-        root.addView(mapTabs, LinearLayout.LayoutParams(-1, dp(38)))
+        root.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(mapTabs)
+        }, LinearLayout.LayoutParams(-1, dp(38)))
+        renderNativeDrawingTabs()
 
         plot.visibility = View.GONE
         nativeCadCanvas.visibility = View.VISIBLE
@@ -1511,6 +1493,11 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "application/acad", "application/dxf", "application/octet-stream",
+                "text/plain", "text/csv", "application/vnd.google-earth.kml+xml",
+                "application/vnd.google-earth.kmz"
+            ))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         try {
