@@ -424,7 +424,10 @@ class MainActivity : Activity() {
             "توقف کنترل" to { stopSurfaceControl() }
         ))
         category("توتال", Color.rgb(26, 130, 102), listOf(
-            "اتصال توتال‌استیشن" to { connectUsb() },
+            "اتصال توتال‌استیشن" to {
+                if (isNativeCanvasActive()) status.text = "برداشت توتال‌استیشن فعلاً به عوارض native متصل نیست؛ برای جلوگیری از ثبت در نقشه پنهان، ابتدا به نقشه‌برداری برگرد."
+                else connectUsb()
+            },
             "قطع اتصال" to { disconnectUsb() }
         ))
         category("فایل", Color.rgb(133, 91, 42), listOf(
@@ -482,7 +485,7 @@ class MainActivity : Activity() {
             "بازگشت به نقشه‌برداری" to { showSurveyMap() },
             "نمایش کامل در uCAD" to { nativeCadCanvas.fitView() },
             "مدیریت لایه‌های نقشه" to { if (isNativeCanvasActive()) showNativeLayerManager() else showCadLayerManager() },
-            "انتخاب کادری عوارض" to {
+            "انتخاب عارضه (تکی)" to {
                 if (isNativeCanvasActive()) {
                     nativeCadCanvas.beginNativePickMode()
                 } else {
@@ -527,9 +530,15 @@ class MainActivity : Activity() {
             "Redo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(true) else status.text = "برای Redo، یک فایل را در uCAD باز کن." },
             "انتخاب عارضه" to { if (isNativeCanvasActive()) nativeCadCanvas.beginNativePickMode() else status.text = "برای انتخاب native، یک فایل را در uCAD باز کن." },
             "Snap روشن/خاموش" to {
-                snapEnabled = !snapEnabled
-                if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(snapEnabled)
-                else status.text = "برای تغییر Snap، ابتدا یک فایل را در بوم uCAD باز کن."
+                if (!isNativeCanvasActive()) status.text = "برای تغییر Snap، ابتدا یک فایل را در بوم uCAD باز کن."
+                else {
+                    val next = !snapEnabled
+                    if (nativeCadCanvas.setPreciseSnap(next)) {
+                        snapEnabled = next
+                        status.text = if (next) "درخواست Snap دقیق به موتور ارسال شد؛ انطباق با عوارض باید روی نقشه آزمایش شود."
+                            else "Snap خاموش شد."
+                    }
+                }
             },
             "لایه‌ها" to { if (isNativeCanvasActive()) showNativeLayerManager() else status.text = "برای مدیریت لایه‌ها، یک فایل را در uCAD باز کن." },
             "نمایش کامل" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() }
