@@ -1326,7 +1326,7 @@ class MainActivity : Activity() {
                 val rows = source.replace("\uFEFF", "").lineSequence()
                     .map { it.trim() }.filter { it.isNotBlank() }
                     .map { line ->
-                        else if (line.contains('\t')) line.split('\t').map { it.trim() }
+                        if (line.contains(",")) line.split(",").map { it.trim() }
                         else if (line.contains(";")) line.split(";").map { it.trim() }
                         else if (line.contains('\t')) line.split('\t').map { it.trim() }
                         else line.split(Regex("\\s+")).map { it.trim() }
