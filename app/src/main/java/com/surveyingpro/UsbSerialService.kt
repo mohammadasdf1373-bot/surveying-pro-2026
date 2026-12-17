@@ -100,12 +100,27 @@ class UsbSerialService : Service() {
     private fun startReader(port: UsbSerialPort) {
         reader = thread(name = "SurveyingUsbReader", start = true) {
             val bytes = ByteArray(1024)
+            var idleReads = 0
+            var noDataReported = false
+            var receivedBytes = 0L
             while (running && !Thread.currentThread().isInterrupted) {
                 try {
                     val count = port.read(bytes, 500)
                     if (count > 0) {
+                        receivedBytes += count
+                        idleReads = 0
+                        if (!noDataReported) {
+                            sendState("دادهٔ سریال دریافت شد؛ $receivedBytes بایت تا این لحظه | آمادهٔ پردازش GSI")
+                            noDataReported = true
+                        }
                         val chunk = String(bytes, 0, count, Charsets.ISO_8859_1)
                         sendBroadcast(Intent(ACTION_DATA).setPackage(packageName).putExtra(EXTRA_DATA, chunk))
+                    } else {
+                        idleReads++
+                        if (!noDataReported && idleReads >= 10) {
+                            sendState("USB متصل است اما طی ۵ ثانیه هیچ بایتی از توتال‌استیشن نرسیده؛ حالت ارسال پیوسته دستگاه، کابل RS232 و نرخ 9600/19200 را بررسی کن.")
+                            noDataReported = true
+                        }
                     }
                 } catch (e: Exception) {
                     if (running) sendState("ارتباط USB قطع شد: ${e.message ?: "خطای خواندن"}")
