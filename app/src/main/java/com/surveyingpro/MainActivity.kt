@@ -907,7 +907,9 @@ class MainActivity : Activity() {
             }
         }
         sideTool("Aligned", "↗") {
-            nativeCadCanvas.convertLastMeasurementToAlignedDimension()
+            if (!nativeCadCanvas.activateAlignedDimensionTool()) {
+                status.text = "فرمان Aligned در بوم uCAD فعال نشد."
+            }
         }
         sideTool("Ordinate", "X Y") {
             status.text = "Ordinate هنوز در API native این نسخه پیاده‌سازی نشده است؛ برای جلوگیری از اجرای فرمان اشتباه غیرفعال است."
