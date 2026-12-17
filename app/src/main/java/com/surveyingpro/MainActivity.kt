@@ -950,6 +950,7 @@ class MainActivity : Activity() {
 
 
         setContentView(root)
+        restoreNativeDrawingTabs()
         restoreDrawings()
         restoreAlignmentGroup()
         refresh()
@@ -1567,6 +1568,96 @@ class MainActivity : Activity() {
     }
 
 
+
+    private fun nativeTabDirectory(): java.io.File =
+        java.io.File(filesDir, "native_drawings").apply { if (!exists()) mkdirs() }
+
+    private fun persistNativeTabMetadata() {
+        val array = JSONArray()
+        nativeCanvasesById.forEach { (id, _) ->
+            val file = java.io.File(nativeTabDirectory(), "$id.dwg")
+            array.put(JSONObject().put("id", id)
+                .put("name", nativeDrawingNames[id] ?: "New Drawing")
+                .put("file", file.name))
+        }
+        getSharedPreferences("native_drawing_tabs", MODE_PRIVATE).edit()
+            .putString("tabs", array.toString())
+            .putString("active_id", activeNativeDrawingId)
+            .apply()
+    }
+
+    private fun persistNativeTabs() {
+        persistNativeTabMetadata()
+        nativeCanvasesById.forEach { (id, canvas) ->
+            if (canvas.isDrawingLoaded()) {
+                val file = java.io.File(nativeTabDirectory(), "$id.dwg")
+                canvas.saveNativeSnapshot(file, object : NativeCadCanvasView.NativeSaveCallback {
+                    override fun onComplete(success: Boolean, message: String) {
+                        if (!success && id == activeNativeDrawingId && ::status.isInitialized) {
+                            status.text = message
+                        }
+                    }
+                })
+            } else canvas.onHostPause()
+        }
+        // The active view also receives the pause lifecycle after its queued snapshot.
+        nativeCanvasesById.values.filter { !it.isDrawingLoaded() }.forEach { it.onHostPause() }
+    }
+
+    private fun restoreNativeDrawingTabs() {
+        val prefs = getSharedPreferences("native_drawing_tabs", MODE_PRIVATE)
+        val saved = prefs.getString("tabs", null)
+        if (saved.isNullOrBlank()) {
+            persistNativeTabMetadata()
+            return
+        }
+        try {
+            val array = JSONArray(saved)
+            val restored = mutableListOf<Triple<String, String, java.io.File>>()
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                val id = item.optString("id")
+                val name = item.optString("name", "New Drawing")
+                val file = java.io.File(nativeTabDirectory(), item.optString("file", "$id.dwg"))
+                if (id.isNotBlank() && file.isFile && file.length() > 0L) restored.add(Triple(id, name, file))
+            }
+            if (restored.isEmpty()) {
+                persistNativeTabMetadata()
+                return
+            }
+            val initialCanvas = nativeCadCanvas
+            nativeCanvasesById.clear()
+            nativeDrawingNames.clear()
+            restored.forEachIndexed { index, entry ->
+                val id = entry.first
+                val name = entry.second
+                val file = entry.third
+                val canvas = if (index == 0) initialCanvas else NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
+                    override fun onStatus(message: String) {
+                        if (::status.isInitialized && activeNativeDrawingId == id) status.text = message
+                    }
+                }).also {
+                    it.visibility = View.GONE
+                    mapContainer.addView(it, 1, FrameLayout.LayoutParams(-1, -1))
+                }
+                nativeCanvasesById[id] = canvas
+                nativeDrawingNames[id] = name
+                canvas.openDrawingFile(file, name)
+            }
+            activeNativeDrawingId = prefs.getString("active_id", restored.first().first)
+                ?.takeIf { nativeCanvasesById.containsKey(it) } ?: restored.first().first
+            nativeCanvasesById.forEach { (id, canvas) ->
+                canvas.visibility = if (id == activeNativeDrawingId) View.VISIBLE else View.GONE
+            }
+            nativeCadCanvas = nativeCanvasesById.getValue(activeNativeDrawingId)
+            plot.visibility = View.GONE
+            renderNativeDrawingTabs()
+            status.text = "Drawingهای ذخیره‌شده بازیابی شدند."
+        } catch (error: Exception) {
+            status.text = "بازیابی Drawingهای قبلی ناموفق بود: ${error.message ?: "خطای نامشخص"}"
+        }
+    }
+
     private fun renderNativeDrawingTabs() {
         if (!::mapTabs.isInitialized) return
         mapTabs.removeAllViews()
@@ -1660,6 +1751,8 @@ class MainActivity : Activity() {
             mapContainer.removeView(canvas)
             nativeCanvasesById.remove(id)
             nativeDrawingNames.remove(id)
+            java.io.File(filesDir, "native_drawings/$id.dwg").delete()
+            persistNativeTabMetadata()
             if (previousCanvas != null && nativeCanvasesById.containsKey(previousId)) {
                 activeNativeDrawingId = previousId
                 nativeCadCanvas = previousCanvas
@@ -1670,6 +1763,7 @@ class MainActivity : Activity() {
             return
         }
         renderNativeDrawingTabs()
+        persistNativeTabMetadata()
         status.text = "Drawing مستقل «$name» ساخته شد."
     }
 
@@ -1709,6 +1803,7 @@ class MainActivity : Activity() {
                 if (name.isNotEmpty()) {
                     nativeDrawingNames[id] = name
                     renderNativeDrawingTabs()
+                    persistNativeTabMetadata()
                     status.text = "نام Drawing به «$name» تغییر کرد."
                 }
             }
@@ -3645,7 +3740,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         saveActiveDrawing()
-        nativeCanvasesById.values.forEach { it.onHostPause() }
+        persistNativeTabs()
         super.onPause()
     }
 
