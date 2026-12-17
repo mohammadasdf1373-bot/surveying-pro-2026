@@ -139,6 +139,37 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
 
+    /**
+     * Imports survey observations into the active uCAD drawing through its
+     * existing vector-import API. The native engine remains the sole renderer
+     * and owns the resulting point entities.
+     */
+    public String importSurveyGeoJson(String geoJson, String layerName) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            return "ابتدا نقشه را در بوم اصلی uCAD باز کن؛ نقاط GSI هنوز وارد نقشه نشدند.";
+        }
+        java.io.File input = null;
+        try {
+            input = java.io.File.createTempFile("survey-gsi-", ".geojson", getContext().getCacheDir());
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(input)) {
+                output.write(geoJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                output.flush();
+            }
+            String result = engine.nativeImportVector(h, input.getAbsolutePath(),
+                    layerName == null || layerName.trim().isEmpty() ? "GSI Points" : layerName, false);
+            scheduleFrame();
+            return result == null || result.trim().isEmpty()
+                    ? "فرمان ورود نقاط GSI به موتور uCAD ارسال شد؛ نقشه را بررسی کن."
+                    : result;
+        } catch (Throwable error) {
+            return "ورود نقاط GSI به uCAD ناموفق بود: " + error.getClass().getSimpleName()
+                    + " — " + error.getMessage();
+        } finally {
+            if (input != null && input.exists()) input.delete();
+        }
+    }
+
     public boolean beginNativePickMode() {
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         nativePickMode = true;
