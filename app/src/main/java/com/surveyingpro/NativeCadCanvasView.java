@@ -27,6 +27,8 @@ public final class NativeCadCanvasView extends SurfaceView
         void onStatus(String message);
         void onCameraChanged();
         void onCursorChanged(double east, double north);
+        /** Returns true when the integrated uCAD measurement controller consumed this event. */
+        boolean onMeasureTouch(MotionEvent event);
     }
 
     private static final int PHASE_BEGAN = 0;
@@ -496,6 +498,10 @@ public final class NativeCadCanvasView extends SurfaceView
             }
             return true;
         }
+        // Measurement gestures are owned by the controller attached to this uCAD canvas.
+        // This bypasses the uncertain nativeMeasure action protocol while preserving
+        // uCAD's native camera transform and the same SurfaceView input stream.
+        if (listener != null && listener.onMeasureTouch(event)) return true;
         scaleDetector.onTouchEvent(event);
         if (event.getPointerCount() > 0
                 && (event.getActionMasked() == MotionEvent.ACTION_DOWN
