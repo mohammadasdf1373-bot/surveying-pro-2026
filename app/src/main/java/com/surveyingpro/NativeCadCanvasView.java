@@ -257,18 +257,31 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean activateMeasureTool(int tool) {
+        return activateMeasureTool(tool, false);
+    }
+
+    /**
+     * Starts a measurement command in the native uCAD drawing model.
+     * chain=true is used for connected multi-segment distance (POLELINE);
+     * all pointer input remains owned by this SurfaceView/native command path.
+     */
+    public boolean activateMeasureTool(int tool, boolean chain) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
+            engine.nativeMeasureChain(h, chain);
             engine.nativeMeasureTool(h, tool);
             activeNativeMeasureTool = tool;
             activeNativeDrawTool = -1;
             singlePointerActive = false;
             String labels = engine.nativeMeasureLabels(h);
-            report(labels == null || labels.isEmpty() ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
+            report(labels == null || labels.isEmpty()
+                    ? (chain ? "اندازه‌گیری مسیر پیوسته در موتور uCAD فعال شد؛ رأس‌ها را انتخاب کن."
+                             : "ابزار اندازه‌گیری native uCAD فعال شد؛ نقاط را انتخاب کن.")
+                    : labels);
             scheduleFrame();
             return true;
-        } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
+        } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری native ناموفق بود: " + error.getMessage()); return false; }
     }
 
     public boolean hasActiveNativeMeasureTool() { return activeNativeMeasureTool >= 0; }
@@ -281,6 +294,7 @@ public final class NativeCadCanvasView extends SurfaceView
         }
         try {
             String result = engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            engine.nativeMeasureChain(h, false);
             activeNativeMeasureTool = -1;
             singlePointerActive = false;
             String labels = engine.nativeMeasureLabels(h);
@@ -324,6 +338,7 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             // END_HOVER ends the live preview without clearing completed measurements.
             engine.nativeMeasure(h, NativeBridge.MEASURE_END_HOVER, 0f, 0f);
+            engine.nativeMeasureChain(h, false);
             activeNativeMeasureTool = -1;
             singlePointerActive = false;
             report("پیش‌نمایش فرمان اندازه‌گیری متوقف شد؛ اندازه‌های ثبت‌شده حفظ شدند.");
@@ -340,6 +355,7 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
         try {
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
+            engine.nativeMeasureChain(h, false);
             activeNativeMeasureTool = -1;
             report("اندازه‌گیری‌های موقت uCAD پاک شدند.");
             scheduleFrame();
