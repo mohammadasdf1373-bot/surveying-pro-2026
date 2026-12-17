@@ -92,6 +92,7 @@ public final class IndependentMeasureOverlayView extends View {
 
     public boolean activateLine() {
         if (!cameraReady()) return false;
+        if (mode != MODE_IDLE) { report("ابتدا فرمان جاری را پایان بده یا لغو کن."); return false; }
         current.clear();
         preview = null;
         mode = MODE_LINE;
@@ -102,6 +103,7 @@ public final class IndependentMeasureOverlayView extends View {
 
     public boolean activatePolyline() {
         if (!cameraReady()) return false;
+        if (mode != MODE_IDLE) { report("ابتدا فرمان جاری را پایان بده یا لغو کن."); return false; }
         current.clear();
         preview = null;
         mode = MODE_POLELINE;
@@ -112,6 +114,7 @@ public final class IndependentMeasureOverlayView extends View {
 
     public boolean activateArea() {
         if (!cameraReady()) return false;
+        if (mode != MODE_IDLE) { report("ابتدا فرمان جاری را پایان بده یا لغو کن."); return false; }
         current.clear();
         preview = null;
         mode = MODE_AREA;
@@ -133,6 +136,11 @@ public final class IndependentMeasureOverlayView extends View {
         int minimum = mode == MODE_AREA ? 3 : 2;
         if (current.size() < minimum) {
             report(mode == MODE_AREA ? "برای محاسبه مساحت حداقل سه رأس لازم است." : "برای نهایی‌کردن اندازه‌گیری حداقل دو نقطه لازم است.");
+            invalidate();
+            return;
+        }
+        if (mode == MODE_AREA && (!isSimplePolygon(current) || area(current) <= 1.0e-12)) {
+            report("مرز مساحت معتبر نیست؛ تقاطع خودی یا مساحت صفر دارد. رأس‌ها را اصلاح کن یا Undo بزن.");
             invalidate();
             return;
         }
@@ -395,6 +403,43 @@ public final class IndependentMeasureOverlayView extends View {
         double sum = length(points);
         if (points.size() >= 3) sum += distance(points.get(points.size() - 1), points.get(0));
         return sum;
+    }
+
+    /** Reject self-crossing boundaries; concave simple polygons remain valid. */
+    private static boolean isSimplePolygon(List<WorldPoint> points) {
+        int n = points == null ? 0 : points.size();
+        if (n < 3) return false;
+        for (int i = 0; i < n; i++) {
+            WorldPoint a = points.get(i), b = points.get((i + 1) % n);
+            if (distance(a, b) <= 1.0e-12) return false;
+            for (int j = i + 1; j < n; j++) {
+                if (j == i || j == i + 1 || (i == 0 && j == n - 1)) continue;
+                WorldPoint c = points.get(j), d = points.get((j + 1) % n);
+                if (segmentsIntersect(a, b, c, d)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean segmentsIntersect(WorldPoint a, WorldPoint b, WorldPoint c, WorldPoint d) {
+        double o1 = orient(a, b, c), o2 = orient(a, b, d);
+        double o3 = orient(c, d, a), o4 = orient(c, d, b);
+        double eps = 1.0e-10;
+        if (((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps))
+                && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))) return true;
+        return (Math.abs(o1) <= eps && onSegment(a, b, c, eps))
+                || (Math.abs(o2) <= eps && onSegment(a, b, d, eps))
+                || (Math.abs(o3) <= eps && onSegment(c, d, a, eps))
+                || (Math.abs(o4) <= eps && onSegment(c, d, b, eps));
+    }
+
+    private static double orient(WorldPoint a, WorldPoint b, WorldPoint c) {
+        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    }
+
+    private static boolean onSegment(WorldPoint a, WorldPoint b, WorldPoint p, double eps) {
+        return p.x >= Math.min(a.x, b.x) - eps && p.x <= Math.max(a.x, b.x) + eps
+                && p.y >= Math.min(a.y, b.y) - eps && p.y <= Math.max(a.y, b.y) + eps;
     }
 
     /** Shoelace area in drawing-world XY; works for simple concave polygons. */
