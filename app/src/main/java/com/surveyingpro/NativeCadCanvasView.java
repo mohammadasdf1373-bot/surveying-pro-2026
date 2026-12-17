@@ -47,6 +47,8 @@ public final class NativeCadCanvasView extends SurfaceView
     // Aligned is a persistent dimension workflow built on the native distance measurement.
     private volatile boolean alignedDimensionPending;
     private volatile boolean ordinateMode;
+    private float lastOrdinateQueryX = Float.NaN;
+    private float lastOrdinateQueryY = Float.NaN;
     private long openGeneration;
     private Uri pendingUri;
     private java.io.File pendingFile;
@@ -706,7 +708,26 @@ public final class NativeCadCanvasView extends SurfaceView
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (singlePointerActive && event.getPointerCount() == 1
-                            && !scaleDetector.isInProgress()) sendTouch(PHASE_MOVED, event, 0);
+                            && !scaleDetector.isInProgress()) {
+                        sendTouch(PHASE_MOVED, event, 0);
+                        if (ordinateMode) {
+                            float qx = event.getX(0);
+                            float qy = event.getY(0);
+                            if (Float.isNaN(lastOrdinateQueryX)
+                                    || Math.hypot(qx - lastOrdinateQueryX, qy - lastOrdinateQueryY) >= 3.0) {
+                                lastOrdinateQueryX = qx;
+                                lastOrdinateQueryY = qy;
+                                try {
+                                    String live = engine.nativeQueryPoint(handle, qx, qy);
+                                    if (live != null && !live.trim().isEmpty()) {
+                                        report("ORDINATE_LIVE:" + live);
+                                    }
+                                } catch (Throwable error) {
+                                    report("ORDINATE_LIVE:خواندن مختصات زنده ناموفق بود: " + error.getMessage());
+                                }
+                            }
+                        }
+                    }
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
                     if (singlePointerActive) {
@@ -727,6 +748,8 @@ public final class NativeCadCanvasView extends SurfaceView
                     if (singlePointerActive) {
                         sendTouch(PHASE_ENDED, event, 0);
                         if (ordinateMode) {
+                            lastOrdinateQueryX = Float.NaN;
+                            lastOrdinateQueryY = Float.NaN;
                             try {
                                 String pointInfo = engine.nativeQueryPoint(handle, event.getX(0), event.getY(0));
                                 if (pointInfo != null && !pointInfo.trim().isEmpty()) {
