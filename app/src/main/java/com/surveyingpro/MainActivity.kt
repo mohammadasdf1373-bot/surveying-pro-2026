@@ -2544,10 +2544,6 @@ class MainActivity : Activity() {
                 } else {
                     "موقعیت‌یابی گوشی خاموش است؛ Location را روشن کن."
                 }
-                if (fineGranted || coarseGranted) {
-                    try { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-                    catch (_: Exception) { }
-                }
                 return
             }
             manager.getLastKnownLocation(provider)?.let {
