@@ -2425,9 +2425,14 @@ class MainActivity : Activity() {
             try {
                 val imported = KmlKmzImporter.read(contentResolver, uri, targetEpsg)
                 val message = nativeCadCanvas.importSurveyGeoJson(imported.geoJson, "KML Import")
-                nativeCadCanvas.fitView()
+                val importFailed = Regex("ناموفق|خطا|failed|error", RegexOption.IGNORE_CASE).containsMatchIn(message)
+                if (!importFailed) nativeCadCanvas.fitView()
                 runOnUiThread {
-                    status.text = "ورود ${imported.featureCount} عارضه از $displayName به نقشه انجام شد و نمایش کامل نقشه درخواست شد. $message"
+                    status.text = if (importFailed) {
+                        "ورود $displayName به نقشه انجام نشد: $message"
+                    } else {
+                        "درخواست ورود ${imported.featureCount} عارضه از $displayName ثبت شد؛ نمایش کامل نقشه انجام شد. $message"
+                    }
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -4022,7 +4027,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (activeNativeDrawingId.isNotBlank() && nativeCadCanvas === nativeCanvasForSurvey) {
                         status.text = surfaceMessage ?: if (connectToNativePolyline) {
-                            "نقطه ${measuredPoint.id} به لایه GSI Points وارد و به پلی‌لاین native ارسال شد. $lineResult"
+                            "نقطه ${measuredPoint.id} به لایه GSI Points ارسال شد: $pointResult | پلی‌لاین: $lineResult"
                         } else {
                             "نقطه ${measuredPoint.id} دریافت شد و به بوم uCAD ارسال شد. $pointResult"
                         }
