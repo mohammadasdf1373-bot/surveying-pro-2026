@@ -551,8 +551,12 @@ public final class NativeCadCanvasView extends SurfaceView
             return "ابزار پلی‌لاین native برای اتصال برداشت فعال نیست.";
         }
         try {
-            String typed = engine.nativeDrawTyped(h, easting, northing);
-            String committed = engine.nativeDraw(h, 1, 0f, 0f);
+            String typed;
+            String committed;
+            synchronized (nativeDrawLock) {
+                typed = engine.nativeDrawTyped(h, easting, northing);
+                committed = engine.nativeDraw(h, 1, 0f, 0f);
+            }
             scheduleFrame();
             if (committed != null && !committed.trim().isEmpty()) return committed;
             if (typed != null && !typed.trim().isEmpty()) return typed;
@@ -578,7 +582,10 @@ public final class NativeCadCanvasView extends SurfaceView
             return false;
         }
         try {
-            String result = engine.nativeDraw(h, 3, 0f, 0f);
+            String result;
+            synchronized (nativeDrawLock) {
+                result = engine.nativeDraw(h, 3, 0f, 0f);
+            }
             nativeDrawToolActive = false;
             activeNativeDrawTool = -1;
             String prompt = engine.nativeDrawPrompt(h);
@@ -596,7 +603,9 @@ public final class NativeCadCanvasView extends SurfaceView
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return false;
         try {
-            engine.nativeDraw(h, 5, 0f, 0f);
+            synchronized (nativeDrawLock) {
+                engine.nativeDraw(h, 5, 0f, 0f);
+            }
             nativeDrawToolActive = false;
             activeNativeDrawTool = -1;
             report("ترسیم جاری لغو شد؛ نقشهٔ ثبت‌شده حفظ شد.");
@@ -613,13 +622,21 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای Undo/Redo در uCAD باز نیست."); return false; }
         try {
             if (nativeDrawToolActive && !redo) {
-                String result = engine.nativeDraw(h, 4, 0f, 0f);
-                String prompt = engine.nativeDrawPrompt(h);
+                String result;
+                String prompt;
+                synchronized (nativeDrawLock) {
+                    result = engine.nativeDraw(h, 4, 0f, 0f);
+                    prompt = engine.nativeDrawPrompt(h);
+                }
                 report(result != null && !result.trim().isEmpty() ? result :
                         (prompt == null || prompt.trim().isEmpty() ? "آخرین رأس ترسیم برگشت داده شد." : prompt));
             } else if (nativeMeasureToolActive && !redo) {
-                String result = engine.nativeMeasure(h, 3, 0f, 0f);
-                String labels = engine.nativeMeasureLabels(h);
+                String result;
+                String labels;
+                synchronized (nativeDrawLock) {
+                    result = engine.nativeMeasure(h, 3, 0f, 0f);
+                    labels = engine.nativeMeasureLabels(h);
+                }
                 report(result != null && !result.trim().isEmpty() ? result :
                         (labels == null || labels.trim().isEmpty() ? "آخرین نقطه اندازه‌گیری برگشت داده شد." : labels));
             } else {
