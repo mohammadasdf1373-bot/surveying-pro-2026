@@ -101,6 +101,8 @@ public final class NativeCadCanvasView extends SurfaceView
         pendingFile = null;
         pendingFileName = fileName == null ? "drawing.dwg" : fileName;
         drawingLoaded = false;
+        nativeDrawToolActive = false;
+        nativePickMode = false;
         report("فایل انتخاب شد؛ در انتظار آماده‌شدن سطح native uCAD…");
         startPendingOpenIfReady();
     }
@@ -115,6 +117,8 @@ public final class NativeCadCanvasView extends SurfaceView
         pendingFile = file;
         pendingFileName = fileName == null ? file.getName() : fileName;
         drawingLoaded = false;
+        nativeDrawToolActive = false;
+        nativePickMode = false;
         report("در حال بازیابی Drawing ذخیره‌شده…");
         startPendingOpenIfReady();
     }
@@ -378,11 +382,12 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean activateDrawTool(int tool) {
         ordinateMode = false;
-        nativeDrawToolActive = true;
+        nativeDrawToolActive = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
             engine.nativeDrawTool(h, tool);
+            nativeDrawToolActive = true;
             String prompt = engine.nativeDrawPrompt(h);
             report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
             scheduleFrame();
