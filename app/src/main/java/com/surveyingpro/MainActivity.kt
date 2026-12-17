@@ -447,7 +447,7 @@ class MainActivity : Activity() {
             "ورود DWG / DXF با uCAD" to { openUcadDwg() },
             "خروجی DXF" to { if (isNativeCanvasActive()) status.text = "خروجی DXF از سند native هنوز متصل نیست؛ برای جلوگیری از فایل ناقص خروجی انجام نشد." else requestDxf() },
             "خروجی CSV" to { if (isNativeCanvasActive()) status.text = "خروجی CSV فقط نقاط برداشت Surveying Pro را صادر می‌کند، نه عوارض native." else requestCsv() },
-            "نقشه جدید" to { if (isNativeCanvasActive()) status.text = "ایجاد سند جدید در موتور native هنوز پیاده‌سازی نشده؛ نقشه فعلی حفظ شد." else newDrawing() },
+            "نقشه جدید" to { if (isNativeCanvasActive()) confirmNewNativeDrawing() else newDrawing() },
             "مدیریت نقشه‌ها" to { if (isNativeCanvasActive()) status.text = "مدیریت نقشه‌های ذخیره‌شده Surveying Pro جدا از سند باز uCAD است؛ ابتدا به نقشه‌برداری برگرد." else showDrawingManager() },
             "فعال‌سازی GPS گوشی" to { openGpsMap() },
             "غیرفعال‌سازی GPS گوشی" to { stopGpsTracking() }
@@ -1135,6 +1135,17 @@ class MainActivity : Activity() {
 
     private fun isNativeCanvasActive(): Boolean =
         ::nativeCadCanvas.isInitialized && nativeCadCanvas.visibility == View.VISIBLE && nativeCadCanvas.isDrawingLoaded()
+
+    private fun confirmNewNativeDrawing() {
+        AlertDialog.Builder(this)
+            .setTitle("ایجاد نقشه native جدید؟")
+            .setMessage("سند فعلی uCAD با یک نقشه خالی جایگزین می‌شود. مطمئن شو تغییراتت ذخیره شده‌اند.")
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ایجاد نقشه جدید") { _, _ ->
+                nativeCadCanvas.createNativeDrawing("SurveyingPro.dwg")
+            }
+            .show()
+    }
 
     private fun finishMeasurementCommand() {
         when {
