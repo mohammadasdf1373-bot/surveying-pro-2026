@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -28,9 +29,10 @@ import java.util.UUID
  * Native-only workspace. The native uCAD surface remains the sole drawing renderer.
  * Multiple tabs are document snapshots: one native document is active at a time.
  */
-class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
+class NativeCanvasActivity : Activity() {
 
     private lateinit var canvas: NativeCadCanvasView
+    private lateinit var mapFrame: FrameLayout
     private lateinit var status: TextView
     private lateinit var tabsStrip: LinearLayout
     private lateinit var layerButton: Button
@@ -38,12 +40,10 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
     private val drawings = mutableListOf<DrawingTab>()
     private var activeTabId: String? = null
     private var pendingTabName: String? = null
-    private var pendingTabFile: File? = null
-    private var pendingExistingTabId: String? = null
-    private var switchingDocument = false
-    private var registeringLoadedDocument = false
 
-    private data class DrawingTab(val id: String, val name: String, val snapshot: File)
+    // Each tab owns one independent native uCAD handle/document. Switching tabs
+    // only swaps the attached SurfaceView; it never serializes or reopens a DWG.
+    private data class DrawingTab(val id: String, val name: String, val canvas: NativeCadCanvasView)
 
     companion object {
         private const val REQUEST_OPEN_DRAWING = 4101
@@ -139,15 +139,35 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             bottomMargin = dp(5)
         })
 
-        val mapFrame = FrameLayout(this).apply {
+        mapFrame = FrameLayout(this).apply {
             background = rounded(Color.rgb(7, 12, 20), Color.rgb(28, 48, 66))
             clipToOutline = true
         }
-        canvas = NativeCadCanvasView(this, this)
+        canvas = createCanvas()
         mapFrame.addView(canvas, FrameLayout.LayoutParams(-1, -1))
         root.addView(mapFrame, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         refreshTabs()
+    }
+
+    private fun createCanvas(): NativeCadCanvasView {
+        lateinit var created: NativeCadCanvasView
+        created = NativeCadCanvasView(this, object : NativeCadCanvasView.Listener {
+            override fun onStatus(message: String) {
+                onCanvasStatus(created, message)
+            }
+        })
+        return created
+    }
+
+    private fun showCanvas(target: NativeCadCanvasView) {
+        if (!::mapFrame.isInitialized) return
+        if (target.parent is ViewGroup) {
+            (target.parent as ViewGroup).removeView(target)
+        }
+        mapFrame.removeAllViews()
+        canvas = target
+        mapFrame.addView(target, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun createDrawingTab() {
@@ -162,61 +182,29 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             .setNegativeButton("انصراف", null)
             .setPositiveButton("ایجاد") { _, _ ->
                 val name = nameInput.text.toString().trim().ifEmpty { "Drawing ${drawings.size + 1}" }
-                preserveActiveDocument {
-                    if (canvas.createNativeDrawing(name)) {
-                        val tab = DrawingTab(UUID.randomUUID().toString(), name, snapshotFile())
-                        drawings.add(tab)
-                        activeTabId = tab.id
-                        refreshTabs()
-                        status.text = "Drawing «$name» ساخته شد."
-                    }
+                val previous = canvas
+                val next = createCanvas()
+                showCanvas(next)
+                if (next.createNativeDrawing(name)) {
+                    val tab = DrawingTab(UUID.randomUUID().toString(), name, next)
+                    drawings.add(tab)
+                    activeTabId = tab.id
+                    refreshTabs()
+                    status.text = "Drawing «$name» ساخته شد."
+                } else {
+                    showCanvas(previous)
+                    next.releaseEngine()
                 }
             }.show()
     }
 
-    private fun preserveActiveDocument(afterSave: () -> Unit) {
-        if (!canvas.isDrawingLoaded()) {
-            afterSave()
-            return
-        }
-        val current = drawings.firstOrNull { it.id == activeTabId }
-        val target = current?.snapshot ?: snapshotFile()
-        status.text = "در حال ذخیره وضعیت Drawing فعال…"
-        canvas.saveNativeSnapshot(target) { success, message ->
-            if (!success) {
-                status.text = "برای جلوگیری از ازدست‌رفتن اطلاعات، عملیات متوقف شد: $message"
-                return@saveNativeSnapshot
-            }
-            if (current == null && !switchingDocument) {
-                val tab = DrawingTab(UUID.randomUUID().toString(), "Drawing", target)
-                drawings.add(tab)
-                activeTabId = tab.id
-                refreshTabs()
-            }
-            afterSave()
-        }
-    }
-
     private fun switchTo(tab: DrawingTab) {
-        if (tab.id == activeTabId || switchingDocument) return
-        switchingDocument = true
-        preserveActiveDocument {
-            if (!tab.snapshot.isFile || tab.snapshot.length() == 0L) {
-                switchingDocument = false
-                status.text = "نسخه ذخیره‌شده این Drawing پیدا نشد؛ نقشه فعلی حفظ شد."
-                return@preserveActiveDocument
-            }
-            pendingExistingTabId = tab.id
-            pendingTabName = null
-            pendingTabFile = null
-            canvas.openDrawingFile(tab.snapshot, tab.name)
-        }
-    }
-
-    private fun snapshotFile(): File {
-        val dir = File(filesDir, "native_drawings")
-        if (!dir.exists()) dir.mkdirs()
-        return File(dir, "drawing_${UUID.randomUUID()}.dwg")
+        if (tab.id == activeTabId) return
+        showCanvas(tab.canvas)
+        activeTabId = tab.id
+        refreshTabs()
+        status.text = "Drawing «${tab.name}» از حافظه فعال شد."
+        tab.canvas.refreshNativeFrame()
     }
 
     private fun refreshTabs() {
@@ -507,14 +495,11 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) { }
         val displayName = queryDisplayName(uri) ?: "drawing"
-        preserveActiveDocument {
-            pendingExistingTabId = null
-            pendingTabName = displayName
-            pendingTabFile = snapshotFile()
-            switchingDocument = false
-            status.text = "در حال بازکردن $displayName در موتور native uCAD…"
-            canvas.openDrawing(uri, displayName)
-        }
+        val next = createCanvas()
+        pendingTabName = displayName
+        showCanvas(next)
+        status.text = "در حال بازکردن $displayName در موتور native uCAD…"
+        next.openDrawing(uri, displayName)
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -525,47 +510,38 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
         } catch (_: Exception) { null }
     }
 
-    override fun onStatus(message: String) {
-        if (::status.isInitialized) status.text = message
-        if (!::canvas.isInitialized || !canvas.isDrawingLoaded() || registeringLoadedDocument) return
-        val existingId = pendingExistingTabId
-        if (existingId != null) {
-            activeTabId = existingId
-            pendingExistingTabId = null
-            switchingDocument = false
-            refreshTabs()
-            return
-        }
-        if (pendingTabName == null) return
-        registeringLoadedDocument = true
-        val name = pendingTabName ?: "Drawing"
-        val file = pendingTabFile ?: snapshotFile()
+    private fun onCanvasStatus(source: NativeCadCanvasView, message: String) {
+        if (!::status.isInitialized || !::canvas.isInitialized || source !== canvas) return
+        status.text = message
+        if (!source.isDrawingLoaded()) return
+        val name = pendingTabName ?: return
         pendingTabName = null
-        pendingTabFile = null
-        val tab = DrawingTab(UUID.randomUUID().toString(), name, file)
+        val tab = DrawingTab(UUID.randomUUID().toString(), name, source)
         drawings.add(tab)
         activeTabId = tab.id
-        switchingDocument = false
         refreshTabs()
-        // Persist the just-opened document immediately so a later tab switch is safe.
-        canvas.saveNativeSnapshot(file) { success, messageText ->
-            if (!success) status.text = "نقشه باز شد اما نسخه داخلی تب ذخیره نشد: $messageText"
-            registeringLoadedDocument = false
-        }
+        status.text = "فایل «$name» در Drawing مستقل باز شد."
     }
 
     override fun onResume() {
         super.onResume()
-        if (::canvas.isInitialized) canvas.onHostResume()
+        if (::canvas.isInitialized) {
+            drawings.forEach { if (it.canvas !== canvas) it.canvas.onHostPause() }
+            canvas.onHostResume()
+        }
     }
 
     override fun onPause() {
-        if (::canvas.isInitialized) canvas.onHostPause()
+        if (::canvas.isInitialized) {
+            (drawings.map { it.canvas } + canvas).distinct().forEach { it.onHostPause() }
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (::canvas.isInitialized) canvas.releaseEngine()
+        if (::canvas.isInitialized) {
+            (drawings.map { it.canvas } + canvas).distinct().forEach { it.releaseEngine() }
+        }
         super.onDestroy()
     }
 
