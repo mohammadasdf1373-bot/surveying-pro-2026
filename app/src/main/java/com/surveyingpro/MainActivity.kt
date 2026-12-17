@@ -1536,7 +1536,7 @@ class MainActivity : Activity() {
             if (names.isNotEmpty()) {
                 layerRows.addView(TextView(this).apply {
                     text = "$categoryName  (${names.size})"
-                    textSize = 12f
+                    setTextSize(12f)
                     typeface = Typeface.DEFAULT_BOLD
                     setTextColor(Color.rgb(25, 112, 145))
                     setPadding(dp(7), dp(8), dp(7), dp(4))
@@ -1545,7 +1545,7 @@ class MainActivity : Activity() {
                     val index = layerNumber++
                     layerRows.addView(TextView(this).apply {
                         text = "${index + 1}.   $name"
-                        textSize = 13f
+                        setTextSize(13f)
                         setTextColor(Color.DKGRAY)
                         setPadding(dp(10), dp(9), dp(10), dp(9))
                         background = GradientDrawable().apply {
