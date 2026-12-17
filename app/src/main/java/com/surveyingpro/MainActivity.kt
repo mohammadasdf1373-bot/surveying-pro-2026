@@ -868,13 +868,19 @@ class MainActivity : Activity() {
                 cornerRadius = dp(5).toFloat()
             }
         }
-        fun sideTool(caption: String, symbol: String) {
+        fun sideTool(caption: String, symbol: String, action: () -> Unit) {
             val tile = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(4), dp(5), dp(4), dp(5))
-                isClickable = false
-                isFocusable = false
+                isClickable = true
+                isFocusable = true
+                background = android.util.TypedValue().let {
+                    val out = android.util.TypedValue()
+                    theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+                    if (out.resourceId != 0) getDrawable(out.resourceId) else null
+                }
+                setOnClickListener { action() }
             }
             tile.addView(TextView(this).apply {
                 text = symbol
@@ -890,10 +896,22 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, dp(17)))
             rightTools.addView(tile, LinearLayout.LayoutParams(dp(78), dp(51)))
         }
-        sideTool("Line", "／")
-        sideTool("Polyline", "⌁")
-        sideTool("Aligned", "↗")
-        sideTool("Ordinate", "X Y")
+        sideTool("Line", "／") {
+            if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE)) {
+                status.text = "فرمان Line در بوم uCAD فعال نشد."
+            }
+        }
+        sideTool("Polyline", "⌁") {
+            if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)) {
+                status.text = "فرمان Polyline در بوم uCAD فعال نشد."
+            }
+        }
+        sideTool("Aligned", "↗") {
+            nativeCadCanvas.convertLastMeasurementToAlignedDimension()
+        }
+        sideTool("Ordinate", "X Y") {
+            status.text = "Ordinate هنوز در API native این نسخه پیاده‌سازی نشده است؛ برای جلوگیری از اجرای فرمان اشتباه غیرفعال است."
+        }
         mapContainer.addView(rightTools, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = dp(5)
         })
