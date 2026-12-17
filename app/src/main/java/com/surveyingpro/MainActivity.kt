@@ -1323,10 +1323,10 @@ class MainActivity : Activity() {
             try {
                 val source = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: throw Exception("فایل متنی خوانده نشد.")
-                val rows = source.replace("\\uFEFF", "").lineSequence()
+                val rows = source.replace("\uFEFF", "").lineSequence()
                     .map { it.trim() }.filter { it.isNotBlank() }
                     .map { line ->
-                        if (line.contains(",")) line.split(",").map { it.trim() }
+                        else if (line.contains('\t')) line.split('\t').map { it.trim() }
                         else if (line.contains(";")) line.split(";").map { it.trim() }
                         else if (line.contains("\\t")) line.split("\\t").map { it.trim() }
                         else line.split(Regex("\\s+")).map { it.trim() }
