@@ -1553,7 +1553,7 @@ class MainActivity : Activity() {
                             cornerRadius = dp(5).toFloat()
                             setStroke(dp(1), Color.rgb(220, 228, 235))
                         }
-                        isTextSelectable = true
+                        setTextIsSelectable(true)
                         setOnClickListener {
                             clipboardManagerCopyLayerName(name)
                             status.text = "نام لایه «$name» کپی شد."
