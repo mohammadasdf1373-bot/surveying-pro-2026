@@ -303,26 +303,39 @@ class MainActivity : Activity() {
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
-                coordinatePanel.visibility = View.VISIBLE
-                plot.mode = PlotView.Mode.CURSOR
-                status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
+                if (isNativeCanvasActive()) status.text = "کروزر مختصات زنده در بوم uCAD هنوز وصل نشده است."
+                else {
+                    coordinatePanel.visibility = View.VISIBLE
+                    plot.mode = PlotView.Mode.CURSOR
+                    status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
+                }
             },
             "انتخاب نقاط" to {
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.POINTS
-                status.text = "حالت انتخاب نقاط فعال است."
+                if (isNativeCanvasActive()) status.text = "انتخاب گروهی نقاط native هنوز پیاده‌سازی نشده؛ از انتخاب عارضه برای بررسی تکی استفاده کن."
+                else {
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.POINTS
+                    status.text = "حالت انتخاب نقاط فعال است."
+                }
             },
             "حذف نقطه" to {
-                drawMode = DrawMode.POINTS
-                plot.mode = PlotView.Mode.DELETE_POINT
-                status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
+                if (isNativeCanvasActive()) status.text = "حذف نقطه native هنوز به انتخاب و حذف امن وصل نشده؛ هیچ داده‌ای حذف نشد."
+                else {
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.DELETE_POINT
+                    status.text = "حالت حذف فعال شد؛ روی علامت نقطه موردنظر بزن."
+                }
             },
             "نمایش همه" to { if (isNativeCanvasActive()) nativeCadCanvas.fitView() else plot.fitToDataPublic() },
             "Snap روشن/خاموش" to {
-                snapEnabled = !snapEnabled
-                if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(snapEnabled)
-                else plot.snapEnabled = snapEnabled
-                status.text = if (snapEnabled) "اسنپ روشن است." else "اسنپ خاموش است."
+                val next = !snapEnabled
+                val applied = if (isNativeCanvasActive()) nativeCadCanvas.setPreciseSnap(next)
+                    else { plot.snapEnabled = next; true }
+                if (applied) {
+                    snapEnabled = next
+                    status.text = if (snapEnabled) "درخواست Snap به موتور ارسال شد؛ اتصال Snap به عوارض واقعی هنوز نیازمند آزمون است."
+                        else "Snap خاموش شد."
+                }
             }
         ))
         category("خطوط", Color.rgb(44, 105, 151), listOf(
