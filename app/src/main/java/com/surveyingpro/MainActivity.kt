@@ -1427,34 +1427,62 @@ class MainActivity : Activity() {
             status.text = "موتور uCAD فهرست لایه‌ها را برنگرداند."
             return
         }
+        fun askLayerName(title: String, onApply: (String) -> Unit) {
+            val editor = EditText(this).apply {
+                hint = "نام دقیق لایه مطابق فهرست"
+                setSingleLine(true)
+            }
+            AlertDialog.Builder(this).setTitle(title).setView(editor)
+                .setNegativeButton("انصراف", null)
+                .setPositiveButton("اعمال") { _, _ ->
+                    val name = editor.text.toString().trim()
+                    if (name.isNotEmpty()) onApply(name)
+                }.show()
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(4))
+        }
         val body = TextView(this).apply {
             text = raw
             textSize = 12f
             setTextColor(Color.DKGRAY)
-            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             setTextIsSelectable(true)
         }
-        val scroll = ScrollView(this).apply { addView(body) }
+        panel.addView(ScrollView(this).apply { addView(body) },
+            LinearLayout.LayoutParams(-1, dp(220)))
+        val visibilityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        visibilityRow.addView(Button(this).apply {
+            text = "روشن کردن لایه"
+            setOnClickListener {
+                askLayerName("روشن کردن لایه") { name ->
+                    val ok = nativeCadCanvas.setNativeLayerVisibility(name, true)
+                    if (ok) status.text = "لایه «$name» روشن شد."
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        visibilityRow.addView(Button(this).apply {
+            text = "خاموش کردن لایه"
+            setOnClickListener {
+                askLayerName("خاموش کردن لایه") { name ->
+                    val ok = nativeCadCanvas.setNativeLayerVisibility(name, false)
+                    if (ok) status.text = "لایه «$name» خاموش شد."
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        panel.addView(visibilityRow)
         AlertDialog.Builder(this)
             .setTitle("لایه‌های موتور اصلی uCAD")
-            .setView(scroll)
+            .setView(panel)
             .setNeutralButton("تغییر لایه جاری") { _, _ ->
-                val editor = EditText(this).apply { hint = "نام دقیق لایه" }
-                AlertDialog.Builder(this).setTitle("تغییر لایه فعال").setView(editor)
-                    .setNegativeButton("انصراف", null)
-                    .setPositiveButton("اعمال") { _, _ ->
-                        val name = editor.text.toString().trim()
-                        if (name.isNotEmpty()) nativeCadCanvas.setNativeCurrentLayer(name)
-                    }.show()
+                askLayerName("تغییر لایه فعال") { name -> nativeCadCanvas.setNativeCurrentLayer(name) }
             }
             .setPositiveButton("افزودن لایه") { _, _ ->
-                val editor = EditText(this).apply { hint = "نام لایه جدید" }
-                AlertDialog.Builder(this).setTitle("افزودن لایه به uCAD").setView(editor)
-                    .setNegativeButton("انصراف", null)
-                    .setPositiveButton("افزودن") { _, _ ->
-                        val name = editor.text.toString().trim()
-                        if (name.isNotEmpty()) nativeCadCanvas.addNativeLayer(name, 7)
-                    }.show()
+                askLayerName("افزودن لایه به uCAD") { name -> nativeCadCanvas.addNativeLayer(name, 7) }
             }
             .setNegativeButton("بستن", null)
             .show()
