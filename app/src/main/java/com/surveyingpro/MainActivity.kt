@@ -1351,7 +1351,13 @@ class MainActivity : Activity() {
     private fun showTextColumnMapping(rows: List<List<String>>, columnCount: Int, displayName: String) {
         val choices = (0 until columnCount).map { "ستون ${it + 1}" }.toTypedArray()
         val fieldNames = listOf("P ـ شماره نقطه", "E ـ مختصات شرقی", "N ـ مختصات شمالی", "Z ـ ارتفاع", "D ـ توضیحات")
-        val defaults = intArrayOf(0, 1, 2, 3, 4)
+        // Prefer common survey-file layouts while leaving optional P/D unassigned
+        // for XYZ-only files. Users can still change every mapping explicitly.
+        val defaults = when {
+            columnCount >= 5 -> intArrayOf(0, 1, 2, 3, 4) // P,E,N,Z,D
+            columnCount == 4 -> intArrayOf(0, 1, 2, 3, -1) // P,E,N,Z
+            else -> intArrayOf(-1, 0, 1, 2, -1) // E,N,Z
+        }
         val spinners = mutableListOf<Spinner>()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
