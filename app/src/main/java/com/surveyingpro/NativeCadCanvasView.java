@@ -202,6 +202,28 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
     }
 
+    /** Convert the latest native measurement into a persistent aligned dimension. */
+    public boolean convertLastMeasurementToAlignedDimension() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("ابتدا یک نقشه را در بوم uCAD باز کن.");
+            return false;
+        }
+        try {
+            boolean converted = engine.nativeMeasureToDimension(h);
+            if (converted) {
+                report("اندازه‌گذاری Aligned به عارضهٔ نقشه تبدیل شد.");
+                scheduleFrame();
+            } else {
+                report("برای Aligned ابتدا یک اندازه‌گیری معتبر روی نقشه ایجاد کن.");
+            }
+            return converted;
+        } catch (Throwable error) {
+            report("تبدیل Aligned ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public void clearNativeMeasurements() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("نقشه‌ای برای پاک‌کردن اندازه‌گیری‌ها باز نیست."); return; }
