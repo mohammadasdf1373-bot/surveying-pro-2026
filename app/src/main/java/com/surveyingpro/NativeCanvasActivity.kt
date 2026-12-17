@@ -18,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.ucad.mobile.NativeBridge
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -118,13 +119,13 @@ class NativeCanvasActivity : Activity(), NativeCadCanvasView.Listener {
             })
         }
         addCanvasTool("LINE", Color.rgb(25, 105, 145)) {
-            canvas.activateDrawTool(com.ucad.mobile.NativeBridge.DRAW_LINE)
+            canvas.activateDrawTool(NativeBridge.DRAW_LINE)
         }
         addCanvasTool("POLYLINE", Color.rgb(25, 125, 135)) {
-            canvas.activateDrawTool(com.ucad.mobile.NativeBridge.DRAW_POLYLINE)
+            canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
         }
         addCanvasTool("AREA", Color.rgb(85, 105, 145)) {
-            canvas.activateMeasureTool(com.ucad.mobile.NativeBridge.MEASURE_AREA)
+            canvas.activateMeasureTool(NativeBridge.MEASURE_AREA)
         }
         addCanvasTool("FINISH", Color.rgb(0, 125, 95)) {
             if (canvas.isNativeMeasureToolActive()) canvas.finishNativeMeasurement()
