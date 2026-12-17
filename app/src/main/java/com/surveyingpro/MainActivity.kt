@@ -511,7 +511,11 @@ class MainActivity : Activity() {
 
         category("uCAD ترسیم", Color.rgb(28, 119, 145), listOf(
             "خط" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "پلی‌لاین" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "پلی‌لاین" to {
+                nativeAutoLineEnabled = false
+                if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+                else status.text = "ابتدا یک فایل را در بوم uCAD باز کن."
+            },
             "دایره" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_CIRCLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "مستطیل" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_RECT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
@@ -2647,6 +2651,7 @@ class MainActivity : Activity() {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }?.takeIf { !it.isNullOrBlank() } ?: (uri.lastPathSegment?.substringAfterLast('/') ?: "drawing.dwg")
             val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            nativeAutoLineEnabled = false
             if (extension !in setOf("gsi", "txt", "csv", "asc") && nativeCadCanvas.isNativeDirty()) {
                 createNativeDrawingTab(name)
             }
