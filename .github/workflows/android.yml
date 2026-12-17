@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# CI builds the full app, including the live coordinate cursor.
+# CI builds the full app, including the live coordinate cursor and Cruise 1078 native workflows.
 
 on:
   push:
