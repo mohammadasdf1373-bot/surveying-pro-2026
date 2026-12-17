@@ -418,6 +418,31 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public void refreshNativeFrame() { scheduleFrame(); }
 
+    public boolean createNativeDrawing(String name) {
+        long h = handle;
+        if (h == 0L || released) {
+            report("موتور uCAD آماده نیست؛ نقشه جدید ساخته نشد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeNewDrawing(h, name == null || name.trim().isEmpty() ? "SurveyingPro.dwg" : name.trim());
+            drawingLoaded = engine.nativeHasDrawing(h);
+            activeNativeDrawTool = -1;
+            activeNativeMeasureTool = -1;
+            nativePickMode = false;
+            singlePointerActive = false;
+            report(result == null || result.isEmpty() ? "سند جدید native ایجاد شد." : result);
+            if (drawingLoaded) {
+                scheduleFrame();
+                if (listener != null) activity.runOnUiThread(() -> listener.onCameraChanged());
+            }
+            return drawingLoaded;
+        } catch (Throwable error) {
+            report("ساخت نقشه جدید native ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public void fitView() {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
