@@ -1381,7 +1381,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("تعیین ستون‌های $displayName")
-            .setMessage("معنی ستون‌ها را مشخص کن. ستون‌های E، N و Z الزامی هستند.")
+            .setMessage("ستون‌های E و N الزامی هستند؛ اگر ستون ارتفاع Z وجود ندارد، ارتفاع نقاط به‌صورت خودکار صفر ثبت می‌شود.")
             .setView(ScrollView(this).apply { addView(container) })
             .setNegativeButton("انصراف", null)
             .setPositiveButton("ورود نقاط") { _, _ ->
@@ -1389,9 +1389,9 @@ class MainActivity : Activity() {
                 val eIndex = selected[1]
                 val nIndex = selected[2]
                 val zIndex = selected[3]
-                if (eIndex < 0 || nIndex < 0 || zIndex < 0 ||
-                    setOf(eIndex, nIndex, zIndex).size != 3) {
-                    status.text = "ستون‌های E، N و Z باید جداگانه انتخاب شوند."
+                if (eIndex < 0 || nIndex < 0 || eIndex == nIndex ||
+                    (zIndex >= 0 && (zIndex == eIndex || zIndex == nIndex))) {
+                    status.text = "ستون‌های E و N باید جداگانه انتخاب شوند؛ Z اختیاری است."
                     return@setPositiveButton
                 }
                 val features = JSONArray()
@@ -1400,8 +1400,8 @@ class MainActivity : Activity() {
                     fun cell(index: Int): String = row.getOrNull(index)?.trim().orEmpty()
                     val e = cell(eIndex).replace(",", ".").toDoubleOrNull()
                     val n = cell(nIndex).replace(",", ".").toDoubleOrNull()
-                    val z = cell(zIndex).replace(",", ".").toDoubleOrNull()
-                    if (e != null && n != null && z != null && e.isFinite() && n.isFinite() && z.isFinite()) {
+                    val z = if (zIndex >= 0) cell(zIndex).replace(",", ".").toDoubleOrNull() ?: 0.0 else 0.0
+                    if (e != null && n != null && e.isFinite() && n.isFinite() && z.isFinite()) {
                         val props = JSONObject()
                         if (selected[0] >= 0) props.put("P", cell(selected[0]))
                         if (selected[4] >= 0) props.put("D", cell(selected[4]))
@@ -1414,7 +1414,7 @@ class MainActivity : Activity() {
                     }
                 }
                 if (accepted == 0) {
-                    status.text = "هیچ ردیفی با مقادیر عددی معتبر برای E، N و Z پیدا نشد."
+                    status.text = "هیچ ردیفی با مقادیر عددی معتبر برای E و N پیدا نشد."
                     return@setPositiveButton
                 }
                 val geoJson = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
@@ -3669,7 +3669,7 @@ class MainActivity : Activity() {
             record.contains(";") -> record.split(";")
             else -> return null
         }
-        if (fields.size < 4) return null
+        if (fields.size < 3) return null
         val id = fields[0].trim().trim { it == '\uFEFF' || it == '\u0000' || it == '\uFFFD' }
         if (id.isBlank() || id.equals("id", true) || id.equals("point", true) || id.equals("pointid", true)) return null
         fun number(value: String): String? {
@@ -3678,7 +3678,7 @@ class MainActivity : Activity() {
         }
         val x = number(fields[1]) ?: return null
         val y = number(fields[2]) ?: return null
-        val z = number(fields[3]) ?: return null
+        val z = fields.getOrNull(3)?.let { number(it) } ?: "0"
         // Never import a survey point at the artificial (0, 0) map origin.
         if ((x.toDoubleOrNull() ?: Double.NaN) == 0.0 &&
             (y.toDoubleOrNull() ?: Double.NaN) == 0.0) return null
@@ -3713,7 +3713,7 @@ class MainActivity : Activity() {
 
         val eRaw = words[81]?.toDoubleOrNull() ?: return null
         val nRaw = words[82]?.toDoubleOrNull() ?: return null
-        val hRaw = words[83]?.toDoubleOrNull() ?: return null
+        val hRaw = words[83]?.toDoubleOrNull() ?: 0.0
         if (!eRaw.isFinite() || !nRaw.isFinite() || !hRaw.isFinite()) return null
         // Reject the map origin regardless of elevation; it must never become a survey point.
         if (eRaw == 0.0 && nRaw == 0.0) return null
