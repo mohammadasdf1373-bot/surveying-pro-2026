@@ -48,6 +48,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean alignedDimensionPending;
     private long openGeneration;
     private Uri pendingUri;
+    private java.io.File pendingFile;
     private String pendingFileName;
 
     public NativeCadCanvasView(Context context, Listener listener) {
@@ -99,22 +100,39 @@ public final class NativeCadCanvasView extends SurfaceView
         startPendingOpenIfReady();
     }
 
+    public void openDrawingFile(java.io.File file, String fileName) {
+        if (file == null || !file.isFile() || released || handle == 0L) {
+            report("فایل Drawing ذخیره‌شده پیدا نشد.");
+            return;
+        }
+        openGeneration++;
+        pendingUri = null;
+        pendingFile = file;
+        pendingFileName = fileName == null ? file.getName() : fileName;
+        drawingLoaded = false;
+        report("در حال بازیابی Drawing ذخیره‌شده…");
+        startPendingOpenIfReady();
+    }
+
     private void startPendingOpenIfReady() {
-        if (!surfaceReady || released || handle == 0L || pendingUri == null) return;
+        if (!surfaceReady || released || handle == 0L || (pendingUri == null && pendingFile == null)) return;
         final Uri uri = pendingUri;
-        final String fileName = pendingFileName == null ? "drawing.dwg" : pendingFileName;
+        final java.io.File file = pendingFile;
+        final String fileName = pendingFileName == null ? (file == null ? "drawing.dwg" : file.getName()) : pendingFileName;
         final long generation = openGeneration;
         pendingUri = null;
+        pendingFile = null;
         pendingFileName = null;
         report("در حال خواندن " + fileName + " در بوم اصلی uCAD…");
         io.execute(() -> {
             try {
                 String nativeMessage;
-                try (ParcelFileDescriptor pfd = activity.getContentResolver().openFileDescriptor(uri, "r")) {
-                    if (pfd == null) throw new IOException("فایل قابل خواندن نیست.");
-                    int nativeFd = pfd.detachFd();
-                    nativeMessage = engine.nativeOpenDrawingFd(handle, nativeFd, fileName);
-                }
+                ParcelFileDescriptor descriptor = file != null
+                        ? ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                        : activity.getContentResolver().openFileDescriptor(uri, "r");
+                if (descriptor == null) throw new IOException("فایل قابل خواندن نیست.");
+                int nativeFd = descriptor.detachFd();
+                nativeMessage = engine.nativeOpenDrawingFd(handle, nativeFd, fileName);
                 boolean loaded = engine.nativeHasDrawing(handle);
                 if (loaded) engine.nativeFitView(handle);
                 int progress = loaded ? 100 : engine.nativeOpenProgress(handle);
@@ -216,6 +234,37 @@ public final class NativeCadCanvasView extends SurfaceView
         } catch (Throwable error) {
             return "خروجی GeoJSON از موتور native ناموفق بود: " + error.getMessage();
         }
+    }
+
+    public void saveNativeSnapshot(java.io.File destination, NativeSaveCallback callback) {
+        long h = handle;
+        if (destination == null || h == 0L || !drawingLoaded || released) {
+            if (callback != null) callback.onComplete(false, "Drawing برای ذخیره خودکار آماده نیست.");
+            return;
+        }
+        io.execute(() -> {
+            try {
+                java.io.File parent = destination.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    throw new IOException("پوشه ذخیره خودکار ساخته نشد.");
+                }
+                ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(destination,
+                        ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE |
+                                ParcelFileDescriptor.MODE_READ_WRITE);
+                int fd = descriptor.detachFd();
+                String result = engine.nativeSave(h, fd, true);
+                engine.nativeMarkSaved(h);
+                activity.runOnUiThread(() -> {
+                    if (!released && callback != null) callback.onComplete(true,
+                            result == null ? "ذخیره خودکار انجام شد." : result);
+                });
+            } catch (Throwable error) {
+                String message = "ذخیره خودکار Drawing ناموفق بود: " + error.getMessage();
+                activity.runOnUiThread(() -> {
+                    if (!released && callback != null) callback.onComplete(false, message);
+                });
+            }
+        });
     }
 
     /** Returns a raster snapshot of the currently visible native drawing, if supported. */
@@ -666,7 +715,7 @@ public final class NativeCadCanvasView extends SurfaceView
         try {
             engine.nativeSurfaceCreated(h, holder.getSurface());
             surfaceReady = true;
-            if (pendingUri != null) startPendingOpenIfReady();
+            if (pendingUri != null || pendingFile != null) startPendingOpenIfReady();
             else if (drawingLoaded) scheduleFrame();
         } catch (Throwable error) {
             report("خطای ایجاد سطح نمایش uCAD: " + error.getMessage());
