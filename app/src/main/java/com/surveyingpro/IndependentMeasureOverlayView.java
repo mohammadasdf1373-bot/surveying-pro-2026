@@ -137,7 +137,7 @@ public final class IndependentMeasureOverlayView extends View {
             return;
         }
         completed.add(new Measurement(current, mode));
-        double length = length(current);
+        double length = mode == MODE_AREA ? perimeter(current) : length(current);
         double area = area(current);
         String unit = camera.distanceUnitSuffix();
         int finishedMode = mode;
@@ -263,7 +263,7 @@ public final class IndependentMeasureOverlayView extends View {
                     report("LINE کامل شد؛ فاصله = " + format(value) + " " + camera.distanceUnitSuffix() + ".");
                 } else if (mode == MODE_AREA) {
                     report("AREA | رأس مرز ثبت شد: " + current.size() + " | محیط موقت: "
-                            + format(length(current)) + " " + camera.distanceUnitSuffix()
+                            + format(perimeter(current)) + " " + camera.distanceUnitSuffix()
                             + " | برای محاسبه، حداقل سه رأس و سپس «پایان».");
                 } else {
                     report("POLELINE | رأس ثبت شد: " + current.size() + " | طول فعلی: "
@@ -335,7 +335,7 @@ public final class IndependentMeasureOverlayView extends View {
                     format(distance(last, dynamic)) + " " + camera.distanceUnitSuffix());
         }
 
-        double total = length(points);
+        double total = drawMode == MODE_AREA ? perimeter(points) : length(points);
         if (dynamic != null && !points.isEmpty()) {
             WorldPoint last = points.get(points.size() - 1);
             total += distance(last, dynamic);
@@ -387,6 +387,12 @@ public final class IndependentMeasureOverlayView extends View {
     private static double length(List<WorldPoint> points) {
         double sum = 0;
         for (int i = 1; i < points.size(); i++) sum += distance(points.get(i - 1), points.get(i));
+        return sum;
+    }
+
+    private static double perimeter(List<WorldPoint> points) {
+        if (points == null || points.size() < 2) return 0.0;
+        double sum = length(points);
         if (points.size() >= 3) sum += distance(points.get(points.size() - 1), points.get(0));
         return sum;
     }
