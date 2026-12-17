@@ -574,6 +574,40 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /** Applies a documented uCAD layer action after checking engine permission. */
+    public boolean applyNativeLayerAction(String name, int action) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || name == null || name.trim().isEmpty()) return false;
+        try {
+            if (!engine.nativeLayerActionAllowed(h, name.trim(), action)) {
+                report("این عملیات برای لایهٔ انتخاب‌شده مجاز نیست.");
+                return false;
+            }
+            boolean ok = engine.nativeLayerAction(h, name.trim(), action);
+            if (ok) scheduleFrame();
+            else report("موتور uCAD عملیات لایه را نپذیرفت.");
+            return ok;
+        } catch (Throwable error) {
+            report("عملیات لایه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    /** Sets the native layer lineweight in the engine's documented integer unit. */
+    public boolean setNativeLayerLineweight(String name, int lineweight) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || name == null || name.trim().isEmpty()
+                || lineweight < 0 || lineweight > 211) return false;
+        try {
+            boolean ok = engine.nativeSetLayerLineweight(h, name.trim(), lineweight);
+            if (ok) scheduleFrame();
+            return ok;
+        } catch (Throwable error) {
+            report("تغییر ضخامت خط لایه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public boolean isolateNativeLayer(String name) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return false;
