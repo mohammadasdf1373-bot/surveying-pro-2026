@@ -1869,6 +1869,7 @@ class MainActivity : Activity() {
 
     private fun activateNativeDrawingTab(id: String) {
         val target = nativeCanvasesById[id] ?: return
+        nativeAutoLineEnabled = false
         if (id == activeNativeDrawingId) return
         if (::nativeCadCanvas.isInitialized) nativeCadCanvas.visibility = View.GONE
         activeNativeDrawingId = id
@@ -1881,6 +1882,7 @@ class MainActivity : Activity() {
     }
 
     private fun createNativeDrawingTab(name: String) {
+        nativeAutoLineEnabled = false
         val previousId = activeNativeDrawingId
         val previousCanvas = if (::nativeCadCanvas.isInitialized) nativeCadCanvas else null
         val id = java.util.UUID.randomUUID().toString()
