@@ -285,9 +285,10 @@ class MainActivity : Activity() {
         }
         quickDrawButton("LINE", Color.rgb(0, 125, 165)) {
             if (nativeCadCanvas.visibility == View.VISIBLE) {
-                if (!activateNativeDrawTool(NativeBridge.DRAW_LINE)) {
-                    status.text = "فرمان LINE در موتور native uCAD فعال نشد."
-                }
+                // Use the native-canvas vector-import workflow for reliable point capture.
+                // The finished LINE is imported as a real entity into the active uCAD drawing.
+                nativeCadCanvas.deactivateSurveyNativeInput()
+                nativeSurveyToolOverlay.activateLine()
             } else {
                 manualLineMode = true
                 autoLineEnabled = false
@@ -299,9 +300,9 @@ class MainActivity : Activity() {
         }
         quickDrawButton("POLYLINE", Color.rgb(0, 135, 105)) {
             if (nativeCadCanvas.visibility == View.VISIBLE) {
-                if (!activateNativeDrawTool(NativeBridge.DRAW_POLYLINE)) {
-                    status.text = "فرمان POLYLINE در موتور native uCAD فعال نشد."
-                }
+                // Capture each vertex on the overlay, then import one native LWPOLYLINE.
+                nativeCadCanvas.deactivateSurveyNativeInput()
+                nativeSurveyToolOverlay.activatePolyline()
             } else {
                 manualLineMode = false
                 autoLineEnabled = false
@@ -315,12 +316,18 @@ class MainActivity : Activity() {
         }
         quickDrawButton("FINISH", Color.rgb(38, 104, 139)) {
             if (nativeCadCanvas.visibility == View.VISIBLE) {
-                if (!nativeCadCanvas.finishNativeDraw(false)) status.text = "فرمان پایان ترسیم native اجرا نشد."
+                if (nativeSurveyToolOverlay.visibility == View.VISIBLE) {
+                    if (!nativeSurveyToolOverlay.finish(false)) status.text = "برای ثبت LINE/POLYLINE حداقل دو رأس لازم است."
+                } else if (!nativeCadCanvas.finishNativeDraw(false)) {
+                    status.text = "فرمان پایان ترسیم native اجرا نشد."
+                }
             } else { manualLineMode = false; finishLine(); plot.mode = PlotView.Mode.POINTS }
         }
         quickDrawButton("UNDO", Color.rgb(102, 79, 125)) {
             if (nativeCadCanvas.visibility == View.VISIBLE) {
-                if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
+                if (nativeSurveyToolOverlay.visibility == View.VISIBLE) {
+                    if (!nativeSurveyToolOverlay.undo()) status.text = "رأسی برای بازگردانی وجود ندارد."
+                } else if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
             } else undo()
         }
         root.addView(quickDrawBar, LinearLayout.LayoutParams(-1, dp(52)).apply {
