@@ -476,12 +476,14 @@ class MainActivity : Activity() {
             },
             "Undo" to {
                 if (nativeCadCanvas.visibility == View.VISIBLE) {
-                    if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
+                    if (nativeSurveyToolOverlay.visibility == View.VISIBLE) nativeSurveyToolOverlay.undo()
+                    else if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
                 } else undo()
             },
             "پاک‌کردن خطوط" to {
                 if (isNativeCanvasActive()) {
                     nativeSurveyToolOverlay.cancel()
+                    if (nativeSurveyToolOverlay.visibility == View.VISIBLE) return@category
                     if (!nativeCadCanvas.clearNativeDrawSession()) {
                         status.text = "فرمان ترسیم جاری لغو شد؛ عوارض ذخیره‌شده حذف نشدند."
                     }
@@ -626,7 +628,8 @@ class MainActivity : Activity() {
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
             "Undo" to {
                 if (isNativeCanvasActive()) {
-                    if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
+                    if (nativeSurveyToolOverlay.visibility == View.VISIBLE) nativeSurveyToolOverlay.undo()
+                    else if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
                 } else status.text = "برای Undo، یک فایل را در uCAD باز کن."
             },
             "Redo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(true) else status.text = "برای Redo، یک فایل را در uCAD باز کن." },
@@ -986,7 +989,8 @@ class MainActivity : Activity() {
         toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("↶", "Undo", action = {
             if (isNativeCanvasActive()) {
-                if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
+                if (nativeSurveyToolOverlay.visibility == View.VISIBLE) nativeSurveyToolOverlay.undo()
+                else if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
             } else undo()
         }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("💾", "ذخیره", action = { saveNativeDrawingAs() }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
