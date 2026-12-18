@@ -7,21 +7,25 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.view.MotionEvent
 import android.view.View
+import com.ucad.mobile.NativeBridge
 import java.util.Locale
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.min
 
 /**
- * Surveying Pro's proven PlotView drawing workflow hosted directly over the
- * active native uCAD viewport. Finished geometry is imported into uCAD as
- * vector LINE/LWPOLYLINE entities; this view is only the live touch/preview UI.
+ * Surveying Pro touch/preview layer for the native uCAD DrawSession.
+ * This class captures UI input only; the native CAD engine creates geometry.
  */
 class NativeSurveyToolOverlay(
     context: Context,
     private val screenToWorldProvider: (Float, Float) -> DoubleArray?,
     private val worldToScreenProvider: (Double, Double) -> FloatArray?,
-    private val importGeoJson: (String, String) -> String,
+    private val beginNativeDraw: (Int) -> Boolean,
+    private val nativeDrawInput: (Int, Float, Float) -> String,
+    private val finishNativeDraw: (Boolean) -> String,
+    private val clearNativeDraw: () -> Unit,
+    private val undoNativePoint: () -> Boolean,
+    private val nativeLineFeatureCount: () -> Int,
+    private val verifyNativeLine: (Int, Array<DoubleArray>) -> Boolean,
     private val status: (String) -> Unit
 ) : View(context) {
 
@@ -35,8 +39,9 @@ class NativeSurveyToolOverlay(
     private var cursorY = 0f
     private var cursorVisible = false
     private var liveWorld: DoubleArray? = null
-    private var startWorld: DoubleArray? = null
-    private var snapBounds: DoubleArray? = null
+    private var baselineLineCount = -1
+    private var nativeSessionActive = false
+    private var pendingVerification = false
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -45,78 +50,119 @@ class NativeSurveyToolOverlay(
         visibility = GONE
     }
 
-    fun activateLine() = activate(Tool.LINE, "LINE فعال شد؛ نقطه شروع را انتخاب کن.")
-    fun activatePolyline() = activate(Tool.POLYLINE, "POLYLINE فعال شد؛ رأس‌ها را یکی‌یکی انتخاب کن.")
-    fun activateCoordinate() = activate(Tool.COORDINATE, "کروزر مختصات فعال شد؛ نشانگر را روی محل موردنظر حرکت بده.")
-
-    private fun activate(next: Tool, message: String) {
-        tool = next
-        vertices.clear()
-        startWorld = null
-        cursorVisible = false
-        liveWorld = null
+    fun activateLine() = activate(Tool.LINE, NativeBridge.DRAW_LINE)
+    fun activatePolyline() = activate(Tool.POLYLINE, NativeBridge.DRAW_POLYLINE)
+    fun activateCoordinate() {
+        cancel()
+        tool = Tool.COORDINATE
         visibility = VISIBLE
-        status(message)
+        cursorVisible = false
+        status("کروزر مختصات فعال شد؛ نشانگر را روی محل موردنظر حرکت بده.")
         invalidate()
     }
 
+    private fun activate(next: Tool, nativeTool: Int) {
+        if (nativeSessionActive) clearNativeDraw()
+        val before = nativeLineFeatureCount()
+        if (before < 0) {
+            status("خروجی Drawing موتور برای ثبت خط قابل خواندن نیست؛ فرمان فعال نشد.")
+            return
+        }
+        if (!beginNativeDraw(nativeTool)) {
+            status("فرمان ${next.name} به DrawSession موتور uCAD فعال نشد.")
+            return
+        }
+        tool = next
+        vertices.clear()
+        baselineLineCount = before
+        nativeSessionActive = true
+        pendingVerification = false
+        cursorVisible = false
+        liveWorld = null
+        visibility = VISIBLE
+        status("${next.name} در DrawSession موتور uCAD فراخوانی شد؛ نقطه‌ها را انتخاب کن.")
+        invalidate()
+    }
+
+    /**
+     * Finish is deliberately two-phase: send FINISH once, then verify the
+     * exported native drawing. Failed verification keeps all captured vertices.
+     */
     fun finish(closed: Boolean = false): Boolean {
         if (tool != Tool.POLYLINE && tool != Tool.LINE) return false
         if (vertices.size < 2) {
-            status("برای ثبت مسیر حداقل دو رأس لازم است.")
+            status("برای ثبت مسیر حداقل دو رأس لازم است؛ رأس‌های فعلی: ${vertices.size}")
             return false
         }
-        val points = vertices.toMutableList()
-        if (closed && points.size >= 3 && !same(points.first(), points.last())) {
-            points.add(points.first())
+        if (!pendingVerification) {
+            if (!nativeSessionActive) {
+                status("جلسهٔ DrawSession فعال نیست؛ رأس‌ها حفظ شدند.")
+                return false
+            }
+            val result = finishNativeDraw(closed)
+            if (result.startsWith("NATIVE_FINISH_ERROR:")) {
+                status("$result | هیچ موفقیتی اعلام نشد؛ رأس‌ها حفظ شدند.")
+                return false
+            }
+            nativeSessionActive = false
+            pendingVerification = true
         }
-        val type = if (tool == Tool.LINE) "LINE" else "LWPOLYLINE"
-        val coords = points.joinToString(",") { "[${it[0]},${it[1]},${it[2]}]" }
-        val geometry = if (tool == Tool.LINE) {
-            """{"type":"LineString","coordinates":[$coords]}"""
-        } else {
-            """{"type":"LineString","coordinates":[$coords]}"""
-        }
-        val geoJson = """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"layer":"Surveying Pro $type","entity":"$type"},"geometry":$geometry}]}"""
-        val result = importGeoJson(geoJson, "Surveying Pro $type")
-        val count = points.size
-        val length = pathLength(points)
-        if (!result.startsWith("ENTITY_VERIFIED:")) {
-            // Fail closed: never discard the user's captured vertices when the
-            // native drawing export cannot prove that the new vector exists.
-            status(result.ifBlank { "ثبت $type هنوز در خروجی واقعی موتور تأیید نشده است؛ رأس‌ها حفظ شدند." })
+
+        val expected = vertices.map { doubleArrayOf(it[0], it[1]) }.toTypedArray()
+        if (!verifyNativeLine(baselineLineCount, expected)) {
+            status("FINISH به موتور ارسال شد، اما خط جدید با مختصات انتخاب‌شده در خروجی Drawing تأیید نشد. ${vertices.size} رأس حفظ شدند؛ دوباره FINISH را بزن تا تأیید تکرار شود.")
             return false
         }
+
+        val completedTool = tool
+        val count = vertices.size
+        val length = pathLength(vertices)
         vertices.clear()
-        startWorld = null
         tool = Tool.NONE
+        baselineLineCount = -1
+        pendingVerification = false
+        nativeSessionActive = false
+        cursorVisible = false
+        liveWorld = null
         visibility = GONE
-        status("$type در خروجی Drawing موتور تأیید شد؛ $count رأس، طول ${fmt(length)} متر.")
+        status("${completedTool.name} در خروجی واقعی Drawing موتور تأیید شد؛ ${count} رأس، طول ${fmt(length)} متر.")
+        invalidate()
         return true
     }
 
     fun undo(): Boolean {
         if (tool != Tool.LINE && tool != Tool.POLYLINE) return false
-        if (vertices.isEmpty()) return false
+        if (pendingVerification || !nativeSessionActive || vertices.isEmpty()) {
+            status("در این مرحله امکان Undo رأس وجود ندارد؛ وضعیت ترسیم حفظ شده است.")
+            return false
+        }
+        if (!undoNativePoint()) {
+            status("فرمان Undo به DrawSession نرسید؛ رأس‌ها تغییر نکردند.")
+            return false
+        }
         vertices.removeAt(vertices.lastIndex)
-        startWorld = vertices.lastOrNull()
         invalidate()
-        status("آخرین رأس حذف شد؛ رأس‌های باقی‌مانده: ${vertices.size} | طول: ${fmt(pathLength(vertices))} متر")
+        status("آخرین رأس در موتور uCAD برگشت داده شد؛ رأس‌های باقی‌مانده: ${vertices.size} | طول: ${fmt(pathLength(vertices))} متر")
         return true
     }
 
     fun cancel() {
+        if (pendingVerification) {
+            status("FINISH قبلاً به موتور ارسال شده اما موجودیت هنوز تأیید نشده؛ رأس‌ها حفظ شدند تا نتیجه بررسی شود.")
+            return
+        }
+        if (nativeSessionActive) clearNativeDraw()
+        nativeSessionActive = false
+        pendingVerification = false
+        baselineLineCount = -1
         tool = Tool.NONE
         vertices.clear()
-        startWorld = null
         cursorVisible = false
+        liveWorld = null
         visibility = GONE
         invalidate()
-        status("فرمان ترسیم لغو شد؛ هیچ عارضه‌ای به نقشه اضافه نشد.")
+        status("جلسهٔ ترسیم native لغو شد؛ هندسهٔ تأییدنشده‌ای به‌عنوان موفقیت گزارش نشد.")
     }
-
-    private fun same(a: DoubleArray, b: DoubleArray) =
-        kotlin.math.abs(a[0] - b[0]) < 1e-8 && kotlin.math.abs(a[1] - b[1]) < 1e-8
 
     private fun fmt(value: Double) = String.format(Locale.US, "%.3f", value)
 
@@ -128,27 +174,30 @@ class NativeSurveyToolOverlay(
         return total
     }
 
+    private fun cursorScreenY(y: Float): Float =
+        (y - 58f * density).coerceIn(8f * density, (height - 8f * density).coerceAtLeast(8f * density))
+
     private fun worldAt(x: Float, y: Float): DoubleArray? {
         if (width <= 0 || height <= 0 || !x.isFinite() || !y.isFinite()) return null
-        // Overlay and native SurfaceView share the same mapContainer bounds.
-        // Resolve through uCAD's actual transform rather than extent interpolation.
         return screenToWorldProvider(x, y)?.takeIf {
             it.size >= 2 && it[0].isFinite() && it[1].isFinite()
         }
     }
 
-    private fun cursorWorld(x: Float, y: Float): DoubleArray? {
-        val offset = if (tool == Tool.COORDINATE) 48f else 58f
-        return worldAt(x, (y - offset * density).coerceIn(8f * density, height - 8f * density))
-    }
-
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN
+            || event.actionMasked == MotionEvent.ACTION_POINTER_UP) return true
+
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 cursorX = event.x
-                cursorY = (event.y - 58f * density).coerceIn(8f * density, height - 8f * density)
+                cursorY = cursorScreenY(event.y)
                 cursorVisible = true
-                liveWorld = cursorWorld(event.x, event.y)
+                liveWorld = worldAt(cursorX, cursorY)
+                if (nativeSessionActive && (tool == Tool.LINE || tool == Tool.POLYLINE)) {
+                    val response = nativeDrawInput(NativeBridge.DRAW_INPUT_HOVER, cursorX, cursorY)
+                    if (response.startsWith("NATIVE_INPUT_ERROR:")) status(response)
+                }
                 if (tool == Tool.COORDINATE && liveWorld != null) {
                     status("E ${fmt(liveWorld!![0])} m   N ${fmt(liveWorld!![1])} m")
                 }
@@ -156,26 +205,32 @@ class NativeSurveyToolOverlay(
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                val point = cursorWorld(event.x, event.y)
+                val x = event.x
+                val y = cursorScreenY(event.y)
+                val point = worldAt(x, y)
                 if (point == null) {
-                    status("محدوده مختصات بوم uCAD در دسترس نیست؛ نقطه ثبت نشد.")
+                    status("تبدیل مختصات با Viewport واقعی uCAD ناموفق بود؛ نقطه ثبت نشد.")
                     return true
                 }
                 when (tool) {
-                    Tool.LINE -> {
-                        if (vertices.isEmpty()) {
-                            vertices.add(point)
-                            startWorld = point
-                            status("LINE: نقطه شروع ثبت شد؛ نقطه انتهایی را انتخاب کن.")
-                        } else {
-                            vertices.add(point)
-                            finish(false)
+                    Tool.LINE, Tool.POLYLINE -> {
+                        if (!nativeSessionActive || pendingVerification) {
+                            status("DrawSession برای دریافت رأس جدید فعال نیست.")
+                            return true
                         }
-                    }
-                    Tool.POLYLINE -> {
+                        val hover = nativeDrawInput(NativeBridge.DRAW_INPUT_HOVER, x, y)
+                        if (hover.startsWith("NATIVE_INPUT_ERROR:")) {
+                            status(hover)
+                            return true
+                        }
+                        val tap = nativeDrawInput(NativeBridge.DRAW_INPUT_TAP, x, y)
+                        if (tap.startsWith("NATIVE_INPUT_ERROR:")) {
+                            status("$tap | رأس به فهرست موقت اضافه نشد.")
+                            return true
+                        }
                         vertices.add(point)
-                        startWorld = point
-                        status("POLYLINE: رأس ${vertices.size} ثبت شد؛ طول تجمعی ${fmt(pathLength(vertices))} متر.")
+                        status("${tool.name}: رأس ${vertices.size} به DrawSession موتور ارسال شد؛ طول ${fmt(pathLength(vertices))} متر.")
+                        if (tool == Tool.LINE && vertices.size == 2) finish(false)
                     }
                     Tool.COORDINATE -> status("مختصات: E ${fmt(point[0])} m | N ${fmt(point[1])} m")
                     else -> Unit
@@ -217,9 +272,11 @@ class NativeSurveyToolOverlay(
                 }
                 canvas.drawPath(path, paint)
                 paint.style = Paint.Style.FILL
-                val label = "L ${fmt(pathLength(vertices) + (if (vertices.isNotEmpty() && target != null) hypot(target[0]-vertices.last()[0], target[1]-vertices.last()[1]) else 0.0))} m"
+                val extra = if (vertices.isNotEmpty() && target != null)
+                    hypot(target[0] - vertices.last()[0], target[1] - vertices.last()[1]) else 0.0
                 paint.textSize = 12f * density
-                canvas.drawText(label, cursorX + 18f * density, cursorY - 18f * density, paint)
+                canvas.drawText("L ${fmt(pathLength(vertices) + extra)} m",
+                    cursorX + 18f * density, cursorY - 18f * density, paint)
             }
         }
         if (tool == Tool.COORDINATE || tool == Tool.LINE || tool == Tool.POLYLINE) {
@@ -229,16 +286,6 @@ class NativeSurveyToolOverlay(
             canvas.drawCircle(cursorX, cursorY + 60f * density, 10f * density, paint)
             canvas.drawLine(cursorX + 15f * density, cursorY + 13f * density,
                 cursorX + 15f * density, cursorY + 50f * density, paint)
-            val arrow = Path().apply {
-                moveTo(cursorX, cursorY)
-                lineTo(cursorX + 25f * density, cursorY + 17f * density)
-                lineTo(cursorX + 12f * density, cursorY + 19f * density)
-                lineTo(cursorX + 8f * density, cursorY + 31f * density)
-                close()
-            }
-            paint.style = Paint.Style.FILL
-            canvas.drawPath(arrow, paint)
-            paint.style = Paint.Style.STROKE
             paint.color = Color.WHITE
             canvas.drawCircle(cursorX + 15f * density, cursorY + 60f * density, 10f * density, paint)
         }
