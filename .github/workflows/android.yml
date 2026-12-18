@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# BUILD 1277: legacy PlotView LINE/POLYLINE/coordinate cursor logic hosted on native uCAD canvas
+# BUILD 1282: legacy PlotView LINE/POLYLINE/coordinate cursor logic hosted on native uCAD canvas
 # CI builds the full app, including the live coordinate cursor and Cruise 1078 native workflows, independent document tabs, save-as and PDF export.
 
 on:
@@ -65,11 +65,11 @@ jobs:
           echo "Verified uCAD ARM64 engine in APK; bytes: $(stat -c%s "$APK")"
       - name: Name versioned APK
         shell: bash
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SurveyingPro_BUILD_1277.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SurveyingPro_BUILD_1282.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SurveyingPro_BUILD_1277
-          path: app/build/outputs/apk/debug/SurveyingPro_BUILD_1277.apk
+          name: SurveyingPro_BUILD_1282
+          path: app/build/outputs/apk/debug/SurveyingPro_BUILD_1282.apk
           retention-days: 90
 
