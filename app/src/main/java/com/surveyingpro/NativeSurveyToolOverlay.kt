@@ -19,7 +19,8 @@ import kotlin.math.min
  */
 class NativeSurveyToolOverlay(
     context: Context,
-    private val boundsProvider: () -> DoubleArray?,
+    private val screenToWorldProvider: (Float, Float) -> DoubleArray?,
+    private val worldToScreenProvider: (Double, Double) -> FloatArray?,
     private val importGeoJson: (String, String) -> String,
     private val status: (String) -> Unit
 ) : View(context) {
@@ -128,16 +129,12 @@ class NativeSurveyToolOverlay(
     }
 
     private fun worldAt(x: Float, y: Float): DoubleArray? {
-        val b = boundsProvider() ?: return null
-        if (b.size < 4 || width <= 0 || height <= 0) return null
-        // nativeVisibleWorld returns the viewport's [minX,minY,maxX,maxY].
-        val minX = min(b[0], b[2])
-        val maxX = max(b[0], b[2])
-        val minY = min(b[1], b[3])
-        val maxY = max(b[1], b[3])
-        val px = (x / width).coerceIn(0f, 1f).toDouble()
-        val py = (y / height).coerceIn(0f, 1f).toDouble()
-        return doubleArrayOf(minX + px * (maxX - minX), maxY - py * (maxY - minY), 0.0)
+        if (width <= 0 || height <= 0 || !x.isFinite() || !y.isFinite()) return null
+        // Overlay and native SurfaceView share the same mapContainer bounds.
+        // Resolve through uCAD's actual transform rather than extent interpolation.
+        return screenToWorldProvider(x, y)?.takeIf {
+            it.size >= 2 && it[0].isFinite() && it[1].isFinite()
+        }
     }
 
     private fun cursorWorld(x: Float, y: Float): DoubleArray? {
@@ -201,14 +198,10 @@ class NativeSurveyToolOverlay(
         super.onDraw(canvas)
         if (!cursorVisible) return
         val target = liveWorld
-        val b = boundsProvider()
         fun toScreen(world: DoubleArray): Pair<Float, Float> {
-            if (b == null || b.size < 4) return cursorX to cursorY
-            val minX = min(b[0], b[2]); val maxX = max(b[0], b[2])
-            val minY = min(b[1], b[3]); val maxY = max(b[1], b[3])
-            val sx = ((world[0] - minX) / (maxX - minX).coerceAtLeast(1e-12) * width).toFloat()
-            val sy = ((maxY - world[1]) / (maxY - minY).coerceAtLeast(1e-12) * height).toFloat()
-            return sx to sy
+            val p = worldToScreenProvider(world[0], world[1])
+            return if (p != null && p.size >= 2 && p[0].isFinite() && p[1].isFinite())
+                p[0] to p[1] else cursorX to cursorY
         }
         if (tool == Tool.LINE || tool == Tool.POLYLINE) {
             val pathPoints = vertices.map { toScreen(it) }.toMutableList()
