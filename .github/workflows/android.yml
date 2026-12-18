@@ -60,6 +60,8 @@ jobs:
               "native TAP opcode": "DRAW_INPUT_TAP = 9" in bridge,
               "native dynamic snap transform": "nativeDrawDynamicWorldPoints" in canvas,
               "entity export verification": "verifySurveyNativeLine" in canvas and "nativeExportGis" in canvas,
+              "pre-draw geometry snapshot": "nativeLineFeatureSnapshotForVerification" in canvas and "baselineLineSnapshot" in overlay,
+              "new-entity-only verification": all(x in canvas for x in ("baselineOccurrences", "newlyAddedCount", "exactNewEntityMatch")),
               "in-app touch diagnostics": all(x in overlay for x in ("DRAW_DIAG TOOL_SELECTED", "DRAW_DIAG TAP_ACCEPTED", "DRAW_DIAG VERIFY_FAILED", "DRAW_DIAG ENTITY_CONFIRMED")),
           }
           for label, ok in required.items():
