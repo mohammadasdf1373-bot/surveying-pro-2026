@@ -715,7 +715,8 @@ class MainActivity : Activity() {
         mapContainer.addView(nativeCadCanvas, FrameLayout.LayoutParams(-1, -1))
         nativeSurveyToolOverlay = NativeSurveyToolOverlay(
             this,
-            { nativeCadCanvas.getNativeVisibleWorldBounds() },
+            { x, y -> nativeCadCanvas.nativeScreenToWorld(x, y) },
+            { x, y -> nativeCadCanvas.nativeWorldToScreenPoint(x, y) },
             { geoJson, layer -> nativeCadCanvas.importSurveyGeoJson(geoJson, layer) },
             { message -> status.text = message }
         )
