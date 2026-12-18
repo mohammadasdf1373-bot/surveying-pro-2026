@@ -1570,6 +1570,10 @@ class MainActivity : Activity() {
             status.text = "ابتدا یک Drawing را در بوم native uCAD باز کن."
             return
         }
+        if (nativeSurveyToolOverlay.hasPendingVerification()) {
+            status.text = "ابتدا نتیجهٔ ترسیم قبلی را با FINISH تأیید کن؛ رأس‌های آن حفظ شده‌اند."
+            return
+        }
         nativeCadCanvas.deactivateSurveyNativeInput()
         nativeSurveyToolOverlay.activateLine()
     }
@@ -1578,6 +1582,10 @@ class MainActivity : Activity() {
     private fun activateSurveyPolyline() {
         if (!::nativeCadCanvas.isInitialized || !::nativeSurveyToolOverlay.isInitialized || !isNativeCanvasActive()) {
             status.text = "ابتدا یک Drawing را در بوم native uCAD باز کن."
+            return
+        }
+        if (nativeSurveyToolOverlay.hasPendingVerification()) {
+            status.text = "ابتدا نتیجهٔ ترسیم قبلی را با FINISH تأیید کن؛ رأس‌های آن حفظ شده‌اند."
             return
         }
         nativeCadCanvas.deactivateSurveyNativeInput()
@@ -1590,7 +1598,13 @@ class MainActivity : Activity() {
             status.text = "بوم native uCAD هنوز آماده نشده است."
             return false
         }
-        if (::nativeSurveyToolOverlay.isInitialized) nativeSurveyToolOverlay.cancel()
+        if (::nativeSurveyToolOverlay.isInitialized) {
+            if (nativeSurveyToolOverlay.hasPendingVerification()) {
+                status.text = "نتیجهٔ LINE/POLYLINE قبلی هنوز تأیید نشده؛ ابتدا FINISH را دوباره بزن."
+                return false
+            }
+            nativeSurveyToolOverlay.cancel()
+        }
         return nativeCadCanvas.activateDrawTool(tool)
     }
 
@@ -1935,7 +1949,13 @@ class MainActivity : Activity() {
 
     private fun activateNativeDrawingTab(id: String) {
         val target = nativeCanvasesById[id] ?: return
-        if (::nativeSurveyToolOverlay.isInitialized) nativeSurveyToolOverlay.cancel()
+        if (::nativeSurveyToolOverlay.isInitialized) {
+            if (nativeSurveyToolOverlay.hasPendingVerification()) {
+                status.text = "نتیجهٔ ترسیم قبلی هنوز تأیید نشده؛ ابتدا FINISH را دوباره بزن."
+                return
+            }
+            nativeSurveyToolOverlay.cancel()
+        }
         if (id == activeNativeDrawingId) return
         if (::nativeCadCanvas.isInitialized) nativeCadCanvas.visibility = View.GONE
         activeNativeDrawingId = id
@@ -1948,7 +1968,13 @@ class MainActivity : Activity() {
     }
 
     private fun createNativeDrawingTab(name: String) {
-        if (::nativeSurveyToolOverlay.isInitialized) nativeSurveyToolOverlay.cancel()
+        if (::nativeSurveyToolOverlay.isInitialized) {
+            if (nativeSurveyToolOverlay.hasPendingVerification()) {
+                status.text = "نتیجهٔ ترسیم قبلی هنوز تأیید نشده؛ ابتدا FINISH را دوباره بزن."
+                return
+            }
+            nativeSurveyToolOverlay.cancel()
+        }
         val previousId = activeNativeDrawingId
         val previousCanvas = if (::nativeCadCanvas.isInitialized) nativeCadCanvas else null
         val id = java.util.UUID.randomUUID().toString()
