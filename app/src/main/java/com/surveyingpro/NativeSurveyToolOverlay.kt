@@ -26,7 +26,8 @@ class NativeSurveyToolOverlay(
     private val clearNativeDraw: () -> Unit,
     private val undoNativePoint: () -> Boolean,
     private val nativeLineFeatureCount: () -> Int,
-    private val verifyNativeLine: (Int, Array<DoubleArray>) -> Boolean,
+    private val nativeLineFeatureSnapshot: () -> Array<String>?,
+    private val verifyNativeLine: (Array<String>, Array<DoubleArray>) -> Boolean,
     private val status: (String) -> Unit
 ) : View(context) {
 
@@ -41,6 +42,7 @@ class NativeSurveyToolOverlay(
     private var cursorVisible = false
     private var liveWorld: DoubleArray? = null
     private var baselineLineCount = -1
+    private var baselineLineSnapshot: Array<String>? = null
     private var nativeSessionActive = false
     private var pendingVerification = false
     private var acceptedTapCount = 0
@@ -71,7 +73,8 @@ class NativeSurveyToolOverlay(
     private fun activate(next: Tool, nativeTool: Int) {
         if (nativeSessionActive) clearNativeDraw()
         val before = nativeLineFeatureCount()
-        if (before < 0) {
+        val beforeSnapshot = nativeLineFeatureSnapshot()
+        if (before < 0 || beforeSnapshot == null) {
             status("خروجی Drawing موتور برای ثبت خط قابل خواندن نیست؛ فرمان فعال نشد.")
             return
         }
@@ -82,6 +85,7 @@ class NativeSurveyToolOverlay(
         tool = next
         vertices.clear()
         baselineLineCount = before
+        baselineLineSnapshot = beforeSnapshot
         acceptedTapCount = 0
         lastNativeResponse = "TOOL_SELECTED"
         nativeSessionActive = true
@@ -125,7 +129,12 @@ class NativeSurveyToolOverlay(
         } else captured.toTypedArray()
         val beforeCount = baselineLineCount
         val afterCount = nativeLineFeatureCount()
-        val verified = verifyNativeLine(beforeCount, expected)
+        val snapshot = baselineLineSnapshot
+        if (snapshot == null) {
+            status("DRAW_DIAG VERIFY_FAILED | baseline snapshot unavailable | رأس‌ها حفظ شدند.")
+            return false
+        }
+        val verified = verifyNativeLine(snapshot, expected)
         if (!verified) {
             val expectedText = expected.joinToString("; ") { "${fmt(it[0])},${fmt(it[1])}" }
             status("DRAW_DIAG VERIFY_FAILED | tool=$tool | taps=$acceptedTapCount | before=$beforeCount | after=$afterCount | expected=[$expectedText] | last=$lastNativeResponse | رأس‌ها حفظ شدند؛ FINISH را دوباره بزن.")
@@ -138,6 +147,7 @@ class NativeSurveyToolOverlay(
         vertices.clear()
         tool = Tool.NONE
         baselineLineCount = -1
+        baselineLineSnapshot = null
         pendingVerification = false
         nativeSessionActive = false
         cursorVisible = false
@@ -175,6 +185,7 @@ class NativeSurveyToolOverlay(
         nativeSessionActive = false
         pendingVerification = false
         baselineLineCount = -1
+        baselineLineSnapshot = null
         tool = Tool.NONE
         vertices.clear()
         cursorVisible = false
