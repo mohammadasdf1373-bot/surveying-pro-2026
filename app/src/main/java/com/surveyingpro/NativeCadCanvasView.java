@@ -1214,8 +1214,8 @@ public final class NativeCadCanvasView extends SurfaceView
             synchronized (drawDiagnosticHistory) {
                 drawDiagnosticHistory.addLast(message);
                 while (drawDiagnosticHistory.size() > 7) drawDiagnosticHistory.removeFirst();
-                StringBuilder history = new StringBuilder("عیب‌یابی ترسیم uCAD | رویدادهای اخیر:\\n");
-                for (String item : drawDiagnosticHistory) history.append(item).append('\\n');
+                StringBuilder history = new StringBuilder("عیب‌یابی ترسیم uCAD | رویدادهای اخیر:\n");
+                for (String item : drawDiagnosticHistory) history.append(item).append('\n');
                 displayMessage = history.toString().trim();
             }
         } else {
