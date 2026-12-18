@@ -43,7 +43,6 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean released;
     private boolean frameScheduled;
     private boolean singlePointerActive;
-    private volatile int activeNativeDrawTool = -1;
     private volatile boolean nativePickMode;
     // Aligned is a persistent dimension workflow built on the native distance measurement.
     private volatile boolean alignedDimensionPending;
@@ -363,45 +362,12 @@ public final class NativeCadCanvasView extends SurfaceView
         long h = handle;
         if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         try {
-            // LINE/POLYLINE require the native draw-input state machine in addition
-            // to selecting the tool. nativeTouch is only the viewer gesture path.
             engine.nativeDrawTool(h, tool);
-            activeNativeDrawTool = (tool == NativeBridge.DRAW_LINE || tool == NativeBridge.DRAW_POLYLINE) ? tool : -1;
-            singlePointerActive = false;
             String prompt = engine.nativeDrawPrompt(h);
             report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
             scheduleFrame();
             return true;
-        } catch (Throwable error) { activeNativeDrawTool = -1; report("فعال‌سازی ابزار ترسیم ناموفق بود: " + error.getMessage()); return false; }
-    }
-
-    /** Commits the active native LINE/POLYLINE command using uCAD's verified input action. */
-    public boolean finishNativeDraw(boolean close) {
-        long h = handle;
-        if (h == 0L || !drawingLoaded || released || activeNativeDrawTool < 0) {
-            report("فرمان LINE/POLYLINE فعالی برای پایان‌دادن وجود ندارد.");
-            return false;
-        }
-        if (close && activeNativeDrawTool != NativeBridge.DRAW_POLYLINE) {
-            report("فقط پلی‌لاین را می‌توان بست؛ برای خط از FINISH استفاده کن.");
-            return false;
-        }
-        try {
-            int inputAction = close ? NativeBridge.DRAW_INPUT_FINISH_CLOSED : NativeBridge.DRAW_INPUT_COMMIT;
-            String result = engine.nativeDraw(h, inputAction, 0f, 0f);
-            activeNativeDrawTool = -1;
-            singlePointerActive = false;
-            String prompt = engine.nativeDrawPrompt(h);
-            String message = prompt != null && !prompt.isEmpty() ? prompt : result;
-            report(message == null || message.isEmpty()
-                    ? (close ? "پلی‌لاین بسته و ثبت شد." : "ترسیم در موتور uCAD ثبت شد.")
-                    : message);
-            scheduleFrame();
-            return true;
-        } catch (Throwable error) {
-            report("پایان ترسیم native ناموفق بود: " + error.getMessage());
-            return false;
-        }
+        } catch (Throwable error) { report("فعال‌سازی ابزار ترسیم ناموفق بود: " + error.getMessage()); return false; }
     }
 
     public boolean activateMeasureTool(int tool) {
@@ -734,51 +700,6 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || !drawingLoaded || released) return true;
         int action = event.getActionMasked();
         int index = event.getActionIndex();
-        if (activeNativeDrawTool == NativeBridge.DRAW_LINE
-                || activeNativeDrawTool == NativeBridge.DRAW_POLYLINE) {
-            // Native draw input is separate from nativeTouch: hover previews the
-            // next vertex, TAP accepts it, and COMMIT/FINISH_CLOSED ends the command.
-            try {
-                switch (action) {
-                    case MotionEvent.ACTION_DOWN:
-                        singlePointerActive = true;
-                        engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
-                        scheduleFrame();
-                        break;
-                    case MotionEvent.ACTION_MOVE:
-                        if (singlePointerActive && event.getPointerCount() == 1
-                                && !scaleDetector.isInProgress()) {
-                            engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, event.getX(0), event.getY(0));
-                            scheduleFrame();
-                        }
-                        break;
-                    case MotionEvent.ACTION_UP:
-                        if (singlePointerActive) {
-                            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP,
-                                    event.getX(0), event.getY(0));
-                            String prompt = engine.nativeDrawPrompt(h);
-                            String message = prompt == null || prompt.isEmpty() ? "" : prompt;
-                            if (result != null && !result.isEmpty()) message += (message.isEmpty() ? "" : " | ") + result;
-                            report(message.isEmpty() ? "نقطه به فرمان ترسیم uCAD ارسال شد." : message);
-                        }
-                        singlePointerActive = false;
-                        scheduleFrame();
-                        break;
-                    case MotionEvent.ACTION_POINTER_DOWN:
-                    case MotionEvent.ACTION_POINTER_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        singlePointerActive = false;
-                        scheduleFrame();
-                        break;
-                    default:
-                        break;
-                }
-            } catch (Throwable error) {
-                singlePointerActive = false;
-                report("ورودی ترسیم native ناموفق بود: " + error.getMessage());
-            }
-            return true;
-        }
         try {
             switch (action) {
                 case MotionEvent.ACTION_DOWN:

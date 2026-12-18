@@ -375,11 +375,11 @@ class MainActivity : Activity() {
                 status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
             "پایان خط" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(false)
+                if (isNativeCanvasActive()) status.text = "پایان/ثبت پلی‌لاین از فرمان‌های native انجام می‌شود؛ برای اتمام، دستور uCAD روی بوم را دنبال کن."
                 else finishLine()
             },
             "بستن محدوده" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(true)
+                if (isNativeCanvasActive()) status.text = "بستن محدوده از ابزارهای native این نسخه هنوز پیاده‌سازی نشده است."
                 else closeLine()
             },
             "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() },
