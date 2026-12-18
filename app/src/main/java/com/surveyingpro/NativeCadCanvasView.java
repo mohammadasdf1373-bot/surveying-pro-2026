@@ -13,6 +13,7 @@ import android.view.SurfaceView;
 import com.ucad.mobile.NativeBridge;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -42,6 +43,8 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean drawingLoaded;
     private volatile boolean released;
     private boolean frameScheduled;
+    private volatile boolean drawFrameDiagnosticPending;
+    private final ArrayDeque<String> drawDiagnosticHistory = new ArrayDeque<>();
     private boolean singlePointerActive;
     private volatile boolean nativePickMode;
     private volatile boolean nativeDeleteMode;
@@ -67,6 +70,8 @@ public final class NativeCadCanvasView extends SurfaceView
         this.listener = listener;
         this.engine = new NativeBridge();
         setFocusable(true);
+        setClickable(true);
+        setLongClickable(true);
         getHolder().addCallback(this);
         this.scaleDetector = new ScaleGestureDetector(context,
             new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -492,7 +497,7 @@ public final class NativeCadCanvasView extends SurfaceView
             activeDrawTool = tool;
             activeMeasureTool = -1;
             String prompt = engine.nativeDrawPrompt(h);
-            report("TRACE DRAW_ACTIVATE | tool=" + tool + " | handle=" + h
+            report("DRAW_DIAG 1/5 TOOL_SELECTED | tool=" + tool + " | handle=" + h
                     + " | surface=" + surfaceReady + " | loaded=" + drawingLoaded
                     + " | prompt=" + (prompt == null ? "<null>" : prompt.trim().isEmpty() ? "<empty>" : prompt));
             scheduleFrame();
@@ -905,10 +910,12 @@ public final class NativeCadCanvasView extends SurfaceView
                     singlePointerActive = true;
                     multiTouchDuringGesture = false;
                     dispatchToolHoverOrPan(event, 0, PHASE_BEGAN);
-                    if (activeDrawTool >= 0 || activeMeasureTool >= 0) {
-                        report("TRACE DOWN | draw=" + activeDrawTool + " measure=" + activeMeasureTool
+                    if (activeDrawTool >= 0) {
+                        report("DRAW_DIAG 2/5 TOUCH_DOWN | tool=" + activeDrawTool
                                 + " | surface=" + surfaceReady + " | drawing=" + drawingLoaded
                                 + " | x=" + event.getX(0) + " y=" + event.getY(0));
+                    } else if (activeMeasureTool >= 0) {
+                        report("TRACE DOWN | measure=" + activeMeasureTool + " | x=" + event.getX(0) + " y=" + event.getY(0));
                     }
                     break;
 
@@ -937,6 +944,8 @@ public final class NativeCadCanvasView extends SurfaceView
                 case MotionEvent.ACTION_POINTER_DOWN:
                     if (singlePointerActive && activeDrawTool < 0 && activeMeasureTool < 0) {
                         sendTouch(PHASE_CANCELLED, event, 0);
+                    } else if (activeDrawTool >= 0) {
+                        report("DRAW_DIAG TOUCH_REJECTED | تک‌لمس معتبر نبود یا حرکت چندلمسی تشخیص داده شد؛ TAP ارسال نشد.");
                     } else if (activeMeasureTool >= 0) {
                         engine.nativeMeasure(h, NativeBridge.MEASURE_END_HOVER, event.getX(0), event.getY(0));
                     }
@@ -955,9 +964,11 @@ public final class NativeCadCanvasView extends SurfaceView
                     break;
 
                 case MotionEvent.ACTION_UP:
-                    report("TRACE UP | draw=" + activeDrawTool + " measure=" + activeMeasureTool
-                            + " | single=" + singlePointerActive + " multi=" + multiTouchDuringGesture
-                            + " | pointers=" + event.getPointerCount());
+                    if (activeDrawTool >= 0) {
+                        report("DRAW_DIAG 3/5 TOUCH_UP | tool=" + activeDrawTool
+                                + " | single=" + singlePointerActive + " multi=" + multiTouchDuringGesture
+                                + " | pointers=" + event.getPointerCount());
+                    }
                     if (singlePointerActive && !multiTouchDuringGesture) {
                         dispatchToolTapOrPan(event, 0);
                         if (ordinateMode) {
@@ -1036,14 +1047,18 @@ public final class NativeCadCanvasView extends SurfaceView
             } else if (activeDrawTool == NativeBridge.DRAW_TEXT) {
                 engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, x, y);
                 String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, x, y);
-                report("TRACE DRAW_TAP | tool=" + activeDrawTool + " | x=" + x + " y=" + y
-                        + " | native=" + (result == null ? "<null>" : result.trim().isEmpty() ? "<empty>" : result));
+                report("DRAW_DIAG 4/5 TAP_SENT | tool=" + activeDrawTool + " | x=" + x + " y=" + y
+                        + " | native_return=" + (result == null ? "<null>" : result.trim().isEmpty() ? "<empty>" : result)
+                        + " | entity_confirmation=not_exposed_by_bridge");
+                drawFrameDiagnosticPending = true;
                 requestNativeTextEntry();
             } else {
                 engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, x, y);
                 String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, x, y);
-                report("TRACE DRAW_TAP | tool=" + activeDrawTool + " | x=" + x + " y=" + y
-                        + " | native=" + (result == null ? "<null>" : result.trim().isEmpty() ? "<empty>" : result));
+                report("DRAW_DIAG 4/5 TAP_SENT | tool=" + activeDrawTool + " | x=" + x + " y=" + y
+                        + " | native_return=" + (result == null ? "<null>" : result.trim().isEmpty() ? "<empty>" : result)
+                        + " | entity_confirmation=not_exposed_by_bridge");
+                drawFrameDiagnosticPending = true;
             }
         } else if (activeMeasureTool >= 0) {
             engine.nativeMeasure(h, NativeBridge.MEASURE_HOVER, x, y);
@@ -1145,7 +1160,12 @@ public final class NativeCadCanvasView extends SurfaceView
         long h = handle;
         if (!surfaceReady || h == 0L || !drawingLoaded || released) return;
         try {
-            engine.nativeDrawFrame(h);
+            boolean rendered = engine.nativeDrawFrame(h);
+            if (drawFrameDiagnosticPending) {
+                drawFrameDiagnosticPending = false;
+                report("DRAW_DIAG 5/5 RENDER_FRAME | nativeDrawFrame=" + rendered
+                        + " | surface=" + surfaceReady + " | drawing=" + drawingLoaded);
+            }
             scheduleFrame();
         } catch (Throwable error) {
             report("خطای رندر موتور uCAD: " + error.getMessage());
@@ -1189,8 +1209,20 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     private void report(String message) {
+        final String displayMessage;
+        if (message != null && (message.startsWith("TRACE ") || message.startsWith("DRAW_DIAG "))) {
+            synchronized (drawDiagnosticHistory) {
+                drawDiagnosticHistory.addLast(message);
+                while (drawDiagnosticHistory.size() > 7) drawDiagnosticHistory.removeFirst();
+                StringBuilder history = new StringBuilder("عیب‌یابی ترسیم uCAD | رویدادهای اخیر:\\n");
+                for (String item : drawDiagnosticHistory) history.append(item).append('\\n');
+                displayMessage = history.toString().trim();
+            }
+        } else {
+            displayMessage = message;
+        }
         if (listener != null) activity.runOnUiThread(() -> {
-            if (!released) listener.onStatus(message);
+            if (!released) listener.onStatus(displayMessage);
         });
     }
 }
