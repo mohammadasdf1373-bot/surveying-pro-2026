@@ -1090,8 +1090,8 @@ class NativeCanvasActivity : Activity() {
         val uri: Uri = data?.data ?: return
         if (requestCode == REQUEST_EXPORT_DWG || requestCode == REQUEST_EXPORT_DXF) {
             val name = queryDisplayName(uri) ?: "drawing"
-            canvas.saveNativeDrawing(uri, name, requestCode == REQUEST_EXPORT_DWG) { _, message ->
-                status.text = message
+            canvas.saveNativeDrawing(uri, name, requestCode == REQUEST_EXPORT_DWG) { success, message ->
+                status.text = if (success) message else "خروجی ذخیره نشد: $message"
             }
             return
         }

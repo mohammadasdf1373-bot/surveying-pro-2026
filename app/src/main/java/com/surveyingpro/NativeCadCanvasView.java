@@ -212,11 +212,29 @@ public final class NativeCadCanvasView extends SurfaceView
                 if (descriptor == null) throw new IOException("فایل مقصد باز نشد.");
                 int fd = descriptor.detachFd();
                 String result = engine.nativeSave(h, fd, asDwg);
+                String normalizedResult = result == null ? "" : result.toLowerCase(java.util.Locale.ROOT);
+                if (normalizedResult.contains("error") || normalizedResult.contains("failed") ||
+                        normalizedResult.contains("ناموفق") || normalizedResult.contains("خطا")) {
+                    throw new IOException(result);
+                }
                 boolean stillLoaded = engine.nativeHasDrawing(h);
                 if (!stillLoaded) throw new IOException("موتور پس از ذخیره، وضعیت نقشه را تأیید نکرد.");
+                long outputSize = -1L;
+                try (ParcelFileDescriptor verify = activity.getContentResolver()
+                        .openFileDescriptor(destination, "r")) {
+                    if (verify != null) outputSize = verify.getStatSize();
+                }
+                if (outputSize == 0L) throw new IOException("فایل خروجی خالی است.");
+                if (outputSize < 0L) {
+                    try (java.io.InputStream verifyStream = activity.getContentResolver().openInputStream(destination)) {
+                        if (verifyStream == null || verifyStream.read() < 0) {
+                            throw new IOException("محتوای فایل خروجی قابل تأیید نیست.");
+                        }
+                    }
+                }
                 engine.nativeMarkSaved(h);
                 final String message = (result == null || result.trim().isEmpty())
-                        ? "نقشه در " + fileName + " ذخیره شد."
+                        ? "نقشه در " + fileName + " ذخیره شد (" + outputSize + " bytes)."
                         : result;
                 activity.runOnUiThread(() -> {
                     if (!released && callback != null) callback.onComplete(true, message);
