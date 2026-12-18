@@ -694,13 +694,14 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     /** Finish the active native LINE/POLYLINE session. A successful JNI call is not entity proof. */
-    public String finishSurveyNativeDraw() {
+    public String finishSurveyNativeDraw(boolean closed) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released || activeDrawTool < 0) {
             return "NATIVE_FINISH_ERROR: جلسهٔ ترسیم native فعال نیست.";
         }
         try {
-            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_FINISH_OPEN, 0f, 0f);
+            String result = engine.nativeDraw(h, closed ? NativeBridge.DRAW_INPUT_FINISH_CLOSED
+                    : NativeBridge.DRAW_INPUT_FINISH_OPEN, 0f, 0f);
             activeDrawTool = -1;
             scheduleFrame();
             return "FINISH_SENT:" + (result == null ? "" : result);
