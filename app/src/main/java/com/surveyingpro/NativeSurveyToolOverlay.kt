@@ -121,11 +121,12 @@ class NativeSurveyToolOverlay(
         val expected = if (closed && captured.size >= 3) {
             (captured + listOf(doubleArrayOf(captured.first()[0], captured.first()[1]))).toTypedArray()
         } else captured.toTypedArray()
+        val beforeCount = baselineLineCount
         val afterCount = nativeLineFeatureCount()
-        val verified = verifyNativeLine(baselineLineCount, expected)
+        val verified = verifyNativeLine(beforeCount, expected)
         if (!verified) {
             val expectedText = expected.joinToString("; ") { "${fmt(it[0])},${fmt(it[1])}" }
-            status("DRAW_DIAG VERIFY_FAILED | tool=$tool | taps=$acceptedTapCount | before=$baselineLineCount | after=$afterCount | expected=[$expectedText] | last=$lastNativeResponse | رأس‌ها حفظ شدند؛ FINISH را دوباره بزن.")
+            status("DRAW_DIAG VERIFY_FAILED | tool=$tool | taps=$acceptedTapCount | before=$beforeCount | after=$afterCount | expected=[$expectedText] | last=$lastNativeResponse | رأس‌ها حفظ شدند؛ FINISH را دوباره بزن.")
             return false
         }
 
@@ -140,7 +141,7 @@ class NativeSurveyToolOverlay(
         cursorVisible = false
         liveWorld = null
         visibility = GONE
-        status("DRAW_DIAG ENTITY_CONFIRMED | tool=$completedTool | vertices=$count | lineFeatures=$baselineLineCount->$afterCount | length=${fmt(length)}m | taps=$acceptedTapCount")
+        status("DRAW_DIAG ENTITY_CONFIRMED | tool=$completedTool | vertices=$count | lineFeatures=$beforeCount->$afterCount | length=${fmt(length)}m | taps=$acceptedTapCount")
         invalidate()
         return true
     }
