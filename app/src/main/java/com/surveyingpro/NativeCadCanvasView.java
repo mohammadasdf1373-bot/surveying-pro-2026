@@ -100,6 +100,12 @@ public final class NativeCadCanvasView extends SurfaceView
             return;
         }
         openGeneration++;
+        activeDrawTool = -1;
+        activeMeasureTool = -1;
+        nativePickMode = false;
+        nativeDeleteMode = false;
+        ordinateMode = false;
+        alignedDimensionPending = false;
         pendingUri = uri;
         pendingFile = null;
         pendingFileName = fileName == null ? "drawing.dwg" : fileName;
@@ -114,6 +120,12 @@ public final class NativeCadCanvasView extends SurfaceView
             return;
         }
         openGeneration++;
+        activeDrawTool = -1;
+        activeMeasureTool = -1;
+        nativePickMode = false;
+        nativeDeleteMode = false;
+        ordinateMode = false;
+        alignedDimensionPending = false;
         pendingUri = null;
         pendingFile = file;
         pendingFileName = fileName == null ? file.getName() : fileName;
@@ -307,8 +319,12 @@ public final class NativeCadCanvasView extends SurfaceView
                 return false;
             }
             drawingLoaded = true;
+            activeDrawTool = -1;
+            activeMeasureTool = -1;
             alignedDimensionPending = false;
+            ordinateMode = false;
             nativePickMode = false;
+            nativeDeleteMode = false;
             report(result == null || result.trim().isEmpty()
                     ? "نقشه جدید در بوم اصلی uCAD ساخته شد."
                     : result);
@@ -410,6 +426,28 @@ public final class NativeCadCanvasView extends SurfaceView
             return true;
         } catch (Throwable error) {
             report("بازگردانی رأس ترسیم ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    /** Undo the last point in the active draw or measure workflow before falling back to document Undo. */
+    public boolean undoNativeToolStep() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return false;
+        try {
+            if (activeDrawTool >= 0) {
+                String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_UNDO_POINT, 0f, 0f);
+                report(result == null || result.trim().isEmpty() ? "آخرین رأس ترسیم برگشت داده شد." : result);
+            } else if (activeMeasureTool >= 0) {
+                String result = engine.nativeMeasure(h, NativeBridge.MEASURE_UNDO, 0f, 0f);
+                report(result == null || result.trim().isEmpty() ? "آخرین نقطه اندازه‌گیری برگشت داده شد." : result);
+            } else {
+                return false;
+            }
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("بازگردانی نقطه در ابزار native ناموفق بود: " + error.getMessage());
             return false;
         }
     }
@@ -558,6 +596,24 @@ public final class NativeCadCanvasView extends SurfaceView
             return converted;
         } catch (Throwable error) {
             report("تبدیل Aligned ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean finishNativeMeasurement() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeMeasureTool < 0) {
+            report("ابزار اندازه‌گیری فعالی برای ثبت وجود ندارد.");
+            return false;
+        }
+        try {
+            String result = engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            report(result == null || result.trim().isEmpty() ? "اندازه‌گیری در موتور uCAD ثبت شد." : result);
+            scheduleFrame();
+            if (alignedDimensionPending) commitAlignedDimensionIfReady();
+            return true;
+        } catch (Throwable error) {
+            report("ثبت اندازه‌گیری native ناموفق بود: " + error.getMessage());
             return false;
         }
     }
@@ -804,11 +860,14 @@ public final class NativeCadCanvasView extends SurfaceView
                 long h = handle;
                 try {
                     String selected = engine.nativeEdit(h, NativeBridge.EDIT_PICK, event.getX(), event.getY());
-                    String deleted = engine.nativeEdit(h, NativeBridge.EDIT_DELETE, event.getX(), event.getY());
-                    String message = deleted != null && !deleted.trim().isEmpty() ? deleted
-                            : (selected == null || selected.trim().isEmpty()
+                    String properties = engine.nativeSelectionProperties(h);
+                    if (properties == null || properties.trim().isEmpty()) {
+                        report(selected == null || selected.trim().isEmpty()
                                 ? "عارضه‌ای برای حذف در این محل پیدا نشد." : selected);
-                    report(message);
+                    } else {
+                        String deleted = engine.nativeEdit(h, NativeBridge.EDIT_DELETE, event.getX(), event.getY());
+                        report(deleted == null || deleted.trim().isEmpty() ? "عارضه انتخاب‌شده حذف شد." : deleted);
+                    }
                     scheduleFrame();
                 } catch (Throwable error) {
                     report("حذف عارضه در موتور uCAD ناموفق بود: " + error.getMessage());
