@@ -204,16 +204,22 @@ class NativeCanvasActivity : Activity() {
             })
         }
         addCanvasTool("LINE", Color.rgb(25, 105, 145)) {
-            pauseLiveAutoLine()
-            canvas.activateDrawTool(NativeBridge.DRAW_LINE)
+            if (ensureActiveDrawing()) {
+                pauseLiveAutoLine()
+                canvas.activateDrawTool(NativeBridge.DRAW_LINE)
+            }
         }
         addCanvasTool("POLYLINE", Color.rgb(25, 125, 135)) {
-            pauseLiveAutoLine()
-            canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+            if (ensureActiveDrawing()) {
+                pauseLiveAutoLine()
+                canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+            }
         }
         addCanvasTool("AREA", Color.rgb(85, 105, 145)) {
-            pauseLiveAutoLine()
-            canvas.activateMeasureTool(NativeBridge.MEASURE_AREA)
+            if (ensureActiveDrawing()) {
+                pauseLiveAutoLine()
+                canvas.activateMeasureTool(NativeBridge.MEASURE_AREA)
+            }
         }
         addCanvasTool("FINISH", Color.rgb(0, 125, 95)) {
             if (canvas.isNativeMeasureToolActive()) canvas.finishNativeMeasurement()
@@ -268,9 +274,25 @@ class NativeCanvasActivity : Activity() {
         refreshTabs()
         registerUsbBroadcasts()
         updateConnectionLamp(false)
+        ensureActiveDrawing()
+    }
+
+    private fun ensureActiveDrawing(): Boolean {
+        if (canvas.isDrawingLoaded()) return true
+        if (drawings.isEmpty() && canvas.createNativeDrawing("New Drawing")) {
+            val tab = DrawingTab(UUID.randomUUID().toString(), "New Drawing", canvas)
+            drawings.add(tab)
+            activeTabId = tab.id
+            refreshTabs()
+            status.text = "Drawing جدید آماده است."
+            return true
+        }
+        status.text = "برای اجرای ابزار، یک Drawing معتبر لازم است."
+        return false
     }
 
     private fun showDimensionTools() {
+        if (!ensureActiveDrawing()) return
         pauseLiveAutoLine()
         val options = arrayOf("Aligned — اندازه‌گذاری طول", "Ordinate — مختصات نقطه", "اندازه‌گذاری مساحت")
         AlertDialog.Builder(this).setTitle("Dimension").setItems(options) { _, which ->
@@ -283,6 +305,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showMeasureTools() {
+        if (!ensureActiveDrawing()) return
         pauseLiveAutoLine()
         val options = arrayOf("فاصله", "مساحت", "زاویه", "مختصات نقطه")
         AlertDialog.Builder(this).setTitle("Measure").setItems(options) { _, which ->
@@ -296,6 +319,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showEditTools() {
+        if (!ensureActiveDrawing()) return
         pauseLiveAutoLine()
         val options = arrayOf("انتخاب عارضه و ویرایش مشخصات", "حذف عارضه انتخاب‌شده", "Undo", "Redo")
         AlertDialog.Builder(this).setTitle("Edit").setItems(options) { _, which ->
@@ -399,6 +423,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showDrawTools() {
+        if (!ensureActiveDrawing()) return
         pauseLiveAutoLine()
         val options = arrayOf("LINE", "POLYLINE", "POINT", "CIRCLE", "RECTANGLE", "TEXT", "ARROW", "CLOUD", "PEN", "HATCH")
         val tools = intArrayOf(NativeBridge.DRAW_LINE, NativeBridge.DRAW_POLYLINE,
@@ -412,6 +437,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showAnnotationTools() {
+        if (!ensureActiveDrawing()) return
         pauseLiveAutoLine()
         val options = arrayOf("متن (TEXT)", "فلش (ARROW)", "ابر اصلاحات (CLOUD)", "نقطه (POINT)")
         val tools = intArrayOf(NativeBridge.DRAW_TEXT, NativeBridge.DRAW_ARROW,
