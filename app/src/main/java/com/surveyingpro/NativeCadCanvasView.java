@@ -738,12 +738,13 @@ public final class NativeCadCanvasView extends SurfaceView
             return "NATIVE_FINISH_ERROR: جلسهٔ ترسیم native فعال نیست یا Surface آماده نیست.";
         }
         try {
+            int finishedTool = activeDrawTool;
             String result = engine.nativeDraw(h, closed ? NativeBridge.DRAW_INPUT_FINISH_CLOSED
                     : NativeBridge.DRAW_INPUT_FINISH_OPEN, 0f, 0f);
             activeDrawTool = -1;
             scheduleFrame();
             String response = result == null ? "" : result.trim();
-            report("DRAW_DIAG NATIVE_FINISH_DISPATCHED | tool=" + activeDrawTool + " | response="
+            report("DRAW_DIAG NATIVE_FINISH_DISPATCHED | tool=" + finishedTool + " | response="
                     + (response.isEmpty() ? "<empty>" : response));
             String lower = response.toLowerCase(java.util.Locale.ROOT);
             if (lower.contains("error") || lower.contains("failed")
