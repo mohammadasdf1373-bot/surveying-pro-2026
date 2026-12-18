@@ -1009,6 +1009,11 @@ public final class NativeCadCanvasView extends SurfaceView
             } else if (activeDrawTool == NativeBridge.DRAW_HATCH) {
                 String result = engine.nativeDrawHatchAt(h, x, y);
                 if (result != null && !result.trim().isEmpty()) report(result);
+            } else if (activeDrawTool == NativeBridge.DRAW_TEXT) {
+                engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, x, y);
+                String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, x, y);
+                if (result != null && !result.trim().isEmpty()) report(result);
+                requestNativeTextEntry();
             } else {
                 engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, x, y);
                 String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, x, y);
@@ -1022,6 +1027,45 @@ public final class NativeCadCanvasView extends SurfaceView
         } else {
             sendTouch(PHASE_ENDED, event, pointerIndex);
         }
+    }
+
+    private void requestNativeTextEntry() {
+        final long h = handle;
+        if (h == 0L || released || !drawingLoaded) return;
+        final android.widget.EditText editor = new android.widget.EditText(activity);
+        editor.setSingleLine(false);
+        editor.setMinLines(2);
+        editor.setHint("متن موردنظر را وارد کن");
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("افزودن متن CAD")
+                .setView(editor)
+                .setNegativeButton("انصراف", (dialog, which) -> {
+                    try { engine.nativeDraw(h, NativeBridge.DRAW_INPUT_CLEAR, 0f, 0f); }
+                    catch (Throwable ignored) { }
+                    activeDrawTool = -1;
+                    scheduleFrame();
+                })
+                .setPositiveButton("ثبت متن", (dialog, which) -> {
+                    String value = editor.getText().toString().trim();
+                    if (value.isEmpty()) {
+                        report("متن خالی ثبت نشد.");
+                        return;
+                    }
+                    try {
+                        double height = engine.nativeDrawTextHeight(h);
+                        boolean accepted = engine.nativeDrawText(h, value, height > 0.0 ? height : 2.5);
+                        if (accepted) {
+                            activeDrawTool = -1;
+                            report("متن در Drawing native ثبت شد.");
+                            scheduleFrame();
+                        } else {
+                            report("موتور uCAD متن را نپذیرفت.");
+                        }
+                    } catch (Throwable error) {
+                        report("ثبت متن CAD ناموفق بود: " + error.getMessage());
+                    }
+                })
+                .show();
     }
 
     private void sendTouch(int phase, MotionEvent event, int pointerIndex) {
