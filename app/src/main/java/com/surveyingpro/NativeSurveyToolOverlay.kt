@@ -130,6 +130,8 @@ class NativeSurveyToolOverlay(
         return true
     }
 
+    fun hasPendingVerification(): Boolean = pendingVerification
+
     fun undo(): Boolean {
         if (tool != Tool.LINE && tool != Tool.POLYLINE) return false
         if (pendingVerification || !nativeSessionActive || vertices.isEmpty()) {
