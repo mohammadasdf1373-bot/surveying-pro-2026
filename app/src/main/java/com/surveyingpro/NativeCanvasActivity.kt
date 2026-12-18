@@ -37,7 +37,7 @@ import java.util.UUID
 
 /**
  * Native-only workspace. The native uCAD surface remains the sole drawing renderer.
- * Multiple tabs are document snapshots: one native document is active at a time.
+ * Every Drawing tab owns an independent native uCAD document handle and surface.
  */
 class NativeCanvasActivity : Activity() {
 
@@ -422,6 +422,10 @@ class NativeCanvasActivity : Activity() {
     private fun consumeLiveGsi(chunk: String) {
         liveGsiBuffer.append(chunk)
         while (true) {
+            if (liveGsiRecord.contains("*11") && liveGsiBuffer.startsWith("*11")) {
+                parseLiveRecordIfComplete()
+                if (liveGsiRecord.isNotEmpty()) liveGsiRecord.setLength(0)
+            }
             val nextPoint = liveGsiBuffer.indexOf("*11", 3)
             if (nextPoint > 0) {
                 liveGsiRecord.append(liveGsiBuffer.substring(0, nextPoint))

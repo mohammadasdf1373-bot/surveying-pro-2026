@@ -21,7 +21,7 @@ object GsiDataParser {
         val records = Regex("(?=\\*11)").split(normalized).filter { it.contains("*11") }
         val parsed = records.mapNotNull { parseRecord(it) }
         if (parsed.isNotEmpty()) return parsed.distinctBy { it.id to it.raw }
-        return normalized.lineSequence().mapNotNull { parseRecord(it) }.distinctBy { it.id to it.raw }
+        return normalized.lineSequence().mapNotNull { parseRecord(it) }.toList().distinctBy { it.id to it.raw }
     }
 
     fun parseRecord(record: String): GsiPoint? {
