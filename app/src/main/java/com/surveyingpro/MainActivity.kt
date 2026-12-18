@@ -318,9 +318,13 @@ class MainActivity : Activity() {
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
-                coordinatePanel.visibility = View.VISIBLE
-                plot.mode = PlotView.Mode.CURSOR
-                status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
+                if (isNativeCanvasActive()) {
+                    nativeCadCanvas.activateOrdinateTool()
+                } else {
+                    coordinatePanel.visibility = View.VISIBLE
+                    plot.mode = PlotView.Mode.CURSOR
+                    status.text = "کروزر فعال است؛ برای بستن آن ضربدر کنار مختصات را بزن."
+                }
             },
             "انتخاب نقاط" to {
                 if (isNativeCanvasActive()) {
@@ -333,7 +337,7 @@ class MainActivity : Activity() {
             },
             "حذف نقطه" to {
                 if (isNativeCanvasActive()) {
-                    status.text = "حذف نقطه از مدل عوارض native هنوز به ابزار ویرایش uCAD متصل نشده است؛ هیچ تغییری اعمال نشد."
+                    nativeCadCanvas.beginNativeDeleteMode()
                 } else {
                     drawMode = DrawMode.POINTS
                     plot.mode = PlotView.Mode.DELETE_POINT
@@ -375,17 +379,23 @@ class MainActivity : Activity() {
                 status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
             "پایان خط" to {
-                if (isNativeCanvasActive()) status.text = "پایان/ثبت پلی‌لاین از فرمان‌های native انجام می‌شود؛ برای اتمام، دستور uCAD روی بوم را دنبال کن."
+                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(false)
                 else finishLine()
             },
             "بستن محدوده" to {
-                if (isNativeCanvasActive()) status.text = "بستن محدوده از ابزارهای native این نسخه هنوز پیاده‌سازی نشده است."
+                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(true)
                 else closeLine()
             },
-            "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo() },
+            "Undo" to {
+                if (isNativeCanvasActive()) {
+                    if (!nativeCadCanvas.undoNativeDrawPoint()) nativeCadCanvas.undoNative(false)
+                } else undo()
+            },
             "پاک‌کردن خطوط" to {
                 if (isNativeCanvasActive()) {
-                    status.text = "پاک‌کردن گروهی خطوط native هنوز به فرمان حذف uCAD متصل نشده است؛ هندسه‌ای تغییر نکرد."
+                    if (!nativeCadCanvas.clearNativeDrawSession()) {
+                        status.text = "برای پاک‌کردن، ابتدا فرمان ترسیم جاری را فعال کن؛ عوارض ذخیره‌شده حذف نشدند."
+                    }
                 } else {
                     lines.clear()
                     activeLine.clear()
@@ -520,7 +530,11 @@ class MainActivity : Activity() {
             "پاک‌کردن اندازه‌ها" to { if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
-            "Undo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else status.text = "برای Undo، یک فایل را در uCAD باز کن." },
+            "Undo" to {
+                if (isNativeCanvasActive()) {
+                    if (!nativeCadCanvas.undoNativeDrawPoint()) nativeCadCanvas.undoNative(false)
+                } else status.text = "برای Undo، یک فایل را در uCAD باز کن."
+            },
             "Redo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(true) else status.text = "برای Redo، یک فایل را در uCAD باز کن." },
             "انتخاب عارضه" to { if (isNativeCanvasActive()) nativeCadCanvas.beginNativePickMode() else status.text = "برای انتخاب native، یک فایل را در uCAD باز کن." },
             "Snap روشن/خاموش" to {
@@ -856,7 +870,9 @@ class MainActivity : Activity() {
         updateTotalStationIndicator(false)
         toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("↶", "Undo", action = {
-            if (isNativeCanvasActive()) nativeCadCanvas.undoNative(false) else undo()
+            if (isNativeCanvasActive()) {
+                if (!nativeCadCanvas.undoNativeDrawPoint()) nativeCadCanvas.undoNative(false)
+            } else undo()
         }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("💾", "ذخیره", action = { saveNativeDrawingAs() }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(65)))
