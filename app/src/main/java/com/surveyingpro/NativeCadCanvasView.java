@@ -780,7 +780,17 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     private boolean nativeCoordinatesMatch(org.json.JSONArray coordinates, double[][] expected) {
-        if (coordinates == null || coordinates.length() != expected.length) return false;
+        if (coordinates == null || expected == null) return false;
+        if (coordinates.length() != expected.length) {
+            // Some GeoJSON exporters encode a closed polyline without repeating
+            // the first coordinate; accept that representation only when the
+            // expected path is explicitly closed.
+            if (expected.length < 4 || coordinates.length() != expected.length - 1
+                    || Math.hypot(expected[0][0] - expected[expected.length - 1][0],
+                                  expected[0][1] - expected[expected.length - 1][1]) > 1e-8) return false;
+            double[][] open = java.util.Arrays.copyOf(expected, expected.length - 1);
+            return nativeCoordinatesMatch(coordinates, open);
+        }
         double scale = 1.0;
         for (double[] point : expected) {
             if (point == null || point.length < 2 || !Double.isFinite(point[0]) || !Double.isFinite(point[1])) return false;
