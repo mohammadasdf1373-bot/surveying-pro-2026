@@ -387,6 +387,25 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /** Delete the currently selected native entity through the uCAD edit queue. */
+    public String deleteNativeSelection() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "نقشه‌ای برای حذف عارضه وجود ندارد.";
+        try {
+            String queued = engine.nativeEdit(h, 4, 0f, 0f);
+            String committed = engine.nativeEdit(h, 2, 0f, 0f);
+            String applied = engine.nativeApplyEdits(h);
+            engine.nativeEdit(h, 5, 0f, 0f);
+            scheduleFrame();
+            if (applied != null && !applied.trim().isEmpty()) return applied;
+            if (committed != null && !committed.trim().isEmpty()) return committed;
+            return queued == null || queued.trim().isEmpty()
+                    ? "فرمان حذف به موتور uCAD ارسال شد." : queued;
+        } catch (Throwable error) {
+            return "حذف عارضه ناموفق بود: " + error.getMessage();
+        }
+    }
+
     /** Read editable properties of the object most recently selected by native uCAD. */
     public String getNativeSelectionProperties() {
         long h = handle;
@@ -439,8 +458,10 @@ public final class NativeCadCanvasView extends SurfaceView
             nativeMeasureToolActive = false;
             activeNativeMeasureTool = -1;
             ordinateMode = false;
+            engine.nativeEdit(h, 5, 0f, 0f);
+            engine.nativeEdit(h, 10, 0f, 0f);
             nativePickMode = true;
-            report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
+            report("انتخاب و ویرایش عارضه فعال شد؛ روی خود عارضه بزن.");
             scheduleFrame();
             return true;
         } catch (Throwable error) {
@@ -975,25 +996,38 @@ public final class NativeCadCanvasView extends SurfaceView
 
     private boolean handleTouch(MotionEvent event) {
         if (nativePickMode) {
-            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                nativePickMode = false;
-                long h = handle;
-                try {
-                    String selected = engine.nativeChooseObject(h, event.getX(), event.getY(), 0L, false);
-                    String properties = engine.nativeSelectionProperties(h);
-                    if (properties != null && !properties.trim().isEmpty()) {
-                        report("NATIVE_SELECTION:" + properties);
-                    } else {
-                        report(selected != null && !selected.isEmpty()
-                                ? selected : "عارضه‌ای در محل انتخاب‌شده پیدا نشد.");
-                    }
-                    scheduleFrame();
-                } catch (Throwable error) {
-                    report("انتخاب عارضه در uCAD ناموفق بود: " + error.getMessage());
+            long h = handle;
+            try {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                    case MotionEvent.ACTION_MOVE:
+                        engine.nativeEdit(h, 1, event.getX(), event.getY());
+                        scheduleFrame();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        engine.nativeEdit(h, 1, event.getX(), event.getY());
+                        String selected = engine.nativeEdit(h, 0, event.getX(), event.getY());
+                        String properties = engine.nativeSelectionProperties(h);
+                        nativePickMode = false;
+                        if (properties != null && !properties.trim().isEmpty()) {
+                            report("NATIVE_SELECTION:" + properties);
+                        } else {
+                            report(selected != null && !selected.trim().isEmpty()
+                                    ? selected : "عارضه‌ای در محل انتخاب‌شده پیدا نشد.");
+                        }
+                        scheduleFrame();
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                        engine.nativeEdit(h, 5, 0f, 0f);
+                        nativePickMode = false;
+                        report("انتخاب عارضه لغو شد.");
+                        break;
+                    default:
+                        break;
                 }
-            } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            } catch (Throwable error) {
                 nativePickMode = false;
-                report("انتخاب عارضه لغو شد.");
+                report("انتخاب عارضه در ویرایشگر native ناموفق بود: " + error.getMessage());
             }
             return true;
         }

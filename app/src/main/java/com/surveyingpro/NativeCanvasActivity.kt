@@ -290,12 +290,13 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showEditTools() {
-        val options = arrayOf("انتخاب عارضه و ویرایش مشخصات", "Undo", "Redo")
+        val options = arrayOf("انتخاب عارضه و ویرایش مشخصات", "حذف عارضه انتخاب‌شده", "Undo", "Redo")
         AlertDialog.Builder(this).setTitle("Edit").setItems(options) { _, which ->
             when (which) {
                 0 -> canvas.beginNativePickMode()
-                1 -> canvas.undoNative(false)
-                2 -> canvas.undoNative(true)
+                1 -> status.text = canvas.deleteNativeSelection()
+                2 -> canvas.undoNative(false)
+                3 -> canvas.undoNative(true)
             }
         }.show()
     }
@@ -308,6 +309,7 @@ class NativeCanvasActivity : Activity() {
             AlertDialog.Builder(this).setTitle("مشخصات عارضه انتخاب‌شده")
                 .setMessage(raw.take(5000))
                 .setPositiveButton("ویرایش دستی") { _, _ -> showManualNativePropertyEditor() }
+                .setNeutralButton("حذف عارضه") { _, _ -> status.text = canvas.deleteNativeSelection() }
                 .setNegativeButton("بستن", null).show()
             return
         }
@@ -325,6 +327,7 @@ class NativeCanvasActivity : Activity() {
                 }
                 AlertDialog.Builder(this).setTitle("ویرایش ${key}").setView(input)
                     .setNegativeButton("انصراف", null)
+                    .setNeutralButton("حذف عارضه") { _, _ -> status.text = canvas.deleteNativeSelection() }
                     .setPositiveButton("اعمال") { _, _ ->
                         val accepted = canvas.setNativeSelectionProperty(key, input.text.toString())
                         status.text = if (accepted) canvas.applyNativeSelectionEdits()
