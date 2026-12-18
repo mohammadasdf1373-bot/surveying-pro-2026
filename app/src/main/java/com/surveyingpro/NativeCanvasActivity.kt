@@ -106,16 +106,18 @@ class NativeCanvasActivity : Activity() {
 
         // Native uCAD drawing and measurement commands; the canvas remains the only renderer.
         val toolBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            background = rounded(Color.rgb(27, 43, 62), Color.rgb(45, 70, 92))
         }
         fun addCanvasTool(label: String, color: Int, action: () -> Unit) {
             val button = actionButton(label, color, action).apply {
                 textSize = 10f
                 maxLines = 1
             }
-            toolBar.addView(button, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-                marginEnd = dp(4)
+            toolBar.addView(button, LinearLayout.LayoutParams(-1, dp(58)).apply {
+                bottomMargin = dp(3)
             })
         }
         addCanvasTool("LINE", Color.rgb(25, 105, 145)) {
@@ -135,17 +137,39 @@ class NativeCanvasActivity : Activity() {
             if (canvas.isNativeMeasureToolActive()) canvas.clearNativeMeasurements()
             else canvas.cancelNativeDraw()
         }
-        root.addView(toolBar, LinearLayout.LayoutParams(-1, dp(44)).apply {
-            bottomMargin = dp(5)
-        })
-
         mapFrame = FrameLayout(this).apply {
             background = rounded(Color.rgb(7, 12, 20), Color.rgb(28, 48, 66))
             clipToOutline = true
         }
         canvas = createCanvas()
         mapFrame.addView(canvas, FrameLayout.LayoutParams(-1, -1))
+        mapFrame.addView(toolBar, FrameLayout.LayoutParams(dp(88), -2, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            leftMargin = dp(6)
+        })
         root.addView(mapFrame, LinearLayout.LayoutParams(-1, 0, 1f))
+        val bottomTools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+        }
+        fun addBottomTool(label: String, action: () -> Unit) {
+            val item = TextView(this).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(dp(3), dp(5), dp(3), dp(5))
+                setOnClickListener { action() }
+            }
+            bottomTools.addView(item, LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
+        addBottomTool("Dimension") { status.text = "ابزار Dimension در مرحله بعد فعال می‌شود." }
+        addBottomTool("Measure") { canvas.activateMeasureTool(NativeBridge.MEASURE_AREA) }
+        addBottomTool("Layer") { showLayerProperties() }
+        addBottomTool("Edit") { status.text = "ابزار Edit در مرحله بعد فعال می‌شود." }
+        addBottomTool("Draw") { status.text = "ابزارهای ترسیم از نوار کنار نقشه انتخاب می‌شوند." }
+        addBottomTool("Annotation") { status.text = "ابزار Annotation در مرحله بعد فعال می‌شود." }
+        root.addView(bottomTools, LinearLayout.LayoutParams(-1, dp(50)))
         setContentView(root)
         refreshTabs()
     }
