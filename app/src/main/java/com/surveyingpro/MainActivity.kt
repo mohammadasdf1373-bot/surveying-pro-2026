@@ -483,9 +483,10 @@ class MainActivity : Activity() {
             "پاک‌کردن خطوط" to {
                 if (isNativeCanvasActive()) {
                     nativeSurveyToolOverlay.cancel()
-                    if (nativeSurveyToolOverlay.visibility == View.VISIBLE) return@category
-                    if (!nativeCadCanvas.clearNativeDrawSession()) {
-                        status.text = "فرمان ترسیم جاری لغو شد؛ عوارض ذخیره‌شده حذف نشدند."
+                    if (nativeSurveyToolOverlay.visibility != View.VISIBLE) {
+                        if (!nativeCadCanvas.clearNativeDrawSession()) {
+                            status.text = "فرمان ترسیم جاری لغو شد؛ عوارض ذخیره‌شده حذف نشدند."
+                        }
                     }
                 } else {
                     lines.clear()
