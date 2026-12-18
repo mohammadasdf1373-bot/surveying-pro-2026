@@ -94,6 +94,16 @@ class NativeCanvasActivity : Activity() {
             setPadding(dp(10), dp(6), dp(6), dp(6))
             background = rounded(Color.rgb(19, 34, 52), Color.rgb(37, 75, 101))
         }
+        val logo = TextView(this).apply {
+            text = "⌖"
+            textSize = 27f
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(0, 105, 125), Color.rgb(35, 166, 177))
+        }
+        header.addView(logo, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(9) })
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
         val title = TextView(this).apply {
             text = "ابوریحان"
             textSize = 16f
@@ -101,7 +111,16 @@ class NativeCanvasActivity : Activity() {
             setTextColor(Color.WHITE)
             letterSpacing = 0.04f
         }
-        header.addView(title, LinearLayout.LayoutParams(0, dp(46), 1f))
+        val subtitle = TextView(this).apply {
+            text = "SURVEYING  ·  NATIVE CAD"
+            textSize = 8f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.12f
+            setTextColor(Color.rgb(137, 183, 197))
+        }
+        brand.addView(title, LinearLayout.LayoutParams(-1, dp(24)))
+        brand.addView(subtitle, LinearLayout.LayoutParams(-1, dp(15)))
+        header.addView(brand, LinearLayout.LayoutParams(0, dp(44), 1f))
         connectionLamp = TextView(this).apply {
             text = "●"; textSize = 20f; gravity = Gravity.CENTER
             setTextColor(Color.RED); visibility = View.GONE
@@ -140,8 +159,8 @@ class NativeCanvasActivity : Activity() {
         }
         addCommand("▤➜", "Export Data") { exportDrawing() }
         addCommand("↶", "Undo") { if (::canvas.isInitialized) canvas.undoNative(false) }
-        addCommand("📂", "Open File") { chooseDrawingFile() }
-        addCommand("▣", "Total Station") { showTotalStationOptions() }
+        addCommand("▤", "Open File") { chooseDrawingFile() }
+        addCommand("⌖", "Total Station") { showTotalStationOptions() }
         root.addView(commandBar, LinearLayout.LayoutParams(-1, dp(57)).apply { topMargin = dp(4) })
 
         tabsStrip = LinearLayout(this).apply {
@@ -157,7 +176,7 @@ class NativeCanvasActivity : Activity() {
         root.addView(tabsStrip, LinearLayout.LayoutParams(-1, dp(48)))
 
         status = TextView(this).apply {
-            text = "برای بازکردن نقشه، OPEN FILE را انتخاب کن."
+            text = "یک Drawing جدید بساز یا فایل DWG، DXF و GSI را باز کن."
             textSize = 12f
             setTextColor(Color.rgb(183, 210, 224))
             gravity = Gravity.CENTER_VERTICAL

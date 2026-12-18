@@ -426,81 +426,122 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean beginNativePickMode() {
-        nativePickMode = false;
-        activeNativeDrawTool = -1;
-        nativeMeasureToolActive = false;
-        activeNativeMeasureTool = -1;
-        ordinateMode = false;
-        nativeDrawToolActive = false;
-        if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
-        nativePickMode = true;
-        report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
-        return true;
-    }
-
-
-    public boolean activateDrawTool(int tool) {
-        nativePickMode = false;
-        nativeMeasureToolActive = false;
-        activeNativeMeasureTool = -1;
-        ordinateMode = false;
-        nativeDrawToolActive = false;
-        activeNativeDrawTool = -1;
-        long h = handle;
-        if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
-        try {
-            engine.nativeDrawTool(h, tool);
-            activeNativeDrawTool = tool;
-            nativeDrawToolActive = true;
-            String prompt = engine.nativeDrawPrompt(h);
-            report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
-            scheduleFrame();
-            return true;
-        } catch (Throwable error) { report("فعال‌سازی ابزار ترسیم ناموفق بود: " + error.getMessage()); return false; }
-    }
-
-    public boolean activateMeasureTool(int tool) {
-        nativePickMode = false;
-        nativeMeasureToolActive = false;
-        activeNativeMeasureTool = -1;
-        activeNativeDrawTool = -1;
-        ordinateMode = false;
-        nativeDrawToolActive = false;
-        long h = handle;
-        if (h == 0L || !drawingLoaded || released) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
-        try {
-            engine.nativeMeasureTool(h, tool);
-            nativeMeasureToolActive = true;
-            activeNativeMeasureTool = tool;
-            String labels = engine.nativeMeasureLabels(h);
-            report(labels == null || labels.isEmpty() ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
-            scheduleFrame();
-            return true;
-        } catch (Throwable error) { report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage()); return false; }
-    }
-
-    /** Starts the native point-coordinate measurement mode used by Ordinate. */
-    public boolean activateOrdinateTool() {
-        nativePickMode = false;
-        activeNativeDrawTool = -1;
-        nativeDrawToolActive = false;
-        nativeMeasureToolActive = false;
-        activeNativeMeasureTool = -1;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
             return false;
         }
         try {
+            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
+            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
+            ordinateMode = false;
+            nativePickMode = true;
+            report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            report("فعال‌سازی انتخاب عارضه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean activateDrawTool(int tool) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("ابتدا یک نقشه را در بوم uCAD باز کن.");
+            return false;
+        }
+        if (tool < NativeBridge.DRAW_LINE || tool > NativeBridge.DRAW_POINT) {
+            report("شناسهٔ ابزار ترسیم uCAD معتبر نیست.");
+            return false;
+        }
+        try {
+            // End other active interaction modes before starting a fresh DrawSession.
+            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
+            // Clear stale hover/preview vertices; this does not delete committed geometry.
+            engine.nativeDraw(h, 5, 0f, 0f);
+            engine.nativeDrawTool(h, tool);
+            nativePickMode = false;
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
+            ordinateMode = false;
+            activeNativeDrawTool = tool;
+            nativeDrawToolActive = true;
+            alignedDimensionPending = false;
+            String prompt = engine.nativeDrawPrompt(h);
+            report(prompt == null || prompt.isEmpty()
+                    ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
+            report("فعال‌سازی ابزار ترسیم ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean activateMeasureTool(int tool) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("ابتدا یک نقشه را در بوم uCAD باز کن.");
+            return false;
+        }
+        try {
+            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
+            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            nativePickMode = false;
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
+            ordinateMode = false;
+            alignedDimensionPending = false;
+            engine.nativeMeasureTool(h, tool);
+            nativeMeasureToolActive = true;
+            activeNativeMeasureTool = tool;
+            String labels = engine.nativeMeasureLabels(h);
+            report(labels == null || labels.isEmpty()
+                    ? "ابزار اندازه‌گیری uCAD فعال شد؛ نقاط را روی بوم انتخاب کن." : labels);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
+            report("فعال‌سازی اندازه‌گیری ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    /** Starts the native point-coordinate measurement mode used by Ordinate. */
+    public boolean activateOrdinateTool() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("ابتدا یک نقشه را در بوم uCAD باز کن.");
+            return false;
+        }
+        try {
+            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
+            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
             engine.nativeMeasureTool(h, NativeBridge.MEASURE_POINT);
+            nativePickMode = false;
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
             nativeMeasureToolActive = true;
             activeNativeMeasureTool = NativeBridge.MEASURE_POINT;
             ordinateMode = true;
+            alignedDimensionPending = false;
             report("Ordinate فعال شد؛ نوک نشانگر را روی نقطهٔ موردنظر ببر و لمس کن.");
             scheduleFrame();
             return true;
         } catch (Throwable error) {
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
+            ordinateMode = false;
             report("فعال‌سازی Ordinate ناموفق بود: " + error.getMessage());
             return false;
         }
@@ -508,23 +549,22 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
     public boolean activateAlignedDimensionTool() {
-        nativePickMode = false;
-        activeNativeDrawTool = -1;
-        nativeMeasureToolActive = false;
-        activeNativeMeasureTool = -1;
-        ordinateMode = false;
-        nativeDrawToolActive = false;
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
             return false;
         }
         try {
-            // Clear any previous measurement so it cannot be converted accidentally.
+            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
+            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
             engine.nativeMeasureTool(h, NativeBridge.MEASURE_DISTANCE);
+            nativePickMode = false;
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
             nativeMeasureToolActive = true;
             activeNativeMeasureTool = NativeBridge.MEASURE_DISTANCE;
+            ordinateMode = false;
             alignedDimensionPending = true;
             String labels = engine.nativeMeasureLabels(h);
             report(labels == null || labels.isEmpty()
@@ -534,6 +574,8 @@ public final class NativeCadCanvasView extends SurfaceView
             return true;
         } catch (Throwable error) {
             alignedDimensionPending = false;
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
             report("فعال‌سازی Aligned ناموفق بود: " + error.getMessage());
             return false;
         }
