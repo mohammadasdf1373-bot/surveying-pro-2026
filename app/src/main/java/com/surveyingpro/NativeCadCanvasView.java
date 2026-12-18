@@ -269,6 +269,30 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /**
+     * Return the two world points currently used by uCAD's native draw preview.
+     * nativeDrawDynamic() exposes the engine-projected screen endpoints in
+     * slots [1,2] and [3,4]; invert them with the same native viewport transform.
+     * This captures actual SnapCursor output rather than the unsnapped finger point.
+     */
+    public double[][] nativeDrawDynamicWorldPoints() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || !surfaceReady) return null;
+        try {
+            double[] dynamic = engine.nativeDrawDynamic(h);
+            if (dynamic == null || dynamic.length < 5
+                    || !Double.isFinite(dynamic[1]) || !Double.isFinite(dynamic[2])
+                    || !Double.isFinite(dynamic[3]) || !Double.isFinite(dynamic[4])) return null;
+            double[] first = nativeScreenToWorld((float) dynamic[1], (float) dynamic[2]);
+            double[] second = nativeScreenToWorld((float) dynamic[3], (float) dynamic[4]);
+            if (first == null || second == null) return null;
+            return new double[][]{first, second};
+        } catch (Throwable error) {
+            report("خواندن نقاط Snap واقعی DrawSession ناموفق بود: " + error.getMessage());
+            return null;
+        }
+    }
+
     public void refreshAfterSurveyToolImport() { scheduleFrame(); }
 
 
