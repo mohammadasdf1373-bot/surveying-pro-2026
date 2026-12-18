@@ -283,6 +283,8 @@ class NativeCanvasActivity : Activity() {
         panel.addView(heading)
         val list = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         parsed.forEach { layer ->
+            var lockedNow = layer.locked
+            var visibleNow = layer.visible
             val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(dp(8),dp(2),dp(4),dp(2)); background=android.graphics.drawable.ColorDrawable(Color.rgb(43,43,45)) }
             val name=TextView(this).apply {
                 text=layer.name+(if(layer.current) "  •" else ""); textSize=15f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
@@ -291,13 +293,13 @@ class NativeCanvasActivity : Activity() {
             }
             row.addView(name,LinearLayout.LayoutParams(0,dp(54),1f))
             val lock=TextView(this).apply {
-                text=if(layer.locked) "🔒" else "🔓"; textSize=19f; gravity=Gravity.CENTER
-                setOnClickListener { val ok=canvas.toggleNativeLayerLocked(layer.name); if(ok){text=if(layer.locked) "🔓" else "🔒";status.text=if(layer.locked) "قفل لایه «"+layer.name+"» باز شد." else "لایه «"+layer.name+"» قفل شد."} else status.text="تغییر قفل لایه انجام نشد." }
+                text=if(lockedNow) "🔒" else "🔓"; textSize=19f; gravity=Gravity.CENTER
+                setOnClickListener { val ok=canvas.toggleNativeLayerLocked(layer.name); if(ok){lockedNow=!lockedNow;text=if(lockedNow) "🔒" else "🔓";status.text=if(lockedNow) "لایه «"+layer.name+"» قفل شد." else "قفل لایه «"+layer.name+"» باز شد."} else status.text="تغییر قفل لایه انجام نشد." }
             }
             row.addView(lock,LinearLayout.LayoutParams(dp(46),dp(50)))
             val bulb=TextView(this).apply {
-                text=if(layer.visible) "💡" else "◌"; textSize=21f; gravity=Gravity.CENTER; alpha=if(layer.visible) 1f else .48f
-                setOnClickListener { val next=!layer.visible; val ok=canvas.setNativeLayerVisibility(layer.name,next); if(ok){text=if(next) "💡" else "◌";alpha=if(next) 1f else .48f} }
+                text=if(visibleNow) "💡" else "◌"; textSize=21f; gravity=Gravity.CENTER; alpha=if(visibleNow) 1f else .48f
+                setOnClickListener { val next=!visibleNow; val ok=canvas.setNativeLayerVisibility(layer.name,next); if(ok){visibleNow=next;text=if(next) "💡" else "◌";alpha=if(next) 1f else .48f} }
             }
             row.addView(bulb,LinearLayout.LayoutParams(dp(46),dp(50)))
             val more=TextView(this).apply { text="▱"; textSize=25f; gravity=Gravity.CENTER; setTextColor(Color.rgb(175,180,185)); setOnClickListener { showLayerActions(layer.name) } }
