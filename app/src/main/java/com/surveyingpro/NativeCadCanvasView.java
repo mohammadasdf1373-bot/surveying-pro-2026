@@ -492,7 +492,9 @@ public final class NativeCadCanvasView extends SurfaceView
             activeDrawTool = tool;
             activeMeasureTool = -1;
             String prompt = engine.nativeDrawPrompt(h);
-            report(prompt == null || prompt.isEmpty() ? "ابزار ترسیم uCAD فعال شد؛ روی بوم نقاط را انتخاب کن." : prompt);
+            report("TRACE DRAW_ACTIVATE | tool=" + tool + " | handle=" + h
+                    + " | surface=" + surfaceReady + " | loaded=" + drawingLoaded
+                    + " | prompt=" + (prompt == null ? "<null>" : prompt.trim().isEmpty() ? "<empty>" : prompt));
             scheduleFrame();
             return true;
         } catch (Throwable error) {
@@ -953,6 +955,9 @@ public final class NativeCadCanvasView extends SurfaceView
                     break;
 
                 case MotionEvent.ACTION_UP:
+                    report("TRACE UP | draw=" + activeDrawTool + " measure=" + activeMeasureTool
+                            + " | single=" + singlePointerActive + " multi=" + multiTouchDuringGesture
+                            + " | pointers=" + event.getPointerCount());
                     if (singlePointerActive && !multiTouchDuringGesture) {
                         dispatchToolTapOrPan(event, 0);
                         if (ordinateMode) {
@@ -1037,7 +1042,8 @@ public final class NativeCadCanvasView extends SurfaceView
             } else {
                 engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, x, y);
                 String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, x, y);
-                if (result != null && !result.trim().isEmpty()) report(result);
+                report("TRACE DRAW_TAP | tool=" + activeDrawTool + " | x=" + x + " y=" + y
+                        + " | native=" + (result == null ? "<null>" : result.trim().isEmpty() ? "<empty>" : result));
             }
         } else if (activeMeasureTool >= 0) {
             engine.nativeMeasure(h, NativeBridge.MEASURE_HOVER, x, y);
