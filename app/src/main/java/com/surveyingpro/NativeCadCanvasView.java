@@ -704,7 +704,13 @@ public final class NativeCadCanvasView extends SurfaceView
                     : NativeBridge.DRAW_INPUT_FINISH_OPEN, 0f, 0f);
             activeDrawTool = -1;
             scheduleFrame();
-            return "FINISH_SENT:" + (result == null ? "" : result);
+            String response = result == null ? "" : result.trim();
+            String lower = response.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("error") || lower.contains("failed")
+                    || response.contains("خطا") || response.contains("ناموفق")) {
+                return "NATIVE_FINISH_ERROR: پاسخ موتور: " + response;
+            }
+            return "FINISH_SENT:" + response;
         } catch (Throwable error) {
             return "NATIVE_FINISH_ERROR: " + error.getMessage();
         }
@@ -712,7 +718,9 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean undoSurveyNativeDrawPoint() {
         String result = surveyNativeDrawInput(NativeBridge.DRAW_INPUT_UNDO_POINT, 0f, 0f);
-        return !result.startsWith("NATIVE_INPUT_ERROR:");
+        String lower = result.toLowerCase(java.util.Locale.ROOT);
+        return !result.startsWith("NATIVE_INPUT_ERROR:") && !lower.contains("error")
+                && !lower.contains("failed") && !result.contains("خطا") && !result.contains("ناموفق");
     }
 
     public void clearSurveyNativeDrawSession() {
