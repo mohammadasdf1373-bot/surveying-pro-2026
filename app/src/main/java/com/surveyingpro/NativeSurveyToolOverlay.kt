@@ -80,11 +80,17 @@ class NativeSurveyToolOverlay(
         val result = importGeoJson(geoJson, "Surveying Pro $type")
         val count = points.size
         val length = pathLength(points)
+        if (!result.startsWith("ENTITY_VERIFIED:")) {
+            // Fail closed: never discard the user's captured vertices when the
+            // native drawing export cannot prove that the new vector exists.
+            status(result.ifBlank { "ثبت $type هنوز در خروجی واقعی موتور تأیید نشده است؛ رأس‌ها حفظ شدند." })
+            return false
+        }
         vertices.clear()
         startWorld = null
         tool = Tool.NONE
         visibility = GONE
-        status(if (result.isBlank()) "$type ثبت شد؛ $count رأس، طول ${fmt(length)} متر." else result)
+        status("$type در خروجی Drawing موتور تأیید شد؛ $count رأس، طول ${fmt(length)} متر.")
         return true
     }
 
