@@ -427,6 +427,15 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean isNativeDrawActive() { return activeDrawTool >= 0; }
 
+    /** Release the native command input before the Surveying Pro touch overlay takes ownership. */
+    public void deactivateSurveyNativeInput() {
+        deactivateNativeTools();
+        nativePickMode = false;
+        nativeDeleteMode = false;
+        scheduleFrame();
+    }
+
+
     /** Finish a native polyline: open=false keeps endpoints open; closed=true closes the boundary. */
     public boolean finishNativeDraw(boolean closed) {
         long h = handle;
