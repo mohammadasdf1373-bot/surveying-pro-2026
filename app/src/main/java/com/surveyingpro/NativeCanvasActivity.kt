@@ -269,6 +269,7 @@ class NativeCanvasActivity : Activity() {
         tabsStrip.removeAllViews()
         newDrawingButton.text = "+"
         newDrawingButton.contentDescription = "New Drawing"
+        tabsStrip.addView(newDrawingButton, LinearLayout.LayoutParams(dp(42), dp(38)).apply { marginEnd = dp(6) })
         drawings.forEach { tab ->
             val selected = tab.id == activeTabId
             val chip = LinearLayout(this).apply {
