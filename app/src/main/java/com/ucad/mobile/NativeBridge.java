@@ -17,6 +17,22 @@ public final class NativeBridge {
     public static final int DRAW_POINT = 9;
     public static final int DRAW_POLYLINE = 1;
     public static final int DRAW_RECT = 3;
+    // Verified against the pinned libucadmobile.so JNI switch table.
+    public static final int DRAW_INPUT_HOVER = 0;
+    public static final int DRAW_INPUT_COMMIT = 1;
+    public static final int DRAW_INPUT_FINISH_OPEN = 3;
+    public static final int DRAW_INPUT_UNDO_POINT = 4;
+    public static final int DRAW_INPUT_CLEAR = 5;
+    public static final int DRAW_INPUT_PEN_BEGIN = 6;
+    public static final int DRAW_INPUT_PEN_MOVE = 7;
+    public static final int DRAW_INPUT_PEN_END = 8;
+    public static final int DRAW_INPUT_TAP = 9;
+    public static final int DRAW_INPUT_ADJUST_BEGIN = 10;
+    public static final int DRAW_INPUT_ADJUST_END = 11;
+    public static final int DRAW_INPUT_ADJUST_CANCEL = 12;
+    public static final int DRAW_INPUT_FINISH_CLOSED = 13;
+    public static final int EDIT_PICK = 0;
+    public static final int EDIT_DELETE = 4;
     public static final int DRAW_TEXT = 4;
     public static final int EDIT_GRIP_BEGIN = 11;
     public static final int EDIT_GRIP_CANCEL = 13;
@@ -54,7 +70,7 @@ public final class NativeBridge {
     public static final int MEASURE_END_HOVER = 2;
     public static final int MEASURE_HOVER = 0;
     public static final int MEASURE_POINT = 3;
-    public static final int MEASURE_TAP = 4;
+    public static final int MEASURE_TAP = 5;
     public static final int MEASURE_UNDO = 3;
     public static final int PHASE_BEGAN = 0;
     public static final int PHASE_CANCELLED = 3;
