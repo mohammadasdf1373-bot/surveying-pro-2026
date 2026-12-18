@@ -8,6 +8,12 @@ import android.view.Surface;
  * Verify symbols against the pinned native library before invoking new methods.
  */
 public final class NativeBridge {
+    // Verified uCAD nativeDraw dispatch actions from the matching ARM64 bridge.
+    public static final int DRAW_INPUT_HOVER = 0;
+    public static final int DRAW_INPUT_FINISH_CLOSED = 3;
+    public static final int DRAW_INPUT_COMMIT = 7;
+    public static final int DRAW_INPUT_TAP = 11;
+
     public static final int DRAW_ARROW = 6;
     public static final int DRAW_CIRCLE = 2;
     public static final int DRAW_CLOUD = 5;
