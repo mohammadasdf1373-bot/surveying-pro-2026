@@ -214,7 +214,15 @@ class NativeSurveyToolOverlay(
                 if (nativeSessionActive && (tool == Tool.LINE || tool == Tool.POLYLINE)) {
                     val response = nativeDrawInput(NativeBridge.DRAW_INPUT_HOVER, cursorX, cursorY)
                     if (nativeFailed(response)) status(response)
-                    else nativeDynamicWorldPoints()?.lastOrNull()?.let { liveWorld = it }
+                    else {
+                        val raw = liveWorld
+                        val dynamic = nativeDynamicWorldPoints()
+                        if (raw != null && dynamic != null && dynamic.size >= 2) {
+                            liveWorld = dynamic.minByOrNull {
+                                hypot(raw[0] - it[0], raw[1] - it[1])
+                            }
+                        }
+                    }
                 }
                 if (tool == Tool.COORDINATE && liveWorld != null) {
                     status("E ${fmt(liveWorld!![0])} m   N ${fmt(liveWorld!![1])} m")
