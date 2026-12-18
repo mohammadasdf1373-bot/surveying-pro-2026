@@ -716,6 +716,7 @@ class MainActivity : Activity() {
             this,
             { x, y -> nativeCadCanvas.nativeScreenToWorld(x, y) },
             { x, y -> nativeCadCanvas.nativeWorldToScreenPoint(x, y) },
+            { nativeCadCanvas.nativeDrawDynamicWorldPoints() },
             { tool -> nativeCadCanvas.beginSurveyNativeDraw(tool) },
             { action, x, y -> nativeCadCanvas.surveyNativeDrawInput(action, x, y) },
             { closed -> nativeCadCanvas.finishSurveyNativeDraw(closed) },
