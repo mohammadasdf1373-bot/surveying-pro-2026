@@ -284,9 +284,11 @@ class MainActivity : Activity() {
             })
         }
         quickDrawButton("LINE", Color.rgb(0, 125, 165)) {
-            if (isNativeCanvasActive()) {
-                nativeCadCanvas.deactivateSurveyNativeInput()
-                nativeSurveyToolOverlay.activateLine()
+            if (nativeCadCanvas.visibility == View.VISIBLE) {
+                nativeSurveyToolOverlay.cancel()
+                if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE)) {
+                    status.text = "فرمان LINE در موتور native uCAD فعال نشد."
+                }
             } else {
                 manualLineMode = true
                 autoLineEnabled = false
@@ -297,9 +299,11 @@ class MainActivity : Activity() {
             }
         }
         quickDrawButton("POLYLINE", Color.rgb(0, 135, 105)) {
-            if (isNativeCanvasActive()) {
-                nativeCadCanvas.deactivateSurveyNativeInput()
-                nativeSurveyToolOverlay.activatePolyline()
+            if (nativeCadCanvas.visibility == View.VISIBLE) {
+                nativeSurveyToolOverlay.cancel()
+                if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)) {
+                    status.text = "فرمان POLYLINE در موتور native uCAD فعال نشد."
+                }
             } else {
                 manualLineMode = false
                 autoLineEnabled = false
@@ -312,12 +316,13 @@ class MainActivity : Activity() {
             }
         }
         quickDrawButton("FINISH", Color.rgb(38, 104, 139)) {
-            if (isNativeCanvasActive()) nativeSurveyToolOverlay.finish(false)
-            else { manualLineMode = false; finishLine(); plot.mode = PlotView.Mode.POINTS }
+            if (nativeCadCanvas.visibility == View.VISIBLE) {
+                if (!nativeCadCanvas.finishNativeDraw(false)) status.text = "فرمان پایان ترسیم native اجرا نشد."
+            } else { manualLineMode = false; finishLine(); plot.mode = PlotView.Mode.POINTS }
         }
         quickDrawButton("UNDO", Color.rgb(102, 79, 125)) {
-            if (isNativeCanvasActive()) {
-                if (!nativeSurveyToolOverlay.undo()) nativeCadCanvas.undoNativeToolStep()
+            if (nativeCadCanvas.visibility == View.VISIBLE) {
+                if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
             } else undo()
         }
         root.addView(quickDrawBar, LinearLayout.LayoutParams(-1, dp(52)).apply {
@@ -432,9 +437,11 @@ class MainActivity : Activity() {
                 }
             },
             "ترسیم پلی‌لاین" to {
-                if (isNativeCanvasActive()) {
-                    nativeCadCanvas.deactivateSurveyNativeInput()
-                    nativeSurveyToolOverlay.activatePolyline()
+                if (nativeCadCanvas.visibility == View.VISIBLE) {
+                    nativeSurveyToolOverlay.cancel()
+                    if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)) {
+                        status.text = "فرمان POLYLINE در موتور native uCAD فعال نشد."
+                    }
                 } else {
                     autoLineEnabled = false
                     drawMode = DrawMode.POINTS
@@ -449,9 +456,11 @@ class MainActivity : Activity() {
                 status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
             "ترسیم خط" to {
-                if (isNativeCanvasActive()) {
-                    nativeCadCanvas.deactivateSurveyNativeInput()
-                    nativeSurveyToolOverlay.activateLine()
+                if (nativeCadCanvas.visibility == View.VISIBLE) {
+                    nativeSurveyToolOverlay.cancel()
+                    if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE)) {
+                        status.text = "فرمان LINE در موتور native uCAD فعال نشد."
+                    }
                 } else {
                     autoLineEnabled = false
                     drawMode = DrawMode.POINTS
@@ -460,18 +469,16 @@ class MainActivity : Activity() {
                 }
             },
             "پایان خط" to {
-                if (isNativeCanvasActive()) nativeSurveyToolOverlay.finish(false)
+                if (nativeCadCanvas.visibility == View.VISIBLE) nativeCadCanvas.finishNativeDraw(false)
                 else finishLine()
             },
             "بستن محدوده" to {
-                if (isNativeCanvasActive()) nativeSurveyToolOverlay.finish(true)
+                if (nativeCadCanvas.visibility == View.VISIBLE) nativeCadCanvas.finishNativeDraw(true)
                 else closeLine()
             },
             "Undo" to {
-                if (isNativeCanvasActive()) {
-                    if (!nativeSurveyToolOverlay.undo()) {
-                        if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
-                    }
+                if (nativeCadCanvas.visibility == View.VISIBLE) {
+                    if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
                 } else undo()
             },
             "پاک‌کردن خطوط" to {
