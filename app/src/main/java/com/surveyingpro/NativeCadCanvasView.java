@@ -49,6 +49,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean nativePickMode;
     private volatile boolean nativeDeleteMode;
     private volatile int activeDrawTool = -1;
+    private volatile int surveyDrawInputSequence;
     private volatile int activeMeasureTool = -1;
     private boolean multiTouchDuringGesture;
     // Aligned is a persistent dimension workflow built on the native distance measurement.
@@ -694,21 +695,34 @@ public final class NativeCadCanvasView extends SurfaceView
      */
     public boolean beginSurveyNativeDraw(int tool) {
         if (tool != NativeBridge.DRAW_LINE && tool != NativeBridge.DRAW_POLYLINE) return false;
+        if (!surfaceReady) {
+            report("DRAW_DIAG SESSION_BLOCKED | reason=SURFACE_NOT_READY | loaded=" + drawingLoaded);
+            return false;
+        }
         if (!activateDrawTool(tool)) return false;
+        surveyDrawInputSequence = 0;
         // nativeDrawTool is void in the pinned JNI ABI. This confirms dispatch and
         // Java-side session state only; entity creation is verified after FINISH.
-        return activeDrawTool == tool && drawingLoaded && !released;
+        boolean active = activeDrawTool == tool && drawingLoaded && surfaceReady && !released;
+        report("DRAW_DIAG SESSION_ACTIVE | tool=" + tool + " | surface=" + surfaceReady
+                + " | loaded=" + drawingLoaded + " | active=" + active);
+        return active;
     }
 
     /** Send a native DrawSession input using coordinates local to the shared map viewport. */
     public String surveyNativeDrawInput(int action, float x, float y) {
         long h = handle;
-        if (h == 0L || !drawingLoaded || released || activeDrawTool < 0
+        if (h == 0L || !drawingLoaded || !surfaceReady || released || activeDrawTool < 0
                 || !Float.isFinite(x) || !Float.isFinite(y)) {
             return "NATIVE_INPUT_ERROR: بوم یا جلسهٔ ترسیم آماده نیست.";
         }
         try {
             String result = engine.nativeDraw(h, action, x, y);
+            int sequence = ++surveyDrawInputSequence;
+            if (action == NativeBridge.DRAW_INPUT_TAP) {
+                report("DRAW_DIAG NATIVE_TAP_DISPATCHED | seq=" + sequence + " | screen=" + x + "," + y
+                        + " | response=" + (result == null || result.isEmpty() ? "<empty>" : result));
+            }
             scheduleFrame();
             return result == null ? "" : result;
         } catch (Throwable error) {
@@ -720,8 +734,8 @@ public final class NativeCadCanvasView extends SurfaceView
     /** Finish the active native LINE/POLYLINE session. A successful JNI call is not entity proof. */
     public String finishSurveyNativeDraw(boolean closed) {
         long h = handle;
-        if (h == 0L || !drawingLoaded || released || activeDrawTool < 0) {
-            return "NATIVE_FINISH_ERROR: جلسهٔ ترسیم native فعال نیست.";
+        if (h == 0L || !drawingLoaded || !surfaceReady || released || activeDrawTool < 0) {
+            return "NATIVE_FINISH_ERROR: جلسهٔ ترسیم native فعال نیست یا Surface آماده نیست.";
         }
         try {
             String result = engine.nativeDraw(h, closed ? NativeBridge.DRAW_INPUT_FINISH_CLOSED
@@ -729,6 +743,8 @@ public final class NativeCadCanvasView extends SurfaceView
             activeDrawTool = -1;
             scheduleFrame();
             String response = result == null ? "" : result.trim();
+            report("DRAW_DIAG NATIVE_FINISH_DISPATCHED | tool=" + activeDrawTool + " | response="
+                    + (response.isEmpty() ? "<empty>" : response));
             String lower = response.toLowerCase(java.util.Locale.ROOT);
             if (lower.contains("error") || lower.contains("failed")
                     || response.contains("خطا") || response.contains("ناموفق")) {
@@ -800,7 +816,10 @@ public final class NativeCadCanvasView extends SurfaceView
                 }
             }
         }
-        return afterCount > beforeCount && exactMatch;
+        boolean verified = afterCount > beforeCount && exactMatch;
+        report("DRAW_DIAG EXPORT_VERIFY | before=" + beforeCount + " | after=" + afterCount
+                + " | exactCoordinates=" + exactMatch + " | verified=" + verified);
+        return verified;
     }
 
     private boolean nativeCoordinatesMatch(org.json.JSONArray coordinates, double[][] expected) {
