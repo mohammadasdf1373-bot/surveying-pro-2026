@@ -21,6 +21,12 @@ public final class NativeBridge {
     public static final int EDIT_GRIP_BEGIN = 11;
     public static final int EDIT_GRIP_CANCEL = 13;
     public static final int EDIT_GRIP_COMMIT = 12;
+    // Native ViewerSession::EditMode dispatch actions recovered from libucadmobile.so.
+    public static final int EDIT_MODE_MOVE = 7;
+    public static final int EDIT_MODE_TRIM = 14;
+    public static final int EDIT_MODE_EXTEND = 15;
+    public static final int EDIT_MODE_ROTATE = 20;
+    public static final int EDIT_MODE_MIRROR = 21;
     public static final int FEATURE_DRAW = 1;
     public static final int FEATURE_EDIT = 2;
     public static final int FEATURE_HATCH = 12;

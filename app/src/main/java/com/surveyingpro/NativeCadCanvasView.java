@@ -44,6 +44,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private boolean frameScheduled;
     private boolean singlePointerActive;
     private volatile boolean nativePickMode;
+    private volatile int activeNativeEditMode = -1;
     private volatile boolean nativeDrawToolActive;
     private volatile int activeNativeDrawTool = -1;
     private volatile boolean nativeMeasureToolActive;
@@ -339,6 +340,7 @@ public final class NativeCadCanvasView extends SurfaceView
             drawingLoaded = true;
             alignedDimensionPending = false;
             nativePickMode = false;
+            activeNativeEditMode = -1;
             nativeDrawToolActive = false;
             activeNativeDrawTool = -1;
             nativeMeasureToolActive = false;
@@ -385,6 +387,82 @@ public final class NativeCadCanvasView extends SurfaceView
         } finally {
             if (input != null && input.exists()) input.delete();
         }
+    }
+
+    /** Activate one of the native uCAD multi-step edit modes. */
+    public boolean activateNativeEditMode(int modeAction) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) {
+            report("ابتدا یک نقشه را در بوم uCAD باز کن.");
+            return false;
+        }
+        int mode;
+        switch (modeAction) {
+            case NativeBridge.EDIT_MODE_MOVE: mode = 2; break;
+            case NativeBridge.EDIT_MODE_TRIM: mode = 3; break;
+            case NativeBridge.EDIT_MODE_EXTEND: mode = 4; break;
+            case NativeBridge.EDIT_MODE_ROTATE: mode = 5; break;
+            case NativeBridge.EDIT_MODE_MIRROR: mode = 6; break;
+            default:
+                report("حالت ویرایش native معتبر نیست.");
+                return false;
+        }
+        try {
+            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
+            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            engine.nativeEdit(h, 5, 0f, 0f);
+            String prompt = engine.nativeEdit(h, modeAction, 0f, 0f);
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
+            ordinateMode = false;
+            alignedDimensionPending = false;
+            activeNativeEditMode = mode;
+            nativePickMode = true;
+            report(prompt == null || prompt.trim().isEmpty()
+                    ? "فرمان ویرایش native فعال شد؛ مراحل را روی بوم انجام بده و سپس Finish را بزن."
+                    : prompt);
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            activeNativeEditMode = -1;
+            nativePickMode = false;
+            report("فعال‌سازی فرمان ویرایش ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    public boolean isNativeEditToolActive() {
+        return nativePickMode && activeNativeEditMode > 0;
+    }
+
+    public String finishNativeEdit() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "نقشه‌ای برای ثبت ویرایش وجود ندارد.";
+        try {
+            String committed = engine.nativeEdit(h, 2, 0f, 0f);
+            String applied = engine.nativeApplyEdits(h);
+            engine.nativeEdit(h, 5, 0f, 0f);
+            nativePickMode = false;
+            activeNativeEditMode = -1;
+            scheduleFrame();
+            return applied != null && !applied.trim().isEmpty() ? applied
+                    : (committed == null || committed.trim().isEmpty()
+                        ? "ویرایش native ثبت شد." : committed);
+        } catch (Throwable error) {
+            return "ثبت ویرایش native ناموفق بود: " + error.getMessage();
+        }
+    }
+
+    public void cancelNativeEdit() {
+        long h = handle;
+        try { if (h != 0L && drawingLoaded && !released) engine.nativeEdit(h, 5, 0f, 0f); }
+        catch (Throwable error) { report("لغو ویرایش native ناموفق بود: " + error.getMessage()); }
+        nativePickMode = false;
+        activeNativeEditMode = -1;
+        scheduleFrame();
+        report("فرمان ویرایش لغو شد.");
     }
 
     /** Delete the currently selected native entity through the uCAD edit queue. */
@@ -460,6 +538,7 @@ public final class NativeCadCanvasView extends SurfaceView
             ordinateMode = false;
             engine.nativeEdit(h, 5, 0f, 0f);
             engine.nativeEdit(h, 10, 0f, 0f);
+            activeNativeEditMode = 0;
             nativePickMode = true;
             report("انتخاب و ویرایش عارضه فعال شد؛ روی خود عارضه بزن.");
             scheduleFrame();
@@ -488,6 +567,7 @@ public final class NativeCadCanvasView extends SurfaceView
             engine.nativeDraw(h, 5, 0f, 0f);
             engine.nativeDrawTool(h, tool);
             nativePickMode = false;
+            activeNativeEditMode = -1;
             nativeMeasureToolActive = false;
             activeNativeMeasureTool = -1;
             ordinateMode = false;
@@ -1007,27 +1087,36 @@ public final class NativeCadCanvasView extends SurfaceView
                     case MotionEvent.ACTION_UP:
                         engine.nativeEdit(h, 1, event.getX(), event.getY());
                         String selected = engine.nativeEdit(h, 0, event.getX(), event.getY());
-                        String properties = engine.nativeSelectionProperties(h);
-                        nativePickMode = false;
-                        if (properties != null && !properties.trim().isEmpty()) {
-                            report("NATIVE_SELECTION:" + properties);
+                        if (activeNativeEditMode == 0) {
+                            String properties = engine.nativeSelectionProperties(h);
+                            nativePickMode = false;
+                            activeNativeEditMode = -1;
+                            if (properties != null && !properties.trim().isEmpty()) {
+                                report("NATIVE_SELECTION:" + properties);
+                            } else {
+                                report(selected != null && !selected.trim().isEmpty()
+                                        ? selected : "عارضه‌ای در محل انتخاب‌شده پیدا نشد.");
+                            }
                         } else {
-                            report(selected != null && !selected.trim().isEmpty()
-                                    ? selected : "عارضه‌ای در محل انتخاب‌شده پیدا نشد.");
+                            report(selected == null || selected.trim().isEmpty()
+                                    ? "نقطهٔ ویرایش انتخاب شد؛ مرحلهٔ بعد را انجام بده یا Finish را بزن."
+                                    : selected);
                         }
                         scheduleFrame();
                         break;
                     case MotionEvent.ACTION_CANCEL:
                         engine.nativeEdit(h, 5, 0f, 0f);
                         nativePickMode = false;
-                        report("انتخاب عارضه لغو شد.");
+                        activeNativeEditMode = -1;
+                        report("فرمان ویرایش لغو شد.");
                         break;
                     default:
                         break;
                 }
             } catch (Throwable error) {
                 nativePickMode = false;
-                report("انتخاب عارضه در ویرایشگر native ناموفق بود: " + error.getMessage());
+                activeNativeEditMode = -1;
+                report("ورودی ویرایش native ناموفق بود: " + error.getMessage());
             }
             return true;
         }

@@ -204,12 +204,15 @@ class NativeCanvasActivity : Activity() {
             })
         }
         addCanvasTool("LINE", Color.rgb(25, 105, 145)) {
+            pauseLiveAutoLine()
             canvas.activateDrawTool(NativeBridge.DRAW_LINE)
         }
         addCanvasTool("POLYLINE", Color.rgb(25, 125, 135)) {
+            pauseLiveAutoLine()
             canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
         }
         addCanvasTool("AREA", Color.rgb(85, 105, 145)) {
+            pauseLiveAutoLine()
             canvas.activateMeasureTool(NativeBridge.MEASURE_AREA)
         }
         addCanvasTool("FINISH", Color.rgb(0, 125, 95)) {
@@ -267,6 +270,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showDimensionTools() {
+        pauseLiveAutoLine()
         val options = arrayOf("Aligned — اندازه‌گذاری طول", "Ordinate — مختصات نقطه", "اندازه‌گذاری مساحت")
         AlertDialog.Builder(this).setTitle("Dimension").setItems(options) { _, which ->
             when (which) {
@@ -278,6 +282,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showMeasureTools() {
+        pauseLiveAutoLine()
         val options = arrayOf("فاصله", "مساحت", "زاویه", "مختصات نقطه")
         AlertDialog.Builder(this).setTitle("Measure").setItems(options) { _, which ->
             when (which) {
@@ -290,6 +295,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showEditTools() {
+        pauseLiveAutoLine()
         val options = arrayOf("انتخاب عارضه و ویرایش مشخصات", "حذف عارضه انتخاب‌شده", "Undo", "Redo")
         AlertDialog.Builder(this).setTitle("Edit").setItems(options) { _, which ->
             when (which) {
@@ -360,6 +366,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showDrawTools() {
+        pauseLiveAutoLine()
         val options = arrayOf("LINE", "POLYLINE", "POINT", "CIRCLE", "RECTANGLE", "TEXT", "ARROW", "CLOUD", "PEN")
         val tools = intArrayOf(NativeBridge.DRAW_LINE, NativeBridge.DRAW_POLYLINE,
             NativeBridge.DRAW_POINT, NativeBridge.DRAW_CIRCLE, NativeBridge.DRAW_RECT,
@@ -370,6 +377,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showAnnotationTools() {
+        pauseLiveAutoLine()
         val options = arrayOf("متن (TEXT)", "فلش (ARROW)", "ابر اصلاحات (CLOUD)", "نقطه (POINT)")
         val tools = intArrayOf(NativeBridge.DRAW_TEXT, NativeBridge.DRAW_ARROW,
             NativeBridge.DRAW_CLOUD, NativeBridge.DRAW_POINT)
@@ -489,6 +497,12 @@ class NativeCanvasActivity : Activity() {
         registerReceiver(receiver, filter)
         usbBroadcastReceiver = receiver
         usbReceiverRegistered = true
+    }
+
+    private fun pauseLiveAutoLine() {
+        if (liveAutoLineEnabled) canvas.finishNativeDraw()
+        liveAutoLineEnabled = false
+        liveAutoLineSuppressed = true
     }
 
     private fun ensureLiveSurveyPolyline() {
