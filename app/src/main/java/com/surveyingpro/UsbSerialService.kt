@@ -175,7 +175,7 @@ class UsbSerialService : Service() {
         }
         return builder
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            .setContentTitle("Surveying Pro | اتصال توتال‌استیشن")
+            .setContentTitle("ابوریحان | اتصال توتال‌استیشن")
             .setContentText(message.take(110))
             .setStyle(Notification.BigTextStyle().bigText(message))
             .setContentIntent(openApp)

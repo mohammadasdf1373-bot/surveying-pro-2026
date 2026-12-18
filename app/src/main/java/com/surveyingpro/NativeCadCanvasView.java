@@ -574,7 +574,7 @@ public final class NativeCadCanvasView extends SurfaceView
         if (h == 0L || released) return 2.5;
         try {
             double value = engine.nativeDrawTextHeight(h);
-            return Double.isFinite(value) && value > 0.0 ? value : 2.5;
+            return !Double.isNaN(value) && !Double.isInfinite(value) && value > 0.0 ? value : 2.5;
         } catch (Throwable error) {
             return 2.5;
         }
@@ -594,7 +594,7 @@ public final class NativeCadCanvasView extends SurfaceView
             engine.nativeDraw(h, 5, 0f, 0f);
             engine.nativeDrawTool(h, NativeBridge.DRAW_TEXT);
             pendingNativeText = text.trim();
-            pendingNativeTextHeight = Double.isFinite(height) && height > 0.0 ? height : nativeDrawTextHeight();
+            pendingNativeTextHeight = !Double.isNaN(height) && !Double.isInfinite(height) && height > 0.0 ? height : nativeDrawTextHeight();
             nativePickMode = false;
             activeNativeEditMode = -1;
             nativeMeasureToolActive = false;
@@ -628,6 +628,7 @@ public final class NativeCadCanvasView extends SurfaceView
         }
         try {
             // End other active interaction modes before starting a fresh DrawSession.
+            if (nativePickMode) engine.nativeEdit(h, 5, 0f, 0f);
             if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
             if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
             // Clear stale hover/preview vertices; this does not delete committed geometry.
@@ -663,9 +664,11 @@ public final class NativeCadCanvasView extends SurfaceView
             return false;
         }
         try {
+            if (nativePickMode) engine.nativeEdit(h, 5, 0f, 0f);
             if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
             if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
             nativePickMode = false;
+            activeNativeEditMode = -1;
             nativeDrawToolActive = false;
             activeNativeDrawTool = -1;
             ordinateMode = false;
@@ -694,11 +697,13 @@ public final class NativeCadCanvasView extends SurfaceView
             return false;
         }
         try {
+            if (nativePickMode) engine.nativeEdit(h, 5, 0f, 0f);
             if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
             if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
             engine.nativeMeasureTool(h, NativeBridge.MEASURE_POINT);
             nativePickMode = false;
+            activeNativeEditMode = -1;
             nativeDrawToolActive = false;
             activeNativeDrawTool = -1;
             nativeMeasureToolActive = true;
@@ -725,11 +730,13 @@ public final class NativeCadCanvasView extends SurfaceView
             return false;
         }
         try {
+            if (nativePickMode) engine.nativeEdit(h, 5, 0f, 0f);
             if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
             if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
             engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
             engine.nativeMeasureTool(h, NativeBridge.MEASURE_DISTANCE);
             nativePickMode = false;
+            activeNativeEditMode = -1;
             nativeDrawToolActive = false;
             activeNativeDrawTool = -1;
             nativeMeasureToolActive = true;
