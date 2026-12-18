@@ -41,6 +41,19 @@ jobs:
           print(f"Verified {len(methods)} NativeBridge JNI exports")
           PY
 
+      - name: Inspect uCAD interactive JNI entry points (diagnostic only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y binutils-aarch64-linux-gnu
+          mkdir -p diagnostics
+          LIB="app/src/main/jniLibs/arm64-v8a/libucadmobile.so"
+          for symbol in Java_com_ucad_mobile_NativeBridge_nativeDraw Java_com_ucad_mobile_NativeBridge_nativeMeasure Java_com_ucad_mobile_NativeBridge_nativeTouch Java_com_ucad_mobile_NativeBridge_nativeEdit; do
+            echo "===== $symbol =====" >> diagnostics/input-api-disassembly.txt
+            aarch64-linux-gnu-objdump -d --disassemble="$symbol" "$LIB" >> diagnostics/input-api-disassembly.txt
+          done
+          readelf -Ws "$LIB" | grep -E 'NativeBridge_(nativeDraw|nativeMeasure|nativeTouch|nativeEdit)' >> diagnostics/input-api-symbols.txt
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -68,3 +81,10 @@ jobs:
           name: SurveyingPro-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 90
+
+      - name: Upload uCAD interaction diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: uCAD-interaction-diagnostics
+          path: diagnostics/
+          retention-days: 7
