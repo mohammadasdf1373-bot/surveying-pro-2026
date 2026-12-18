@@ -184,6 +184,22 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean isDrawingLoaded() { return drawingLoaded && handle != 0L && !released; }
 
+    /** World extents of the exact native viewport, used by Surveying Pro's legacy touch tools. */
+    public double[] getNativeVisibleWorldBounds() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try {
+            double[] bounds = engine.nativeVisibleWorld(h);
+            return bounds != null && bounds.length >= 4 ? bounds : null;
+        } catch (Throwable error) {
+            report("خواندن محدوده مختصات بوم uCAD ناموفق بود: " + error.getMessage());
+            return null;
+        }
+    }
+
+    public void refreshAfterSurveyToolImport() { scheduleFrame(); }
+
+
     public interface NativeSaveCallback {
         void onComplete(boolean success, String message);
     }
