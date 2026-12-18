@@ -246,8 +246,24 @@ class NativeSurveyToolOverlay(
                         // verifier compares the actual snapped CAD vertices, not raw finger XY.
                         val snapped = nativeDynamicWorldPoints()
                         if (snapped != null && snapped.size >= 2) {
-                            if (vertices.isNotEmpty()) vertices[vertices.lastIndex] = snapped[0]
-                            point = snapped[1]
+                            val rawPoint = point!!
+                            val previous = vertices.lastOrNull()
+                            if (previous != null) {
+                                val directCost = hypot(previous[0] - snapped[0][0], previous[1] - snapped[0][1]) +
+                                    hypot(rawPoint[0] - snapped[1][0], rawPoint[1] - snapped[1][1])
+                                val reverseCost = hypot(previous[0] - snapped[1][0], previous[1] - snapped[1][1]) +
+                                    hypot(rawPoint[0] - snapped[0][0], rawPoint[1] - snapped[0][1])
+                                if (directCost <= reverseCost) {
+                                    vertices[vertices.lastIndex] = snapped[0]
+                                    point = snapped[1]
+                                } else {
+                                    vertices[vertices.lastIndex] = snapped[1]
+                                    point = snapped[0]
+                                }
+                            } else {
+                                point = if (hypot(rawPoint[0] - snapped[0][0], rawPoint[1] - snapped[0][1]) <=
+                                    hypot(rawPoint[0] - snapped[1][0], rawPoint[1] - snapped[1][1])) snapped[0] else snapped[1]
+                            }
                         }
                         if (point == null) {
                             status("مختصات رأس از SnapCursor موتور uCAD قابل بازیابی نبود؛ رأس ثبت نشد.")
