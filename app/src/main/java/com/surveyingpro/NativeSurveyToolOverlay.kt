@@ -43,6 +43,8 @@ class NativeSurveyToolOverlay(
     private var baselineLineCount = -1
     private var nativeSessionActive = false
     private var pendingVerification = false
+    private var acceptedTapCount = 0
+    private var lastNativeResponse = ""
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -80,12 +82,14 @@ class NativeSurveyToolOverlay(
         tool = next
         vertices.clear()
         baselineLineCount = before
+        acceptedTapCount = 0
+        lastNativeResponse = "TOOL_SELECTED"
         nativeSessionActive = true
         pendingVerification = false
         cursorVisible = false
         liveWorld = null
         visibility = VISIBLE
-        status("${next.name} در DrawSession موتور uCAD فراخوانی شد؛ نقطه‌ها را انتخاب کن.")
+        status("DRAW_DIAG TOOL_SELECTED | tool=${next.name} | baselineLineFeatures=$before | overlay=${width}x$height | session=ACTIVE")
         invalidate()
     }
 
@@ -117,8 +121,11 @@ class NativeSurveyToolOverlay(
         val expected = if (closed && captured.size >= 3) {
             (captured + listOf(doubleArrayOf(captured.first()[0], captured.first()[1]))).toTypedArray()
         } else captured.toTypedArray()
-        if (!verifyNativeLine(baselineLineCount, expected)) {
-            status("FINISH به موتور ارسال شد، اما خط جدید با مختصات انتخاب‌شده در خروجی Drawing تأیید نشد. ${vertices.size} رأس حفظ شدند؛ دوباره FINISH را بزن تا تأیید تکرار شود.")
+        val afterCount = nativeLineFeatureCount()
+        val verified = verifyNativeLine(baselineLineCount, expected)
+        if (!verified) {
+            val expectedText = expected.joinToString("; ") { "${fmt(it[0])},${fmt(it[1])}" }
+            status("DRAW_DIAG VERIFY_FAILED | tool=$tool | taps=$acceptedTapCount | before=$baselineLineCount | after=$afterCount | expected=[$expectedText] | last=$lastNativeResponse | رأس‌ها حفظ شدند؛ FINISH را دوباره بزن.")
             return false
         }
 
@@ -133,7 +140,7 @@ class NativeSurveyToolOverlay(
         cursorVisible = false
         liveWorld = null
         visibility = GONE
-        status("${completedTool.name} در خروجی واقعی Drawing موتور تأیید شد؛ ${count} رأس، طول ${fmt(length)} متر.")
+        status("DRAW_DIAG ENTITY_CONFIRMED | tool=$completedTool | vertices=$count | lineFeatures=$baselineLineCount->$afterCount | length=${fmt(length)}m | taps=$acceptedTapCount")
         invalidate()
         return true
     }
@@ -236,6 +243,7 @@ class NativeSurveyToolOverlay(
                             return true
                         }
                         val hover = nativeDrawInput(NativeBridge.DRAW_INPUT_HOVER, x, y)
+                        lastNativeResponse = if (hover.isBlank()) "HOVER_OK" else hover
                         if (nativeFailed(hover)) {
                             status(hover)
                             return true
@@ -269,12 +277,14 @@ class NativeSurveyToolOverlay(
                             return true
                         }
                         val tap = nativeDrawInput(NativeBridge.DRAW_INPUT_TAP, x, y)
+                        lastNativeResponse = if (tap.isBlank()) "TAP_OK" else tap
                         if (nativeFailed(tap)) {
                             status("$tap | رأس به فهرست موقت اضافه نشد.")
                             return true
                         }
                         vertices.add(point)
-                        status("${tool.name}: رأس ${vertices.size} با مختصات واقعی SnapCursor به DrawSession ارسال شد؛ طول ${fmt(pathLength(vertices))} متر.")
+                        acceptedTapCount++
+                        status("DRAW_DIAG TAP_ACCEPTED | tool=$tool | tap=$acceptedTapCount | screen=${fmt(x.toDouble())},${fmt(y.toDouble())} | world=${fmt(point!![0])},${fmt(point!![1])} | vertices=${vertices.size} | length=${fmt(pathLength(vertices))}m | native=${if (tap.isBlank()) "OK" else tap}")
                         if (tool == Tool.LINE && vertices.size == 2) finish(false)
                     }
                     Tool.COORDINATE -> if (point != null) status("مختصات: E ${fmt(point[0])} m | N ${fmt(point[1])} m")
