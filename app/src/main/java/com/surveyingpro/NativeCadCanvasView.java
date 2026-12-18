@@ -664,6 +664,163 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /**
+     * Starts the native uCAD DrawSession for Surveying Pro's transparent touch overlay.
+     * The overlay owns pointer routing; the CAD engine remains the sole geometry creator.
+     */
+    public boolean beginSurveyNativeDraw(int tool) {
+        if (tool != NativeBridge.DRAW_LINE && tool != NativeBridge.DRAW_POLYLINE) return false;
+        if (!activateDrawTool(tool)) return false;
+        // nativeDrawTool is void in the pinned JNI ABI. This confirms dispatch and
+        // Java-side session state only; entity creation is verified after FINISH.
+        return activeDrawTool == tool && drawingLoaded && !released;
+    }
+
+    /** Send a native DrawSession input using coordinates local to the shared map viewport. */
+    public String surveyNativeDrawInput(int action, float x, float y) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeDrawTool < 0
+                || !Float.isFinite(x) || !Float.isFinite(y)) {
+            return "NATIVE_INPUT_ERROR: بوم یا جلسهٔ ترسیم آماده نیست.";
+        }
+        try {
+            String result = engine.nativeDraw(h, action, x, y);
+            scheduleFrame();
+            return result == null ? "" : result;
+        } catch (Throwable error) {
+            report("ورودی ترسیم به DrawSession نرسید: " + error.getMessage());
+            return "NATIVE_INPUT_ERROR: " + error.getMessage();
+        }
+    }
+
+    /** Finish the active native LINE/POLYLINE session. A successful JNI call is not entity proof. */
+    public String finishSurveyNativeDraw() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || activeDrawTool < 0) {
+            return "NATIVE_FINISH_ERROR: جلسهٔ ترسیم native فعال نیست.";
+        }
+        try {
+            String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_FINISH_OPEN, 0f, 0f);
+            activeDrawTool = -1;
+            scheduleFrame();
+            return "FINISH_SENT:" + (result == null ? "" : result);
+        } catch (Throwable error) {
+            return "NATIVE_FINISH_ERROR: " + error.getMessage();
+        }
+    }
+
+    public boolean undoSurveyNativeDrawPoint() {
+        String result = surveyNativeDrawInput(NativeBridge.DRAW_INPUT_UNDO_POINT, 0f, 0f);
+        return !result.startsWith("NATIVE_INPUT_ERROR:");
+    }
+
+    public void clearSurveyNativeDrawSession() {
+        long h = handle;
+        if (h != 0L && drawingLoaded && !released && activeDrawTool >= 0) {
+            try { engine.nativeDraw(h, NativeBridge.DRAW_INPUT_CLEAR, 0f, 0f); }
+            catch (Throwable error) { report("لغو DrawSession ناموفق بود: " + error.getMessage()); }
+        }
+        activeDrawTool = -1;
+        scheduleFrame();
+    }
+
+    /** Count exported native CAD line features before/after a DrawSession. */
+    public int nativeLineFeatureCountForVerification() {
+        org.json.JSONObject root = readNativeDrawingGeoJson();
+        if (root == null) return -1;
+        org.json.JSONArray features = root.optJSONArray("features");
+        if (features == null) return -1;
+        int count = 0;
+        for (int i = 0; i < features.length(); i++) {
+            org.json.JSONObject feature = features.optJSONObject(i);
+            org.json.JSONObject geometry = feature == null ? null : feature.optJSONObject("geometry");
+            if (geometry == null) continue;
+            String type = geometry.optString("type", "");
+            if ("LineString".equalsIgnoreCase(type) || "MultiLineString".equalsIgnoreCase(type)) count++;
+        }
+        return count;
+    }
+
+    /** Verify both a new exported line feature and the exact captured world-coordinate sequence. */
+    public boolean verifySurveyNativeLine(int beforeCount, double[][] expected) {
+        if (beforeCount < 0 || expected == null || expected.length < 2) return false;
+        org.json.JSONObject root = readNativeDrawingGeoJson();
+        if (root == null) return false;
+        org.json.JSONArray features = root.optJSONArray("features");
+        if (features == null) return false;
+        int afterCount = 0;
+        boolean exactMatch = false;
+        for (int i = 0; i < features.length(); i++) {
+            org.json.JSONObject feature = features.optJSONObject(i);
+            org.json.JSONObject geometry = feature == null ? null : feature.optJSONObject("geometry");
+            if (geometry == null) continue;
+            String type = geometry.optString("type", "");
+            if ("LineString".equalsIgnoreCase(type) || "MultiLineString".equalsIgnoreCase(type)) {
+                afterCount++;
+                org.json.JSONArray coordinates = geometry.optJSONArray("coordinates");
+                if (coordinates != null && nativeCoordinatesMatch(coordinates, expected)) exactMatch = true;
+                if ("MultiLineString".equalsIgnoreCase(type) && coordinates != null) {
+                    for (int part = 0; part < coordinates.length(); part++) {
+                        org.json.JSONArray segment = coordinates.optJSONArray(part);
+                        if (segment != null && nativeCoordinatesMatch(segment, expected)) exactMatch = true;
+                    }
+                }
+            }
+        }
+        return afterCount > beforeCount && exactMatch;
+    }
+
+    private boolean nativeCoordinatesMatch(org.json.JSONArray coordinates, double[][] expected) {
+        if (coordinates == null || coordinates.length() != expected.length) return false;
+        double scale = 1.0;
+        for (double[] point : expected) {
+            if (point == null || point.length < 2 || !Double.isFinite(point[0]) || !Double.isFinite(point[1])) return false;
+            scale = Math.max(scale, Math.max(Math.abs(point[0]), Math.abs(point[1])));
+        }
+        double tolerance = Math.max(1e-5, scale * 1e-10);
+        boolean forward = true, reverse = true;
+        for (int i = 0; i < expected.length; i++) {
+            org.json.JSONArray a = coordinates.optJSONArray(i);
+            org.json.JSONArray b = coordinates.optJSONArray(expected.length - 1 - i);
+            if (a == null || a.length() < 2 || b == null || b.length() < 2) return false;
+            double ax = a.optDouble(0, Double.NaN), ay = a.optDouble(1, Double.NaN);
+            double bx = b.optDouble(0, Double.NaN), by = b.optDouble(1, Double.NaN);
+            if (!Double.isFinite(ax) || !Double.isFinite(ay) || !Double.isFinite(bx) || !Double.isFinite(by)) return false;
+            if (Math.hypot(ax - expected[i][0], ay - expected[i][1]) > tolerance) forward = false;
+            if (Math.hypot(bx - expected[i][0], by - expected[i][1]) > tolerance) reverse = false;
+        }
+        return forward || reverse;
+    }
+
+    private org.json.JSONObject readNativeDrawingGeoJson() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        java.io.File file = null;
+        try {
+            file = java.io.File.createTempFile("survey-native-drawing-", ".geojson", getContext().getCacheDir());
+            engine.nativeExportGis(h, file.getAbsolutePath(), 0);
+            if (!file.isFile() || file.length() <= 0L) return null;
+            if (file.length() > 64L * 1024L * 1024L) {
+                report("خروجی Drawing برای تأیید بیش از حد بزرگ است.");
+                return null;
+            }
+            StringBuilder json = new StringBuilder((int) file.length());
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(file),
+                            java.nio.charset.StandardCharsets.UTF_8))) {
+                char[] buffer = new char[16384];
+                int n;
+                while ((n = reader.read(buffer)) != -1) json.append(buffer, 0, n);
+            }
+            return new org.json.JSONObject(json.toString());
+        } catch (Throwable error) {
+            report("خروجی واقعی موجودیت‌های uCAD برای تأیید خوانده نشد: " + error.getMessage());
+            return null;
+        } finally {
+            if (file != null && file.exists()) file.delete();
+        }
+    }
+
     public boolean activateMeasureTool(int tool) {
         deactivateNativeTools();
         nativePickMode = false;
