@@ -65,6 +65,8 @@ class NativeCanvasActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var liveImportScheduled = false
     private var livePointCount = 0
+    private var liveAutoLineEnabled = false
+    private var liveAutoLineSuppressed = false
 
     // Each tab owns one independent native uCAD handle/document. Switching tabs
     // only swaps the attached SurfaceView; it never serializes or reopens a DWG.
@@ -193,11 +195,19 @@ class NativeCanvasActivity : Activity() {
         }
         addCanvasTool("FINISH", Color.rgb(0, 125, 95)) {
             if (canvas.isNativeMeasureToolActive()) canvas.finishNativeMeasurement()
-            else canvas.finishNativeDraw()
+            else {
+                liveAutoLineEnabled = false
+                liveAutoLineSuppressed = true
+                canvas.finishNativeDraw()
+            }
         }
         addCanvasTool("CANCEL", Color.rgb(145, 65, 65)) {
             if (canvas.isNativeMeasureToolActive()) canvas.clearNativeMeasurements()
-            else canvas.cancelNativeDraw()
+            else {
+                liveAutoLineEnabled = false
+                liveAutoLineSuppressed = true
+                canvas.cancelNativeDraw()
+            }
         }
         mapFrame = FrameLayout(this).apply {
             background = rounded(Color.rgb(7, 12, 20), Color.rgb(28, 48, 66))
@@ -374,6 +384,9 @@ class NativeCanvasActivity : Activity() {
                     }.show()
             }.setNegativeButton("قطع ارتباط") { _, _ ->
                 stopService(Intent(this, UsbSerialService::class.java))
+                if (liveAutoLineEnabled) canvas.finishNativeDraw()
+                liveAutoLineEnabled = false
+                liveAutoLineSuppressed = false
                 updateConnectionLamp(false)
                 status.text = "درخواست قطع ارتباط توتال‌استیشن ارسال شد."
             }.show()
@@ -382,6 +395,7 @@ class NativeCanvasActivity : Activity() {
     private fun requestUsbConnection(device: android.hardware.usb.UsbDevice, baudRate: Int) {
         pendingUsbDevice = device
         pendingUsbBaud = baudRate
+        liveAutoLineSuppressed = false
         if (usbManager.hasPermission(device)) {
             startUsbSerialService(device, baudRate)
             return
@@ -432,11 +446,18 @@ class NativeCanvasActivity : Activity() {
                         val connected = message.contains("اتصال پایدار برقرار است") ||
                             message.contains("دادهٔ سریال دریافت شد") || message.contains("USB متصل است")
                         updateConnectionLamp(connected)
+                        if (connected) ensureLiveSurveyPolyline()
+                        else {
+                            if (liveAutoLineEnabled) canvas.finishNativeDraw()
+                            liveAutoLineEnabled = false
+                            liveAutoLineSuppressed = false
+                        }
                     }
                     UsbSerialService.ACTION_DATA -> {
                         val chunk = intent.getStringExtra(UsbSerialService.EXTRA_DATA).orEmpty()
                         if (chunk.isNotEmpty()) {
                             updateConnectionLamp(true)
+                            ensureLiveSurveyPolyline()
                             consumeLiveGsi(chunk)
                         }
                     }
@@ -446,6 +467,14 @@ class NativeCanvasActivity : Activity() {
         registerReceiver(receiver, filter)
         usbBroadcastReceiver = receiver
         usbReceiverRegistered = true
+    }
+
+    private fun ensureLiveSurveyPolyline() {
+        if (liveAutoLineEnabled || liveAutoLineSuppressed) return
+        if (!canvas.isDrawingLoaded()) createDrawingTab()
+        if (canvas.isDrawingLoaded()) {
+            liveAutoLineEnabled = canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+        }
     }
 
     private fun updateConnectionLamp(connected: Boolean) {
@@ -558,6 +587,21 @@ class NativeCanvasActivity : Activity() {
             features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
         }
         val collection = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+        if (liveAutoLineEnabled) {
+            if (!canvas.isNativePolylineToolActive()) {
+                liveAutoLineEnabled = canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+            }
+            if (liveAutoLineEnabled) {
+                batch.forEach { point ->
+                    val lineResult = canvas.appendNativeSurveyVertex(point.easting, point.northing)
+                    if (lineResult.contains("ناموفق") || lineResult.contains("فعال نیست")) {
+                        status.text = lineResult
+                        liveAutoLineEnabled = false
+                        liveAutoLineSuppressed = true
+                    }
+                }
+            }
+        }
         val result = canvas.importSurveyGeoJson(collection, "GSI Points")
         livePointCount += batch.size
         status.text = if (result.isBlank()) "${batch.size} نقطه زنده وارد نقشه شد | مجموع برداشت زنده: $livePointCount" else result
@@ -574,6 +618,15 @@ class NativeCanvasActivity : Activity() {
                 val source = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: throw IllegalStateException("فایل قابل خواندن نیست.")
                 val points = GsiDataParser.parseFile(source)
+                val features = JSONArray()
+                points.forEach { point ->
+                    val properties = JSONObject().put("id", point.id).put("description", point.description)
+                        .put("elevation", point.elevation)
+                    val geometry = JSONObject().put("type", "Point")
+                        .put("coordinates", JSONArray().put(point.easting).put(point.northing).put(point.elevation))
+                    features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
+                }
+                val geoJson = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
                 runOnUiThread {
                     if (points.isEmpty()) {
                         status.text = "هیچ رکورد معتبر GSI با شناسه و مختصات 81/82/83 پیدا نشد."
@@ -584,15 +637,6 @@ class NativeCanvasActivity : Activity() {
                         status.text = "ساخت Drawing برای ورود GSI ناموفق بود."
                         return@runOnUiThread
                     }
-                    val features = JSONArray()
-                    points.forEach { point ->
-                        val properties = JSONObject().put("id", point.id).put("description", point.description)
-                            .put("elevation", point.elevation)
-                        val geometry = JSONObject().put("type", "Point")
-                            .put("coordinates", JSONArray().put(point.easting).put(point.northing).put(point.elevation))
-                        features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
-                    }
-                    val geoJson = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
                     val result = canvas.importSurveyGeoJson(geoJson, "GSI Points")
                     status.text = if (result.isBlank()) "${points.size} نقطه از $displayName وارد شد." else result
                 }
@@ -709,25 +753,42 @@ class NativeCanvasActivity : Activity() {
             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = if (dwg) "application/acad" else "application/dxf"
-                putExtra(Intent.EXTRA_TITLE, (drawings.firstOrNull { it.id == activeTabId }?.name ?: "drawing") + "." + ext)
+                val currentName = drawings.firstOrNull { it.id == activeTabId }?.name ?: "drawing"
+            val baseName = currentName.substringBeforeLast('.', currentName).ifBlank { "drawing" }
+            putExtra(Intent.EXTRA_TITLE, baseName + "." + ext)
             }
             startActivityForResult(intent, if (dwg) REQUEST_EXPORT_DWG else REQUEST_EXPORT_DXF)
         }.show()
     }
 
     private fun closeDrawingTab(tab: DrawingTab) {
-        if (drawings.size <= 1) { status.text = "حداقل یک Drawing باید باز بماند."; return }
         val index = drawings.indexOf(tab)
+        if (index < 0) return
         val active = tab.id == activeTabId
-        drawings.remove(tab)
-        tab.canvas.releaseEngine()
+        drawings.removeAt(index)
         if (active) {
-            val next = drawings.getOrNull((index - 1).coerceAtLeast(0)) ?: drawings.first()
-            showCanvas(next.canvas)
-            activeTabId = next.id
+            if (drawings.isNotEmpty()) {
+                val next = drawings.getOrNull((index - 1).coerceAtLeast(0)) ?: drawings.first()
+                showCanvas(next.canvas)
+                activeTabId = next.id
+            } else {
+                val replacement = createCanvas()
+                showCanvas(replacement)
+                if (replacement.createNativeDrawing("New Drawing")) {
+                    val newTab = DrawingTab(UUID.randomUUID().toString(), "New Drawing", replacement)
+                    drawings.add(newTab)
+                    activeTabId = newTab.id
+                } else {
+                    replacement.releaseEngine()
+                    activeTabId = null
+                }
+            }
         }
+        // Detach the old surface before destroying its native handle.
+        tab.canvas.releaseEngine()
         refreshTabs()
-        status.text = "Drawing بسته شد."
+        status.text = if (drawings.isEmpty()) "بستن Drawing انجام شد؛ ساخت نقشهٔ جایگزین ناموفق بود."
+            else "Drawing بسته شد."
     }
 
     private fun showLayerProperties() {
