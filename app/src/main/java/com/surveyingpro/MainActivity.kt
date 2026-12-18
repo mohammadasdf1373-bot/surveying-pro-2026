@@ -285,8 +285,7 @@ class MainActivity : Activity() {
         }
         quickDrawButton("LINE", Color.rgb(0, 125, 165)) {
             if (nativeCadCanvas.visibility == View.VISIBLE) {
-                nativeSurveyToolOverlay.cancel()
-                if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE)) {
+                if (!activateNativeDrawTool(NativeBridge.DRAW_LINE)) {
                     status.text = "فرمان LINE در موتور native uCAD فعال نشد."
                 }
             } else {
@@ -300,8 +299,7 @@ class MainActivity : Activity() {
         }
         quickDrawButton("POLYLINE", Color.rgb(0, 135, 105)) {
             if (nativeCadCanvas.visibility == View.VISIBLE) {
-                nativeSurveyToolOverlay.cancel()
-                if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)) {
+                if (!activateNativeDrawTool(NativeBridge.DRAW_POLYLINE)) {
                     status.text = "فرمان POLYLINE در موتور native uCAD فعال نشد."
                 }
             } else {
@@ -428,7 +426,7 @@ class MainActivity : Activity() {
         category("خطوط", Color.rgb(44, 105, 151), listOf(
             "ترسیم خودکار" to {
                 if (isNativeCanvasActive()) {
-                    nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+                    activateNativeDrawTool(NativeBridge.DRAW_POLYLINE)
                 } else {
                     drawMode = DrawMode.POINTS
                     plot.mode = PlotView.Mode.POINTS
@@ -438,8 +436,7 @@ class MainActivity : Activity() {
             },
             "ترسیم پلی‌لاین" to {
                 if (nativeCadCanvas.visibility == View.VISIBLE) {
-                    nativeSurveyToolOverlay.cancel()
-                    if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)) {
+                    if (!activateNativeDrawTool(NativeBridge.DRAW_POLYLINE)) {
                         status.text = "فرمان POLYLINE در موتور native uCAD فعال نشد."
                     }
                 } else {
@@ -457,8 +454,7 @@ class MainActivity : Activity() {
             },
             "ترسیم خط" to {
                 if (nativeCadCanvas.visibility == View.VISIBLE) {
-                    nativeSurveyToolOverlay.cancel()
-                    if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE)) {
+                    if (!activateNativeDrawTool(NativeBridge.DRAW_LINE)) {
                         status.text = "فرمان LINE در موتور native uCAD فعال نشد."
                     }
                 } else {
@@ -606,16 +602,16 @@ class MainActivity : Activity() {
         ))
 
         category("uCAD ترسیم", Color.rgb(28, 119, 145), listOf(
-            "خط" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "پلی‌لاین" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "دایره" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_CIRCLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "مستطیل" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_RECT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "نقطه CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "متن CAD" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_TEXT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "فلش" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_ARROW) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "ابر بازبینی" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_CLOUD) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "هاشور" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_HATCH) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
-            "قلم آزاد" to { if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_PEN) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
+            "خط" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_LINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "پلی‌لاین" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_POLYLINE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "دایره" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_CIRCLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "مستطیل" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_RECT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "نقطه CAD" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "متن CAD" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_TEXT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "فلش" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_ARROW) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "ابر بازبینی" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_CLOUD) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "هاشور" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_HATCH) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "قلم آزاد" to { if (isNativeCanvasActive()) activateNativeDrawTool(NativeBridge.DRAW_PEN) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD اندازه", Color.rgb(70, 103, 150), listOf(
             "فاصله" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
@@ -1039,12 +1035,12 @@ class MainActivity : Activity() {
             rightTools.addView(tile, LinearLayout.LayoutParams(dp(78), dp(51)))
         }
         sideTool("Line", "／") {
-            if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_LINE)) {
+            if (!activateNativeDrawTool(NativeBridge.DRAW_LINE)) {
                 status.text = "فرمان Line در بوم uCAD فعال نشد."
             }
         }
         sideTool("Polyline", "⌁") {
-            if (!nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)) {
+            if (!activateNativeDrawTool(NativeBridge.DRAW_POLYLINE)) {
                 status.text = "فرمان Polyline در بوم uCAD فعال نشد."
             }
         }
@@ -1558,6 +1554,16 @@ class MainActivity : Activity() {
         startActivityForResult(intent, PICK_GSI)
     }
 
+    /** Route every CAD draw command through the same native uCAD DrawSession. */
+    private fun activateNativeDrawTool(tool: Int): Boolean {
+        if (!::nativeCadCanvas.isInitialized) {
+            status.text = "بوم native uCAD هنوز آماده نشده است."
+            return false
+        }
+        if (::nativeSurveyToolOverlay.isInitialized) nativeSurveyToolOverlay.cancel()
+        return nativeCadCanvas.activateDrawTool(tool)
+    }
+
     private fun isNativeCanvasActive(): Boolean =
         ::nativeCadCanvas.isInitialized && nativeCadCanvas.visibility == View.VISIBLE && nativeCadCanvas.isDrawingLoaded()
 
@@ -1899,6 +1905,7 @@ class MainActivity : Activity() {
 
     private fun activateNativeDrawingTab(id: String) {
         val target = nativeCanvasesById[id] ?: return
+        if (::nativeSurveyToolOverlay.isInitialized) nativeSurveyToolOverlay.cancel()
         if (id == activeNativeDrawingId) return
         if (::nativeCadCanvas.isInitialized) nativeCadCanvas.visibility = View.GONE
         activeNativeDrawingId = id
@@ -1911,6 +1918,7 @@ class MainActivity : Activity() {
     }
 
     private fun createNativeDrawingTab(name: String) {
+        if (::nativeSurveyToolOverlay.isInitialized) nativeSurveyToolOverlay.cancel()
         val previousId = activeNativeDrawingId
         val previousCanvas = if (::nativeCadCanvas.isInitialized) nativeCadCanvas else null
         val id = java.util.UUID.randomUUID().toString()
