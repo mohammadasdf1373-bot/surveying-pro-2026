@@ -903,6 +903,11 @@ public final class NativeCadCanvasView extends SurfaceView
                     singlePointerActive = true;
                     multiTouchDuringGesture = false;
                     dispatchToolHoverOrPan(event, 0, PHASE_BEGAN);
+                    if (activeDrawTool >= 0 || activeMeasureTool >= 0) {
+                        report("TRACE DOWN | draw=" + activeDrawTool + " measure=" + activeMeasureTool
+                                + " | surface=" + surfaceReady + " | drawing=" + drawingLoaded
+                                + " | x=" + event.getX(0) + " y=" + event.getY(0));
+                    }
                     break;
 
                 case MotionEvent.ACTION_MOVE:
@@ -1026,7 +1031,8 @@ public final class NativeCadCanvasView extends SurfaceView
             } else if (activeDrawTool == NativeBridge.DRAW_TEXT) {
                 engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, x, y);
                 String result = engine.nativeDraw(h, NativeBridge.DRAW_INPUT_TAP, x, y);
-                if (result != null && !result.trim().isEmpty()) report(result);
+                report("TRACE DRAW_TAP | tool=" + activeDrawTool + " | x=" + x + " y=" + y
+                        + " | native=" + (result == null ? "<null>" : result.trim().isEmpty() ? "<empty>" : result));
                 requestNativeTextEntry();
             } else {
                 engine.nativeDraw(h, NativeBridge.DRAW_INPUT_HOVER, x, y);
@@ -1037,7 +1043,8 @@ public final class NativeCadCanvasView extends SurfaceView
             engine.nativeMeasure(h, NativeBridge.MEASURE_HOVER, x, y);
             String result = engine.nativeMeasure(h, NativeBridge.MEASURE_TAP, x, y);
             engine.nativeMeasure(h, NativeBridge.MEASURE_END_HOVER, x, y);
-            if (result != null && !result.trim().isEmpty()) report(result);
+            report("TRACE MEASURE_TAP | tool=" + activeMeasureTool + " | x=" + x + " y=" + y
+                    + " | native=" + (result == null ? "<null>" : result.trim().isEmpty() ? "<empty>" : result));
         } else {
             sendTouch(PHASE_ENDED, event, pointerIndex);
         }
