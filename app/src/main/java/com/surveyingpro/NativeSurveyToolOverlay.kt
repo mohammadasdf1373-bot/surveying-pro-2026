@@ -134,8 +134,10 @@ class NativeSurveyToolOverlay(
         return doubleArrayOf(minX + px * (maxX - minX), maxY - py * (maxY - minY), 0.0)
     }
 
-    private fun cursorWorld(x: Float, y: Float): DoubleArray? =
-        worldAt(x, (y - 58f * density).coerceIn(8f * density, height - 8f * density))
+    private fun cursorWorld(x: Float, y: Float): DoubleArray? {
+        val offset = if (tool == Tool.COORDINATE) 48f else 58f
+        return worldAt(x, (y - offset * density).coerceIn(8f * density, height - 8f * density))
+    }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
