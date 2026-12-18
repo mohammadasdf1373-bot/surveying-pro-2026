@@ -167,6 +167,7 @@ class MainActivity : Activity() {
     private lateinit var coordinatePanel: FrameLayout
     private lateinit var plot: PlotView
     private lateinit var nativeCadCanvas: NativeCadCanvasView
+    private lateinit var nativeSurveyToolOverlay: NativeSurveyToolOverlay
     private lateinit var mapContainer: FrameLayout
     private lateinit var mapTabs: LinearLayout
     private val nativeCanvasesById = linkedMapOf<String, NativeCadCanvasView>()
@@ -319,7 +320,8 @@ class MainActivity : Activity() {
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
                 if (isNativeCanvasActive()) {
-                    nativeCadCanvas.activateOrdinateTool()
+                    nativeCadCanvas.deactivateSurveyNativeInput()
+                    nativeSurveyToolOverlay.activateCoordinate()
                 } else {
                     coordinatePanel.visibility = View.VISIBLE
                     plot.mode = PlotView.Mode.CURSOR
@@ -364,8 +366,10 @@ class MainActivity : Activity() {
                 }
             },
             "ترسیم پلی‌لاین" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
-                else {
+                if (isNativeCanvasActive()) {
+                    nativeCadCanvas.deactivateSurveyNativeInput()
+                    nativeSurveyToolOverlay.activatePolyline()
+                } else {
                     autoLineEnabled = false
                     drawMode = DrawMode.POINTS
                     plot.mode = PlotView.Mode.POLYLINE
@@ -378,23 +382,37 @@ class MainActivity : Activity() {
                 autoLineEnabled = false
                 status.text = "ترسیم خودکار متوقف شد؛ خط ناتمام و تمام رأس‌های آن حفظ شدند."
             },
+            "ترسیم خط" to {
+                if (isNativeCanvasActive()) {
+                    nativeCadCanvas.deactivateSurveyNativeInput()
+                    nativeSurveyToolOverlay.activateLine()
+                } else {
+                    autoLineEnabled = false
+                    drawMode = DrawMode.POINTS
+                    plot.mode = PlotView.Mode.POLYLINE
+                    status.text = "LINE فعال شد؛ نقطه شروع و سپس نقطه پایان را انتخاب کن."
+                }
+            },
             "پایان خط" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(false)
+                if (isNativeCanvasActive()) nativeSurveyToolOverlay.finish(false)
                 else finishLine()
             },
             "بستن محدوده" to {
-                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeDraw(true)
+                if (isNativeCanvasActive()) nativeSurveyToolOverlay.finish(true)
                 else closeLine()
             },
             "Undo" to {
                 if (isNativeCanvasActive()) {
-                    if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
+                    if (!nativeSurveyToolOverlay.undo()) {
+                        if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
+                    }
                 } else undo()
             },
             "پاک‌کردن خطوط" to {
                 if (isNativeCanvasActive()) {
+                    nativeSurveyToolOverlay.cancel()
                     if (!nativeCadCanvas.clearNativeDrawSession()) {
-                        status.text = "برای پاک‌کردن، ابتدا فرمان ترسیم جاری را فعال کن؛ عوارض ذخیره‌شده حذف نشدند."
+                        status.text = "فرمان ترسیم جاری لغو شد؛ عوارض ذخیره‌شده حذف نشدند."
                     }
                 } else {
                     lines.clear()
@@ -612,6 +630,13 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         mapContainer.addView(nativeCadCanvas, FrameLayout.LayoutParams(-1, -1))
+        nativeSurveyToolOverlay = NativeSurveyToolOverlay(
+            this,
+            { nativeCadCanvas.getNativeVisibleWorldBounds() },
+            { geoJson, layer -> nativeCadCanvas.importSurveyGeoJson(geoJson, layer) },
+            { message -> status.text = message }
+        )
+        mapContainer.addView(nativeSurveyToolOverlay, FrameLayout.LayoutParams(-1, -1))
         printSelectionOverlay = PrintSelectionOverlay(this) { selected ->
             pendingPrintRect = selected
             printSelectionOverlay.visibility = View.GONE
