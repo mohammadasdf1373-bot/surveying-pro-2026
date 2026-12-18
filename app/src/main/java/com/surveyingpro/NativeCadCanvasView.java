@@ -49,6 +49,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile boolean nativePickMode;
     private volatile boolean nativeDeleteMode;
     private volatile int activeDrawTool = -1;
+    private volatile int surveyDrawInputSequence;
     private volatile int activeMeasureTool = -1;
     private boolean multiTouchDuringGesture;
     // Aligned is a persistent dimension workflow built on the native distance measurement.
@@ -694,21 +695,34 @@ public final class NativeCadCanvasView extends SurfaceView
      */
     public boolean beginSurveyNativeDraw(int tool) {
         if (tool != NativeBridge.DRAW_LINE && tool != NativeBridge.DRAW_POLYLINE) return false;
+        if (!surfaceReady) {
+            report("DRAW_DIAG SESSION_BLOCKED | reason=SURFACE_NOT_READY | loaded=" + drawingLoaded);
+            return false;
+        }
         if (!activateDrawTool(tool)) return false;
+        surveyDrawInputSequence = 0;
         // nativeDrawTool is void in the pinned JNI ABI. This confirms dispatch and
         // Java-side session state only; entity creation is verified after FINISH.
-        return activeDrawTool == tool && drawingLoaded && !released;
+        boolean active = activeDrawTool == tool && drawingLoaded && surfaceReady && !released;
+        report("DRAW_DIAG SESSION_ACTIVE | tool=" + tool + " | surface=" + surfaceReady
+                + " | loaded=" + drawingLoaded + " | active=" + active);
+        return active;
     }
 
     /** Send a native DrawSession input using coordinates local to the shared map viewport. */
     public String surveyNativeDrawInput(int action, float x, float y) {
         long h = handle;
-        if (h == 0L || !drawingLoaded || released || activeDrawTool < 0
+        if (h == 0L || !drawingLoaded || !surfaceReady || released || activeDrawTool < 0
                 || !Float.isFinite(x) || !Float.isFinite(y)) {
             return "NATIVE_INPUT_ERROR: بوم یا جلسهٔ ترسیم آماده نیست.";
         }
         try {
             String result = engine.nativeDraw(h, action, x, y);
+            int sequence = ++surveyDrawInputSequence;
+            if (action == NativeBridge.DRAW_INPUT_TAP) {
+                report("DRAW_DIAG NATIVE_TAP_DISPATCHED | seq=" + sequence + " | screen=" + x + "," + y
+                        + " | response=" + (result == null || result.isEmpty() ? "<empty>" : result));
+            }
             scheduleFrame();
             return result == null ? "" : result;
         } catch (Throwable error) {
@@ -720,15 +734,18 @@ public final class NativeCadCanvasView extends SurfaceView
     /** Finish the active native LINE/POLYLINE session. A successful JNI call is not entity proof. */
     public String finishSurveyNativeDraw(boolean closed) {
         long h = handle;
-        if (h == 0L || !drawingLoaded || released || activeDrawTool < 0) {
-            return "NATIVE_FINISH_ERROR: جلسهٔ ترسیم native فعال نیست.";
+        if (h == 0L || !drawingLoaded || !surfaceReady || released || activeDrawTool < 0) {
+            return "NATIVE_FINISH_ERROR: جلسهٔ ترسیم native فعال نیست یا Surface آماده نیست.";
         }
         try {
+            int finishedTool = activeDrawTool;
             String result = engine.nativeDraw(h, closed ? NativeBridge.DRAW_INPUT_FINISH_CLOSED
                     : NativeBridge.DRAW_INPUT_FINISH_OPEN, 0f, 0f);
             activeDrawTool = -1;
             scheduleFrame();
             String response = result == null ? "" : result.trim();
+            report("DRAW_DIAG NATIVE_FINISH_DISPATCHED | tool=" + finishedTool + " | response="
+                    + (response.isEmpty() ? "<empty>" : response));
             String lower = response.toLowerCase(java.util.Locale.ROOT);
             if (lower.contains("error") || lower.contains("failed")
                     || response.contains("خطا") || response.contains("ناموفق")) {
@@ -774,33 +791,78 @@ public final class NativeCadCanvasView extends SurfaceView
         return count;
     }
 
-    /** Verify both a new exported line feature and the exact captured world-coordinate sequence. */
-    public boolean verifySurveyNativeLine(int beforeCount, double[][] expected) {
-        if (beforeCount < 0 || expected == null || expected.length < 2) return false;
+    /** Snapshot the existing native line geometries; signatures are counted as a multiset
+     * so a newly-created duplicate of an existing line is still distinguishable. */
+    public String[] nativeLineFeatureSnapshotForVerification() {
         org.json.JSONObject root = readNativeDrawingGeoJson();
-        if (root == null) return false;
+        if (root == null) return null;
         org.json.JSONArray features = root.optJSONArray("features");
-        if (features == null) return false;
-        int afterCount = 0;
-        boolean exactMatch = false;
+        if (features == null) return null;
+        java.util.ArrayList<String> snapshot = new java.util.ArrayList<>();
         for (int i = 0; i < features.length(); i++) {
             org.json.JSONObject feature = features.optJSONObject(i);
             org.json.JSONObject geometry = feature == null ? null : feature.optJSONObject("geometry");
             if (geometry == null) continue;
             String type = geometry.optString("type", "");
-            if ("LineString".equalsIgnoreCase(type) || "MultiLineString".equalsIgnoreCase(type)) {
-                afterCount++;
-                org.json.JSONArray coordinates = geometry.optJSONArray("coordinates");
-                if (coordinates != null && nativeCoordinatesMatch(coordinates, expected)) exactMatch = true;
-                if ("MultiLineString".equalsIgnoreCase(type) && coordinates != null) {
-                    for (int part = 0; part < coordinates.length(); part++) {
-                        org.json.JSONArray segment = coordinates.optJSONArray(part);
-                        if (segment != null && nativeCoordinatesMatch(segment, expected)) exactMatch = true;
+            if (!"LineString".equalsIgnoreCase(type) && !"MultiLineString".equalsIgnoreCase(type)) continue;
+            org.json.JSONArray coordinates = geometry.optJSONArray("coordinates");
+            snapshot.add(type.toLowerCase(java.util.Locale.ROOT) + "|" + (coordinates == null ? "" : coordinates.toString()));
+        }
+        return snapshot.toArray(new String[0]);
+    }
+
+    /** Verify the expected coordinates belong to a line geometry absent from the pre-draw snapshot. */
+    public boolean verifySurveyNativeLine(String[] beforeSnapshot, double[][] expected) {
+        if (beforeSnapshot == null || expected == null || expected.length < 2) return false;
+        org.json.JSONObject root = readNativeDrawingGeoJson();
+        if (root == null) return false;
+        org.json.JSONArray features = root.optJSONArray("features");
+        if (features == null) return false;
+
+        java.util.HashMap<String, Integer> baselineOccurrences = new java.util.HashMap<>();
+        for (String signature : beforeSnapshot) {
+            if (signature != null) baselineOccurrences.put(signature,
+                    baselineOccurrences.getOrDefault(signature, 0) + 1);
+        }
+
+        int afterCount = 0;
+        int newlyAddedCount = 0;
+        boolean exactNewEntityMatch = false;
+        for (int i = 0; i < features.length(); i++) {
+            org.json.JSONObject feature = features.optJSONObject(i);
+            org.json.JSONObject geometry = feature == null ? null : feature.optJSONObject("geometry");
+            if (geometry == null) continue;
+            String type = geometry.optString("type", "");
+            if (!"LineString".equalsIgnoreCase(type) && !"MultiLineString".equalsIgnoreCase(type)) continue;
+            afterCount++;
+            org.json.JSONArray coordinates = geometry.optJSONArray("coordinates");
+            String signature = type.toLowerCase(java.util.Locale.ROOT) + "|"
+                    + (coordinates == null ? "" : coordinates.toString());
+            int oldOccurrences = baselineOccurrences.getOrDefault(signature, 0);
+            if (oldOccurrences > 0) {
+                if (oldOccurrences == 1) baselineOccurrences.remove(signature);
+                else baselineOccurrences.put(signature, oldOccurrences - 1);
+                continue;
+            }
+
+            newlyAddedCount++;
+            if (coordinates != null && nativeCoordinatesMatch(coordinates, expected)) {
+                exactNewEntityMatch = true;
+            }
+            if ("MultiLineString".equalsIgnoreCase(type) && coordinates != null) {
+                for (int part = 0; part < coordinates.length(); part++) {
+                    org.json.JSONArray segment = coordinates.optJSONArray(part);
+                    if (segment != null && nativeCoordinatesMatch(segment, expected)) {
+                        exactNewEntityMatch = true;
                     }
                 }
             }
         }
-        return afterCount > beforeCount && exactMatch;
+        boolean verified = newlyAddedCount > 0 && exactNewEntityMatch;
+        report("DRAW_DIAG EXPORT_VERIFY | baselineLines=" + beforeSnapshot.length
+                + " | afterLines=" + afterCount + " | newlyAdded=" + newlyAddedCount
+                + " | exactNewEntityCoordinates=" + exactNewEntityMatch + " | verified=" + verified);
+        return verified;
     }
 
     private boolean nativeCoordinatesMatch(org.json.JSONArray coordinates, double[][] expected) {
