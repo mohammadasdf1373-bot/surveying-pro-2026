@@ -363,29 +363,87 @@ public final class NativeCadCanvasView extends SurfaceView
      * existing vector-import API. The native engine remains the sole renderer
      * and owns the resulting point entities.
      */
+    /**
+     * Imports a vector and verifies that the active native drawing exports a
+     * new LineString on the requested layer. A JNI call or empty message alone
+     * is never treated as proof of entity creation.
+     */
     public String importSurveyGeoJson(String geoJson, String layerName) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
-            return "ابتدا نقشه را در بوم اصلی uCAD باز کن؛ نقاط GSI هنوز وارد نقشه نشدند.";
+            return "نقشه uCAD آماده نیست؛ هیچ هندسه‌ای ثبت نشد.";
         }
+        final String targetLayer = layerName == null || layerName.trim().isEmpty()
+                ? "Surveying Pro" : layerName.trim();
         java.io.File input = null;
         try {
-            input = java.io.File.createTempFile("survey-gsi-", ".geojson", getContext().getCacheDir());
+            int before = countExportedLineFeatures(h, targetLayer);
+            if (before < 0) return "ENTITY_NOT_VERIFIED: خروجی پایهٔ نقشه قابل بررسی نبود؛ رأس‌ها حفظ شدند.";
+            input = java.io.File.createTempFile("survey-vector-", ".geojson", getContext().getCacheDir());
             try (java.io.FileOutputStream output = new java.io.FileOutputStream(input)) {
                 output.write(geoJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 output.flush();
+                output.getFD().sync();
             }
-            String result = engine.nativeImportVector(h, input.getAbsolutePath(),
-                    layerName == null || layerName.trim().isEmpty() ? "GSI Points" : layerName, false);
+            String nativeResult = engine.nativeImportVector(h, input.getAbsolutePath(), targetLayer, false);
             scheduleFrame();
-            return result == null || result.trim().isEmpty()
-                    ? "فرمان ورود نقاط GSI به موتور uCAD ارسال شد؛ نقشه را بررسی کن."
-                    : result;
+            int after = countExportedLineFeatures(h, targetLayer);
+            if (after > before) {
+                return "ENTITY_VERIFIED: موجودیت برداری جدید در خروجی Drawing موتور دیده شد."
+                        + " | layer=" + targetLayer + " | before=" + before + " | after=" + after
+                        + (nativeResult == null || nativeResult.trim().isEmpty() ? "" : " | native=" + nativeResult);
+            }
+            return "ENTITY_NOT_VERIFIED: موتور درخواست ورود را دریافت کرد، اما موجودیت جدید در خروجی Drawing تأیید نشد."
+                    + " | layer=" + targetLayer + " | before=" + before + " | after=" + after
+                    + (nativeResult == null || nativeResult.trim().isEmpty() ? "" : " | native=" + nativeResult);
         } catch (Throwable error) {
-            return "ورود نقاط GSI به uCAD ناموفق بود: " + error.getClass().getSimpleName()
-                    + " — " + error.getMessage();
+            return "ENTITY_NOT_VERIFIED: ورود/تأیید هندسه ناموفق بود: "
+                    + error.getClass().getSimpleName() + " — " + error.getMessage();
         } finally {
             if (input != null && input.exists()) input.delete();
+        }
+    }
+
+    /** Count only exported LineString features belonging to the target CAD layer. */
+    private int countExportedLineFeatures(long h, String targetLayer) {
+        java.io.File exported = null;
+        try {
+            exported = java.io.File.createTempFile("survey-verify-", ".geojson", getContext().getCacheDir());
+            String message = engine.nativeExportGis(h, exported.getAbsolutePath(), 0);
+            if (!exported.isFile() || exported.length() == 0L) return -1;
+            StringBuilder json = new StringBuilder((int)Math.min(exported.length(), 4L * 1024L * 1024L));
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(exported),
+                            java.nio.charset.StandardCharsets.UTF_8))) {
+                char[] buffer = new char[8192];
+                int n;
+                while ((n = reader.read(buffer)) != -1) json.append(buffer, 0, n);
+            }
+            org.json.JSONObject root = new org.json.JSONObject(json.toString());
+            org.json.JSONArray features = root.optJSONArray("features");
+            if (features == null) return -1;
+            int count = 0;
+            for (int i = 0; i < features.length(); i++) {
+                org.json.JSONObject feature = features.optJSONObject(i);
+                if (feature == null) continue;
+                org.json.JSONObject geometry = feature.optJSONObject("geometry");
+                org.json.JSONObject properties = feature.optJSONObject("properties");
+                if (geometry == null || properties == null) continue;
+                String geometryType = geometry.optString("type", "");
+                String layer = properties.optString("layer", "");
+                String entity = properties.optString("entity", "");
+                if ("LineString".equalsIgnoreCase(geometryType)
+                        && targetLayer.equals(layer)
+                        && ("LINE".equalsIgnoreCase(entity) || "LWPOLYLINE".equalsIgnoreCase(entity))) {
+                    count++;
+                }
+            }
+            return count;
+        } catch (Throwable error) {
+            report("تأیید خروجی برداری uCAD ممکن نشد: " + error.getMessage());
+            return -1;
+        } finally {
+            if (exported != null && exported.exists()) exported.delete();
         }
     }
 
