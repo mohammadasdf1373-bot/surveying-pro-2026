@@ -1,16 +1,25 @@
 package com.surveyingpro
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.animation.ObjectAnimator
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
@@ -20,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.ucad.mobile.NativeBridge
+import com.hoho.android.usbserial.driver.UsbSerialProber
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -40,6 +50,21 @@ class NativeCanvasActivity : Activity() {
     private val drawings = mutableListOf<DrawingTab>()
     private var activeTabId: String? = null
     private var pendingTabName: String? = null
+    private lateinit var connectionLamp: TextView
+    private lateinit var connectionDismiss: TextView
+    private var lampAnimator: ObjectAnimator? = null
+    private val usbManager by lazy { getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager }
+    private val usbPermissionAction by lazy { "$packageName.USB_PERMISSION" }
+    private var pendingUsbDevice: android.hardware.usb.UsbDevice? = null
+    private var pendingUsbBaud = 9600
+    private var usbReceiverRegistered = false
+    private var usbBroadcastReceiver: BroadcastReceiver? = null
+    private val liveGsiBuffer = StringBuilder()
+    private val liveGsiRecord = StringBuilder()
+    private val liveGsiPoints = mutableListOf<GsiPoint>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var liveImportScheduled = false
+    private var livePointCount = 0
 
     // Each tab owns one independent native uCAD handle/document. Switching tabs
     // only swaps the attached SurfaceView; it never serializes or reopens a DWG.
@@ -75,11 +100,17 @@ class NativeCanvasActivity : Activity() {
             letterSpacing = 0.04f
         }
         header.addView(title, LinearLayout.LayoutParams(0, dp(46), 1f))
-        newDrawingButton = actionButton("NEW DRAWING", Color.rgb(0, 112, 132)) { createDrawingTab() }.apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER
+        connectionLamp = TextView(this).apply {
+            text = "●"; textSize = 20f; gravity = Gravity.CENTER
+            setTextColor(Color.RED); visibility = View.GONE
         }
+        header.addView(connectionLamp, LinearLayout.LayoutParams(dp(28), dp(42)))
+        connectionDismiss = TextView(this).apply {
+            text = "×"; textSize = 20f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); visibility = View.GONE
+            setOnClickListener { hideConnectionLamp() }
+        }
+        header.addView(connectionDismiss, LinearLayout.LayoutParams(dp(25), dp(42)))
         layerButton = actionButton("لایه‌بندی", Color.rgb(48, 82, 112)) { showLayerProperties() }
         header.addView(layerButton, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(5) })
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
@@ -194,15 +225,321 @@ class NativeCanvasActivity : Activity() {
             }
             bottomTools.addView(item, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
-        addBottomTool("Dimension") { status.text = "ابزار Dimension در مرحله بعد فعال می‌شود." }
-        addBottomTool("Measure") { canvas.activateMeasureTool(NativeBridge.MEASURE_AREA) }
+        addBottomTool("Dimension") { showDimensionTools() }
+        addBottomTool("Measure") { showMeasureTools() }
         addBottomTool("Layer") { showLayerProperties() }
-        addBottomTool("Edit") { status.text = "ابزار Edit در مرحله بعد فعال می‌شود." }
-        addBottomTool("Draw") { status.text = "ابزارهای ترسیم از نوار کنار نقشه انتخاب می‌شوند." }
-        addBottomTool("Annotation") { status.text = "ابزار Annotation در مرحله بعد فعال می‌شود." }
+        addBottomTool("Edit") { showEditTools() }
+        addBottomTool("Draw") { showDrawTools() }
+        addBottomTool("Annotation") { showAnnotationTools() }
         root.addView(bottomTools, LinearLayout.LayoutParams(-1, dp(50)))
         setContentView(root)
         refreshTabs()
+        registerUsbBroadcasts()
+    }
+
+    private fun showDimensionTools() {
+        val options = arrayOf("Aligned — اندازه‌گذاری طول", "Ordinate — مختصات نقطه", "اندازه‌گذاری مساحت")
+        AlertDialog.Builder(this).setTitle("Dimension").setItems(options) { _, which ->
+            when (which) {
+                0 -> canvas.activateAlignedDimensionTool()
+                1 -> canvas.activateOrdinateTool()
+                2 -> canvas.activateMeasureTool(NativeBridge.MEASURE_AREA)
+            }
+        }.show()
+    }
+
+    private fun showMeasureTools() {
+        val options = arrayOf("فاصله", "مساحت", "زاویه", "مختصات نقطه")
+        AlertDialog.Builder(this).setTitle("Measure").setItems(options) { _, which ->
+            when (which) {
+                0 -> canvas.activateMeasureTool(NativeBridge.MEASURE_DISTANCE)
+                1 -> canvas.activateMeasureTool(NativeBridge.MEASURE_AREA)
+                2 -> canvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE)
+                3 -> canvas.activateOrdinateTool()
+            }
+        }.show()
+    }
+
+    private fun showEditTools() {
+        val options = arrayOf("انتخاب عارضه و مشاهده مشخصات", "Undo", "Redo")
+        AlertDialog.Builder(this).setTitle("Edit").setItems(options) { _, which ->
+            when (which) {
+                0 -> canvas.beginNativePickMode()
+                1 -> canvas.undoNative(false)
+                2 -> canvas.undoNative(true)
+            }
+        }.show()
+    }
+
+    private fun showDrawTools() {
+        val options = arrayOf("LINE", "POLYLINE", "POINT", "CIRCLE", "RECTANGLE", "TEXT", "ARROW", "CLOUD", "PEN")
+        val tools = intArrayOf(NativeBridge.DRAW_LINE, NativeBridge.DRAW_POLYLINE,
+            NativeBridge.DRAW_POINT, NativeBridge.DRAW_CIRCLE, NativeBridge.DRAW_RECT,
+            NativeBridge.DRAW_TEXT, NativeBridge.DRAW_ARROW, NativeBridge.DRAW_CLOUD, NativeBridge.DRAW_PEN)
+        AlertDialog.Builder(this).setTitle("Draw").setItems(options) { _, which ->
+            canvas.activateDrawTool(tools[which])
+        }.show()
+    }
+
+    private fun showAnnotationTools() {
+        val options = arrayOf("متن (TEXT)", "فلش (ARROW)", "ابر اصلاحات (CLOUD)", "نقطه (POINT)")
+        val tools = intArrayOf(NativeBridge.DRAW_TEXT, NativeBridge.DRAW_ARROW,
+            NativeBridge.DRAW_CLOUD, NativeBridge.DRAW_POINT)
+        AlertDialog.Builder(this).setTitle("Annotation").setItems(options) { _, which ->
+            canvas.activateDrawTool(tools[which])
+        }.show()
+    }
+
+    private fun showTotalStationOptions() {
+        val drivers = try { UsbSerialProber.getDefaultProber().findAllDrivers(usbManager) }
+        catch (error: Throwable) {
+            status.text = "خواندن دستگاه‌های USB ناموفق بود: ${error.message}"
+            return
+        }
+        if (drivers.isEmpty()) {
+            updateConnectionLamp(false)
+            AlertDialog.Builder(this).setTitle("Total Station")
+                .setMessage("هیچ مبدل USB-Serial شناسایی نشد. کابل OTG و اتصال RS232/USB دستگاه را بررسی کن.")
+                .setPositiveButton("تلاش دوباره") { _, _ -> showTotalStationOptions() }
+                .setNegativeButton("بستن", null).show()
+            return
+        }
+        val labels = drivers.map { driver ->
+            val d = driver.device
+            "USB ${d.vendorId.toString(16).uppercase().padStart(4, '0')}:${d.productId.toString(16).uppercase().padStart(4, '0')} · ${driver.javaClass.simpleName}"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("انتخاب توتال‌استیشن / مبدل")
+            .setItems(labels) { _, index ->
+                val device = drivers[index].device
+                val baudRates = arrayOf("9600 baud · 8-N-1", "19200 baud · 8-N-1")
+                AlertDialog.Builder(this).setTitle("نرخ ارتباط سریال")
+                    .setItems(baudRates) { _, baudIndex ->
+                        requestUsbConnection(device, if (baudIndex == 1) 19200 else 9600)
+                    }.show()
+            }.setNegativeButton("قطع ارتباط") { _, _ ->
+                stopService(Intent(this, UsbSerialService::class.java))
+                updateConnectionLamp(false)
+                status.text = "درخواست قطع ارتباط توتال‌استیشن ارسال شد."
+            }.show()
+    }
+
+    private fun requestUsbConnection(device: android.hardware.usb.UsbDevice, baudRate: Int) {
+        pendingUsbDevice = device
+        pendingUsbBaud = baudRate
+        if (usbManager.hasPermission(device)) {
+            startUsbSerialService(device, baudRate)
+            return
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+        val permissionIntent = PendingIntent.getBroadcast(
+            this, 7303, Intent(usbPermissionAction).setPackage(packageName), flags
+        )
+        updateConnectionLamp(false)
+        status.text = "در انتظار مجوز USB برای توتال‌استیشن…"
+        usbManager.requestPermission(device, permissionIntent)
+    }
+
+    private fun startUsbSerialService(device: android.hardware.usb.UsbDevice, baudRate: Int) {
+        val intent = Intent(this, UsbSerialService::class.java).apply {
+            action = UsbSerialService.ACTION_START
+            putExtra(UsbSerialService.EXTRA_DEVICE, device)
+            putExtra(UsbSerialService.EXTRA_BAUD_RATE, baudRate)
+        }
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        updateConnectionLamp(false)
+        status.text = "فرمان اتصال ارسال شد؛ در انتظار تأیید سرویس سریال…"
+    }
+
+    private fun registerUsbBroadcasts() {
+        if (usbReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(usbPermissionAction)
+            addAction(UsbSerialService.ACTION_STATE)
+            addAction(UsbSerialService.ACTION_DATA)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    usbPermissionAction -> {
+                        val granted = intent.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                        val device = pendingUsbDevice
+                        if (granted && device != null) startUsbSerialService(device, pendingUsbBaud)
+                        else {
+                            updateConnectionLamp(false)
+                            status.text = "مجوز دسترسی USB داده نشد."
+                        }
+                    }
+                    UsbSerialService.ACTION_STATE -> {
+                        val message = intent.getStringExtra(UsbSerialService.EXTRA_MESSAGE).orEmpty()
+                        status.text = message
+                        val connected = message.contains("اتصال پایدار برقرار است") ||
+                            message.contains("دادهٔ سریال دریافت شد")
+                        updateConnectionLamp(connected)
+                    }
+                    UsbSerialService.ACTION_DATA -> {
+                        val chunk = intent.getStringExtra(UsbSerialService.EXTRA_DATA).orEmpty()
+                        if (chunk.isNotEmpty()) {
+                            updateConnectionLamp(true)
+                            consumeLiveGsi(chunk)
+                        }
+                    }
+                }
+            }
+        }
+        registerReceiver(receiver, filter)
+        usbBroadcastReceiver = receiver
+        usbReceiverRegistered = true
+    }
+
+    private fun updateConnectionLamp(connected: Boolean) {
+        if (!::connectionLamp.isInitialized) return
+        connectionLamp.visibility = View.VISIBLE
+        connectionDismiss.visibility = View.VISIBLE
+        lampAnimator?.cancel()
+        if (connected) {
+            connectionLamp.setTextColor(Color.rgb(45, 220, 105))
+            connectionLamp.alpha = 1f
+        } else {
+            connectionLamp.setTextColor(Color.RED)
+            lampAnimator = ObjectAnimator.ofFloat(connectionLamp, "alpha", 1f, 0.18f).apply {
+                duration = 550
+                repeatMode = ObjectAnimator.REVERSE
+                repeatCount = ObjectAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                start()
+            }
+        }
+    }
+
+    private fun hideConnectionLamp() {
+        lampAnimator?.cancel()
+        lampAnimator = null
+        connectionLamp.visibility = View.GONE
+        connectionDismiss.visibility = View.GONE
+    }
+
+    private fun consumeLiveGsi(chunk: String) {
+        liveGsiBuffer.append(chunk)
+        while (true) {
+            val nextPoint = liveGsiBuffer.indexOf("*11", 3)
+            if (nextPoint > 0) {
+                liveGsiRecord.append(liveGsiBuffer.substring(0, nextPoint))
+                liveGsiBuffer.delete(0, nextPoint)
+                parseLiveRecordIfComplete()
+                // If the previous point was incomplete, never merge its words
+                // with the next point's identifier and coordinates.
+                if (liveGsiRecord.isNotEmpty()) liveGsiRecord.setLength(0)
+                continue
+            }
+            val cr = liveGsiBuffer.indexOf("\r")
+            val lf = liveGsiBuffer.indexOf("\n")
+            val end = when {
+                cr < 0 -> lf
+                lf < 0 -> cr
+                else -> minOf(cr, lf)
+            }
+            if (end >= 0) {
+                liveGsiRecord.append(' ').append(liveGsiBuffer.substring(0, end))
+                val delimiter = liveGsiBuffer[end]
+                liveGsiBuffer.delete(0, end + 1)
+                if (delimiter == '\r' && liveGsiBuffer.startsWith("\n")) liveGsiBuffer.deleteCharAt(0)
+                parseLiveRecordIfComplete()
+                continue
+            }
+            break
+        }
+        if (liveGsiBuffer.length > 12000 || liveGsiRecord.length > 12000) {
+            liveGsiBuffer.setLength(0)
+            liveGsiRecord.setLength(0)
+            status.text = "بستهٔ دادهٔ سریال بیش از حد طولانی بود؛ بافر ناقص پاک شد."
+            return
+        }
+        if (liveGsiBuffer.isNotEmpty()) {
+            liveGsiRecord.append(liveGsiBuffer)
+            liveGsiBuffer.setLength(0)
+            parseLiveRecordIfComplete()
+        }
+    }
+
+    private fun parseLiveRecordIfComplete() {
+        val raw = liveGsiRecord.toString().trim()
+        if (raw.isEmpty()) return
+        val point = GsiDataParser.parseRecord(raw)
+        if (point != null) {
+            liveGsiPoints.add(point)
+            liveGsiRecord.setLength(0)
+            if (!liveImportScheduled) {
+                liveImportScheduled = true
+                mainHandler.postDelayed({
+                    liveImportScheduled = false
+                    flushLiveGsiPoints()
+                }, 350)
+            }
+        }
+    }
+
+    private fun flushLiveGsiPoints() {
+        if (liveGsiPoints.isEmpty()) return
+        if (!canvas.isDrawingLoaded()) createDrawingTab()
+        if (!canvas.isDrawingLoaded()) {
+            status.text = "نقشهٔ native آماده نیست؛ نقاط دریافت‌شده در صف باقی ماندند."
+            liveImportScheduled = false
+            return
+        }
+        val batch = liveGsiPoints.toList()
+        liveGsiPoints.clear()
+        val features = JSONArray()
+        batch.forEach { point ->
+            val properties = JSONObject().put("id", point.id).put("description", point.description)
+                .put("elevation", point.elevation)
+            val geometry = JSONObject().put("type", "Point")
+                .put("coordinates", JSONArray().put(point.easting).put(point.northing).put(point.elevation))
+            features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
+        }
+        val collection = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+        val result = canvas.importSurveyGeoJson(collection, "GSI Points")
+        livePointCount += batch.size
+        status.text = if (result.isBlank()) "${batch.size} نقطه زنده وارد نقشه شد | مجموع برداشت زنده: $livePointCount" else result
+        if (liveGsiPoints.isNotEmpty() && !liveImportScheduled) {
+            liveImportScheduled = true
+            mainHandler.postDelayed({ liveImportScheduled = false; flushLiveGsiPoints() }, 350)
+        }
+    }
+
+    private fun importGsiFile(uri: Uri, displayName: String) {
+        status.text = "در حال پردازش فایل GSI: $displayName"
+        Thread {
+            try {
+                val source = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw IllegalStateException("فایل قابل خواندن نیست.")
+                val points = GsiDataParser.parseFile(source)
+                runOnUiThread {
+                    if (points.isEmpty()) {
+                        status.text = "هیچ رکورد معتبر GSI با شناسه و مختصات 81/82/83 پیدا نشد."
+                        return@runOnUiThread
+                    }
+                    if (!canvas.isDrawingLoaded()) createDrawingTab()
+                    if (!canvas.isDrawingLoaded()) {
+                        status.text = "ساخت Drawing برای ورود GSI ناموفق بود."
+                        return@runOnUiThread
+                    }
+                    val features = JSONArray()
+                    points.forEach { point ->
+                        val properties = JSONObject().put("id", point.id).put("description", point.description)
+                            .put("elevation", point.elevation)
+                        val geometry = JSONObject().put("type", "Point")
+                            .put("coordinates", JSONArray().put(point.easting).put(point.northing).put(point.elevation))
+                        features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
+                    }
+                    val geoJson = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+                    val result = canvas.importSurveyGeoJson(geoJson, "GSI Points")
+                    status.text = if (result.isBlank()) "${points.size} نقطه از $displayName وارد شد." else result
+                }
+            } catch (error: Throwable) {
+                runOnUiThread { status.text = "ورود GSI ناموفق بود: ${error.message ?: error.javaClass.simpleName}" }
+            }
+        }.start()
     }
 
     private fun createCanvas(): NativeCadCanvasView {
@@ -318,12 +655,6 @@ class NativeCanvasActivity : Activity() {
         }.show()
     }
 
-    private fun showTotalStationOptions() {
-        AlertDialog.Builder(this).setTitle("Total Station")
-            .setMessage("اتصال USB/RS232 و چراغ وضعیت در مرحلهٔ بعد به سرویس سریال موجود متصل می‌شود. در این نسخه هنوز فرمان اتصال از این دکمه اجرا نمی‌شود.")
-            .setPositiveButton("متوجه شدم", null).show()
-    }
-
     private fun closeDrawingTab(tab: DrawingTab) {
         if (drawings.size <= 1) { status.text = "حداقل یک Drawing باید باز بماند."; return }
         val index = drawings.indexOf(tab)
@@ -344,13 +675,13 @@ class NativeCanvasActivity : Activity() {
         val raw = canvas.getNativeLayers()
         if (raw.isNullOrBlank()) { status.text = "موتور uCAD فهرست لایه‌ها را برنگرداند."; return }
         val parsed = parseLayers(raw)
-        if (parsed.isEmpty()) { AlertDialog.Builder(this).setTitle("Layer Properties").setMessage(raw.take(3500)).setPositiveButton("بستن",null).show(); return }
+        if (parsed.isEmpty()) { AlertDialog.Builder(this).setTitle("لایه‌بندی").setMessage(raw.take(3500)).setPositiveButton("بستن",null).show(); return }
         val sheet = android.app.Dialog(this)
         val panel = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(35,35,37)); setPadding(dp(12),dp(8),dp(12),dp(8)) }
         val handle = View(this).apply { background=rounded(Color.rgb(105,105,108),Color.TRANSPARENT) }
         panel.addView(handle,LinearLayout.LayoutParams(dp(42),dp(4)).apply { gravity=Gravity.CENTER; bottomMargin=dp(12) })
         val heading = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
-        val title = TextView(this).apply { text="LAYER PROPERTIES"; textSize=17f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE) }
+        val title = TextView(this).apply { text="لایه‌بندی"; textSize=17f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE) }
         heading.addView(title,LinearLayout.LayoutParams(0,dp(42),1f))
         heading.addView(TextView(this).apply { text=parsed.size.toString()+" LAYERS"; textSize=11f; setTextColor(Color.rgb(160,180,185)) })
         panel.addView(heading)
@@ -553,7 +884,7 @@ class NativeCanvasActivity : Activity() {
             type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
                 "application/acad", "application/dxf", "application/octet-stream",
-                "application/x-dwg", "image/vnd.dwg"
+                "application/x-dwg", "image/vnd.dwg", "application/gsi", "text/plain", "text/*"
             ))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
@@ -577,6 +908,11 @@ class NativeCanvasActivity : Activity() {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) { }
         val displayName = queryDisplayName(uri) ?: "drawing"
+        val extension = displayName.substringAfterLast('.', "").lowercase()
+        if (extension == "gsi" || extension == "asc" || extension == "txt") {
+            importGsiFile(uri, displayName)
+            return
+        }
         val previous = canvas
         val previousIsTab = drawings.any { it.canvas === previous }
         val next = createCanvas()
@@ -624,6 +960,12 @@ class NativeCanvasActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (usbReceiverRegistered) {
+            try { usbBroadcastReceiver?.let { unregisterReceiver(it) } } catch (_: Exception) { }
+            usbReceiverRegistered = false
+        }
+        lampAnimator?.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         if (::canvas.isInitialized) {
             (drawings.map { it.canvas } + canvas).distinct().forEach { it.releaseEngine() }
         }
