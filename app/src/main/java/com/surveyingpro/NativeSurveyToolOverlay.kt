@@ -170,6 +170,13 @@ class NativeSurveyToolOverlay(
         status("جلسهٔ ترسیم native لغو شد؛ هندسهٔ تأییدنشده‌ای به‌عنوان موفقیت گزارش نشد.")
     }
 
+    private fun nativeFailed(response: String): Boolean {
+        val lower = response.lowercase(Locale.ROOT)
+        return response.startsWith("NATIVE_INPUT_ERROR:") || response.startsWith("NATIVE_FINISH_ERROR:")
+            || lower.contains("error") || lower.contains("failed")
+            || response.contains("خطا") || response.contains("ناموفق")
+    }
+
     private fun fmt(value: Double) = String.format(Locale.US, "%.3f", value)
 
     private fun pathLength(points: List<DoubleArray>): Double {
@@ -202,7 +209,7 @@ class NativeSurveyToolOverlay(
                 liveWorld = worldAt(cursorX, cursorY)
                 if (nativeSessionActive && (tool == Tool.LINE || tool == Tool.POLYLINE)) {
                     val response = nativeDrawInput(NativeBridge.DRAW_INPUT_HOVER, cursorX, cursorY)
-                    if (response.startsWith("NATIVE_INPUT_ERROR:")) status(response)
+                    if (nativeFailed(response)) status(response)
                 }
                 if (tool == Tool.COORDINATE && liveWorld != null) {
                     status("E ${fmt(liveWorld!![0])} m   N ${fmt(liveWorld!![1])} m")
@@ -225,12 +232,12 @@ class NativeSurveyToolOverlay(
                             return true
                         }
                         val hover = nativeDrawInput(NativeBridge.DRAW_INPUT_HOVER, x, y)
-                        if (hover.startsWith("NATIVE_INPUT_ERROR:")) {
+                        if (nativeFailed(hover)) {
                             status(hover)
                             return true
                         }
                         val tap = nativeDrawInput(NativeBridge.DRAW_INPUT_TAP, x, y)
-                        if (tap.startsWith("NATIVE_INPUT_ERROR:")) {
+                        if (nativeFailed(tap)) {
                             status("$tap | رأس به فهرست موقت اضافه نشد.")
                             return true
                         }
