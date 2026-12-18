@@ -1,4 +1,5 @@
 name: Build Surveying Pro APK
+# BUILD 1276: legacy PlotView LINE/POLYLINE/coordinate cursor logic hosted on native uCAD canvas
 # CI builds the full app, including the live coordinate cursor and Cruise 1078 native workflows, independent document tabs, save-as and PDF export.
 
 on:
