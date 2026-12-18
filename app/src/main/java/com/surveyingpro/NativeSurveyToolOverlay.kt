@@ -112,7 +112,10 @@ class NativeSurveyToolOverlay(
             pendingVerification = true
         }
 
-        val expected = vertices.map { doubleArrayOf(it[0], it[1]) }.toTypedArray()
+        val captured = vertices.map { doubleArrayOf(it[0], it[1]) }
+        val expected = if (closed && captured.size >= 3) {
+            (captured + listOf(doubleArrayOf(captured.first()[0], captured.first()[1]))).toTypedArray()
+        } else captured.toTypedArray()
         if (!verifyNativeLine(baselineLineCount, expected)) {
             status("FINISH به موتور ارسال شد، اما خط جدید با مختصات انتخاب‌شده در خروجی Drawing تأیید نشد. ${vertices.size} رأس حفظ شدند؛ دوباره FINISH را بزن تا تأیید تکرار شود.")
             return false
