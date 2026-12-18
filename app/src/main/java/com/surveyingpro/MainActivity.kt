@@ -388,7 +388,7 @@ class MainActivity : Activity() {
             },
             "Undo" to {
                 if (isNativeCanvasActive()) {
-                    if (!nativeCadCanvas.undoNativeDrawPoint()) nativeCadCanvas.undoNative(false)
+                    if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
                 } else undo()
             },
             "پاک‌کردن خطوط" to {
@@ -411,6 +411,10 @@ class MainActivity : Activity() {
                     plot.mode = PlotView.Mode.DIMENSION
                     status.text = "Dimension فعال است؛ دو نقطه را با Snap انتخاب کن."
                 }
+            },
+            "ثبت اندازه‌گیری" to {
+                if (isNativeCanvasActive()) nativeCadCanvas.finishNativeMeasurement()
+                else status.text = "ثبت اندازه‌گیری در بوم نقشه‌برداری از مسیر ابزار Dimension انجام می‌شود."
             },
             "پاک‌کردن ابعاد" to {
                 if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements()
@@ -527,12 +531,13 @@ class MainActivity : Activity() {
             "مساحت" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_AREA) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "زاویه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_ANGLE) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "نقطه" to { if (isNativeCanvasActive()) nativeCadCanvas.activateMeasureTool(NativeBridge.MEASURE_POINT) else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
+            "ثبت اندازه‌گیری" to { if (isNativeCanvasActive()) nativeCadCanvas.finishNativeMeasurement() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." },
             "پاک‌کردن اندازه‌ها" to { if (isNativeCanvasActive()) nativeCadCanvas.clearNativeMeasurements() else status.text = "ابتدا یک فایل را در بوم uCAD باز کن." }
         ))
         category("uCAD ویرایش", Color.rgb(105, 78, 142), listOf(
             "Undo" to {
                 if (isNativeCanvasActive()) {
-                    if (!nativeCadCanvas.undoNativeDrawPoint()) nativeCadCanvas.undoNative(false)
+                    if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
                 } else status.text = "برای Undo، یک فایل را در uCAD باز کن."
             },
             "Redo" to { if (isNativeCanvasActive()) nativeCadCanvas.undoNative(true) else status.text = "برای Redo، یک فایل را در uCAD باز کن." },
@@ -871,7 +876,7 @@ class MainActivity : Activity() {
         toolbar.addView(toolbarItem("📂", "Open File", true) { openUcadDwg() }, LinearLayout.LayoutParams(0, dp(55), 1.2f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("↶", "Undo", action = {
             if (isNativeCanvasActive()) {
-                if (!nativeCadCanvas.undoNativeDrawPoint()) nativeCadCanvas.undoNative(false)
+                if (!nativeCadCanvas.undoNativeToolStep()) nativeCadCanvas.undoNative(false)
             } else undo()
         }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         toolbar.addView(toolbarItem("💾", "ذخیره", action = { saveNativeDrawingAs() }), LinearLayout.LayoutParams(0, dp(55), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
