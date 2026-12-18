@@ -1124,13 +1124,62 @@ class NativeCanvasActivity : Activity() {
         } catch (_: Exception) { null }
     }
 
+    private fun localizeNativePrompt(message: String): String {
+        val prompts = linkedMapOf(
+            "m.draw_line_start" to "نقطه شروع خط را انتخاب کن.",
+            "m.draw_line_end" to "نقطه پایان خط را انتخاب کن.",
+            "m.draw_poly_first" to "نقطه اول چندخطی را انتخاب کن.",
+            "m.draw_poly_more" to "نقطه بعدی چندخطی را انتخاب کن؛ برای پایان Finish را بزن.",
+            "m.draw_tentative" to "پیش‌نمایش عارضه در حال تغییر است.",
+            "m.draw_circle_center" to "مرکز دایره را انتخاب کن.",
+            "m.draw_circle_edge" to "شعاع دایره را با نقطه دوم مشخص کن.",
+            "m.draw_rect_first" to "گوشه اول مستطیل را انتخاب کن.",
+            "m.draw_rect_second" to "گوشه مقابل مستطیل را انتخاب کن.",
+            "m.draw_point_place" to "محل درج نقطه را انتخاب کن.",
+            "m.draw_text_place" to "محل درج متن را انتخاب کن.",
+            "m.draw_hatch_place" to "مرز بسته یا ناحیه هاشور را انتخاب کن.",
+            "m.draw_layer" to "لایه را انتخاب کن.",
+            "m.draw_layer_hidden" to "لایه انتخاب‌شده خاموش است.",
+            "m.draw_plan_only" to "این ابزار فقط روی نقشه فعال است.",
+            "m.edit_multi_hint" to "چند عارضه انتخاب شده‌اند.",
+            "m.edit_tap_single" to "روی عارضه موردنظر ضربه بزن.",
+            "m.edit_tap_multi" to "برای انتخاب چند عارضه، روی آن‌ها ضربه بزن.",
+            "m.edit_plan_select" to "عارضه‌ها را برای ویرایش انتخاب کن.",
+            "m.edit_plan_only" to "این فرمان فقط روی نقشه فعال است.",
+            "m.edit_single_hint" to "یک عارضه انتخاب شده است.",
+            "m.edit_base_at" to "نقطه مبنای جابه‌جایی را انتخاب کن.",
+            "m.edit_target" to "نقطه مقصد را انتخاب کن.",
+            "m.edit_rotate_base" to "مرکز چرخش را انتخاب کن.",
+            "m.edit_rotate_target" to "نقطه یا زاویه مقصد چرخش را انتخاب کن.",
+            "m.edit_mirror_base" to "نقطه اول محور آینه‌ای را انتخاب کن.",
+            "m.edit_mirror_target" to "نقطه دوم محور آینه‌ای را انتخاب کن.",
+            "m.edit_trim_hint" to "لبه برش را انتخاب کن.",
+            "m.edit_extend_hint" to "لبه یا مرز امتداد را انتخاب کن.",
+            "m.measure_first" to "نقطه اول اندازه‌گیری را انتخاب کن.",
+            "m.measure_next" to "نقطه بعدی را انتخاب کن.",
+            "m.measure_busy" to "اندازه‌گیری در حال انجام است.",
+            "m.measure_area" to "مساحت",
+            "m.measure_angle" to "زاویه",
+            "m.measure_distance" to "فاصله",
+            "m.measure_perimeter" to "محیط",
+            "m.measure_total" to "مجموع",
+            "m.measure_plan" to "نقشه",
+            "m.measure_tap_point" to "نقطه را انتخاب کن.",
+            "m.measure_angle_part" to "بخش زاویه را انتخاب کن.",
+            "m.measure_slope" to "شیب"
+        )
+        var localized = message
+        prompts.forEach { (key, value) -> localized = localized.replace(key, value) }
+        return localized
+    }
+
     private fun onCanvasStatus(source: NativeCadCanvasView, message: String) {
         if (!::status.isInitialized || !::canvas.isInitialized || source !== canvas) return
         if (message.startsWith("NATIVE_SELECTION:")) {
             showNativeSelectionEditor(message.substringAfter("NATIVE_SELECTION:"))
             return
         }
-        status.text = message
+        status.text = localizeNativePrompt(message)
         if (!source.isDrawingLoaded()) return
         val name = pendingTabName ?: return
         pendingTabName = null
