@@ -723,7 +723,8 @@ class MainActivity : Activity() {
             { nativeCadCanvas.clearSurveyNativeDrawSession() },
             { nativeCadCanvas.undoSurveyNativeDrawPoint() },
             { nativeCadCanvas.nativeLineFeatureCountForVerification() },
-            { before, expected -> nativeCadCanvas.verifySurveyNativeLine(before, expected) },
+            { nativeCadCanvas.nativeLineFeatureSnapshotForVerification() },
+            { beforeSnapshot, expected -> nativeCadCanvas.verifySurveyNativeLine(beforeSnapshot, expected) },
             { message -> status.text = message }
         )
         mapContainer.addView(nativeSurveyToolOverlay, FrameLayout.LayoutParams(-1, -1))
