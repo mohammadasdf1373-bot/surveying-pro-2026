@@ -1,5 +1,5 @@
 name: Build Surveying Pro APK
-# Final validation: native LINE/POLYLINE DrawSession, viewport inversion, SnapCursor endpoint capture, exact export verification and native error handling.
+# Final validation: native LINE/POLYLINE DrawSession, viewport inversion, SnapCursor tap capture, exact export verification and native error handling; keep move preview lightweight.
 # APK filename and artifact are derived from the actual GitHub Actions run number.
 # CI builds the full app, including the live coordinate cursor and Cruise 1078 native workflows, independent document tabs, save-as and PDF export.
 
