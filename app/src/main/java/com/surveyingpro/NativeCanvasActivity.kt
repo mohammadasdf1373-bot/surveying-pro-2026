@@ -47,6 +47,8 @@ class NativeCanvasActivity : Activity() {
 
     companion object {
         private const val REQUEST_OPEN_DRAWING = 4101
+        private const val REQUEST_EXPORT_DWG = 4102
+        private const val REQUEST_EXPORT_DXF = 4103
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,7 +68,7 @@ class NativeCanvasActivity : Activity() {
             background = rounded(Color.rgb(19, 34, 52), Color.rgb(37, 75, 101))
         }
         val title = TextView(this).apply {
-            text = "SURVEYING PRO"
+            text = "ابوریحان"
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
@@ -79,7 +81,7 @@ class NativeCanvasActivity : Activity() {
             gravity = Gravity.CENTER
         }
         header.addView(newDrawingButton, LinearLayout.LayoutParams(dp(104), dp(42)).apply { marginEnd = dp(5) })
-        layerButton = actionButton("LAYERS", Color.rgb(48, 82, 112)) { showLayerProperties() }
+        layerButton = actionButton("لایه‌بندی", Color.rgb(48, 82, 112)) { showLayerProperties() }
         header.addView(layerButton, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(5) })
         val openButton = actionButton("OPEN FILE", Color.rgb(0, 130, 166)) { chooseDrawingFile() }
         header.addView(openButton, LinearLayout.LayoutParams(-2, dp(42)))
@@ -200,33 +202,28 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun createDrawingTab() {
-        val nameInput = EditText(this).apply {
-            hint = "نام نقشه جدید"
-            setText("Drawing ${drawings.size + 1}")
-            setSingleLine(true)
+        val base = "New Drawing"
+        var name = base
+        var suffix = 2
+        while (drawings.any { it.name.equals(name, true) }) {
+            name = base + " " + suffix
+            suffix++
         }
-        AlertDialog.Builder(this)
-            .setTitle("ساخت Drawing جدید")
-            .setView(nameInput)
-            .setNegativeButton("انصراف", null)
-            .setPositiveButton("ایجاد") { _, _ ->
-                val name = nameInput.text.toString().trim().ifEmpty { "Drawing ${drawings.size + 1}" }
-                val previous = canvas
-                val previousIsTab = drawings.any { it.canvas === previous }
-                val next = createCanvas()
-                showCanvas(next)
-                if (next.createNativeDrawing(name)) {
-                    val tab = DrawingTab(UUID.randomUUID().toString(), name, next)
-                    drawings.add(tab)
-                    activeTabId = tab.id
-                    if (!previousIsTab) previous.releaseEngine()
-                    refreshTabs()
-                    status.text = "Drawing «$name» ساخته شد."
-                } else {
-                    showCanvas(previous)
-                    next.releaseEngine()
-                }
-            }.show()
+        val previous = canvas
+        val previousIsTab = drawings.any { it.canvas === previous }
+        val next = createCanvas()
+        showCanvas(next)
+        if (next.createNativeDrawing(name)) {
+            val tab = DrawingTab(UUID.randomUUID().toString(), name, next)
+            drawings.add(tab)
+            activeTabId = tab.id
+            if (!previousIsTab) previous.releaseEngine()
+            refreshTabs()
+            status.text = "Drawing «" + name + "» ساخته شد."
+        } else {
+            showCanvas(previous)
+            next.releaseEngine()
+        }
     }
 
     private fun switchTo(tab: DrawingTab) {
@@ -241,29 +238,54 @@ class NativeCanvasActivity : Activity() {
     private fun refreshTabs() {
         if (!::tabsStrip.isInitialized) return
         tabsStrip.removeAllViews()
-        val selectedDrawing = drawings.firstOrNull { it.id == activeTabId }
-        newDrawingButton.text = selectedDrawing?.name ?: "NEW DRAWING"
-        newDrawingButton.contentDescription = selectedDrawing?.name ?: "NEW DRAWING"
+        newDrawingButton.text = "+"
+        newDrawingButton.contentDescription = "New Drawing"
         drawings.forEach { tab ->
             val selected = tab.id == activeTabId
-            val chip = TextView(this).apply {
-                text = (if (selected) "● " else "") + tab.name
-                textSize = 12f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(if (selected) Color.WHITE else Color.rgb(178, 202, 218))
-                gravity = Gravity.CENTER
-                setPadding(dp(13), 0, dp(13), 0)
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 background = rounded(
                     if (selected) Color.rgb(0, 105, 132) else Color.rgb(25, 40, 56),
                     if (selected) Color.rgb(60, 190, 204) else Color.rgb(48, 70, 90)
                 )
+            }
+            val label = TextView(this).apply {
+                text = tab.name
+                textSize = 12f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding(dp(9), 0, dp(4), 0)
                 setOnClickListener { switchTo(tab) }
             }
-            tabsStrip.addView(chip, LinearLayout.LayoutParams(-2, dp(38)).apply {
-                marginEnd = dp(6)
-            })
+            chip.addView(label, LinearLayout.LayoutParams(dp(110), dp(38)))
+            val close = TextView(this).apply {
+                text = "×"
+                textSize = 18f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setOnClickListener { closeDrawingTab(tab) }
+            }
+            chip.addView(close, LinearLayout.LayoutParams(dp(27), dp(38)))
+            tabsStrip.addView(chip, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) })
         }
+    }
+
+    private fun closeDrawingTab(tab: DrawingTab) {
+        if (drawings.size <= 1) { status.text = "حداقل یک Drawing باید باز بماند."; return }
+        val index = drawings.indexOf(tab)
+        val active = tab.id == activeTabId
+        drawings.remove(tab)
+        tab.canvas.releaseEngine()
+        if (active) {
+            val next = drawings.getOrNull((index - 1).coerceAtLeast(0)) ?: drawings.first()
+            showCanvas(next.canvas)
+            activeTabId = next.id
+        }
+        refreshTabs()
+        status.text = "Drawing بسته شد."
     }
 
     private fun showLayerProperties() {
