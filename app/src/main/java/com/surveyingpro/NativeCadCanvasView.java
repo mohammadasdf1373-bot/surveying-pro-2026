@@ -368,11 +368,26 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
-    public boolean beginNativePickMode() {
-        ordinateMode = false;
-        nativeDeleteMode = false;
+    /** Leaves the current native command before another interaction mode takes ownership of touches. */
+    private void deactivateNativeTools() {
+        long h = handle;
+        if (h != 0L && drawingLoaded && !released) {
+            try {
+                if (activeDrawTool >= 0) engine.nativeDraw(h, NativeBridge.DRAW_INPUT_CLEAR, 0f, 0f);
+                if (activeMeasureTool >= 0) engine.nativeMeasure(h, NativeBridge.MEASURE_CLEAR, 0f, 0f);
+            } catch (Throwable error) {
+                report("پاک‌سازی حالت قبلی ابزار native ناموفق بود: " + error.getMessage());
+            }
+        }
         activeDrawTool = -1;
         activeMeasureTool = -1;
+        ordinateMode = false;
+        alignedDimensionPending = false;
+    }
+
+    public boolean beginNativePickMode() {
+        deactivateNativeTools();
+        nativeDeleteMode = false;
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         nativePickMode = true;
         report("انتخاب عارضه native فعال شد؛ روی یک نقطه از عارضه بزن.");
@@ -381,10 +396,8 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Starts a real native edit-pick followed by the engine's delete action. */
     public boolean beginNativeDeleteMode() {
-        ordinateMode = false;
+        deactivateNativeTools();
         nativePickMode = false;
-        activeDrawTool = -1;
-        activeMeasureTool = -1;
         if (!isDrawingLoaded()) { report("ابتدا یک نقشه را در بوم uCAD باز کن."); return false; }
         nativeDeleteMode = true;
         report("حذف عارضه native فعال شد؛ روی عارضه موردنظر بزن.");
@@ -469,7 +482,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
 
     public boolean activateDrawTool(int tool) {
-        ordinateMode = false;
+        deactivateNativeTools();
         nativePickMode = false;
         nativeDeleteMode = false;
         long h = handle;
@@ -490,7 +503,7 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     public boolean activateMeasureTool(int tool) {
-        ordinateMode = false;
+        deactivateNativeTools();
         nativePickMode = false;
         nativeDeleteMode = false;
         long h = handle;
@@ -512,6 +525,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Starts the native point-coordinate measurement mode used by Ordinate. */
     public boolean activateOrdinateTool() {
+        deactivateNativeTools();
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
@@ -536,7 +550,7 @@ public final class NativeCadCanvasView extends SurfaceView
 
     /** Start Aligned as a fresh native distance measurement, then commit it as a dimension. */
     public boolean activateAlignedDimensionTool() {
-        ordinateMode = false;
+        deactivateNativeTools();
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
             report("ابتدا یک نقشه را در بوم uCAD باز کن.");
