@@ -183,6 +183,7 @@ class MainActivity : Activity() {
     private var drawMode = DrawMode.POINTS
     // Live measurements are connected automatically until Finish Line is pressed.
     private var autoLineEnabled = true
+    private var manualLineMode = false
     private var snapEnabled = false
     private val action = "com.surveyingpro.USB_PERMISSION"
 
@@ -258,6 +259,71 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         root.addView(toolsPanel, LinearLayout.LayoutParams(-1, -2))
+        // Always-visible drawing controls; LINE/POLYLINE are no longer hidden in a category.
+        val quickDrawBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(15, 27, 42))
+                cornerRadius = dp(9).toFloat()
+                setStroke(dp(1), Color.rgb(0, 170, 160))
+            }
+        }
+        fun quickDrawButton(label: String, tint: Int, action: () -> Unit) {
+            quickDrawBar.addView(Button(this).apply {
+                text = label
+                textSize = 12f
+                isAllCaps = false
+                minHeight = dp(42)
+                setTextColor(Color.WHITE)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(tint)
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+        quickDrawButton("LINE", Color.rgb(0, 125, 165)) {
+            if (isNativeCanvasActive()) {
+                nativeCadCanvas.deactivateSurveyNativeInput()
+                nativeSurveyToolOverlay.activateLine()
+            } else {
+                manualLineMode = true
+                autoLineEnabled = false
+                activeLine.clear()
+                plot.mode = PlotView.Mode.POLYLINE
+                plot.setData(points, lines, activeLine, designSurface)
+                status.text = "LINE فعال است؛ نقطه شروع و سپس نقطه پایان را روی نقشه لمس کن."
+            }
+        }
+        quickDrawButton("POLYLINE", Color.rgb(0, 135, 105)) {
+            if (isNativeCanvasActive()) {
+                nativeCadCanvas.deactivateSurveyNativeInput()
+                nativeSurveyToolOverlay.activatePolyline()
+            } else {
+                manualLineMode = false
+                autoLineEnabled = false
+                activeLine.clear()
+                plot.mode = PlotView.Mode.POLYLINE
+                plot.setData(points, lines, activeLine, designSurface)
+                polylineLengthPanel.visibility = View.VISIBLE
+                updatePolylineLengthPanel()
+                status.text = "POLYLINE فعال است؛ رأس‌ها را انتخاب کن و FINISH را بزن."
+            }
+        }
+        quickDrawButton("FINISH", Color.rgb(38, 104, 139)) {
+            if (isNativeCanvasActive()) nativeSurveyToolOverlay.finish(false)
+            else { manualLineMode = false; finishLine(); plot.mode = PlotView.Mode.POINTS }
+        }
+        quickDrawButton("UNDO", Color.rgb(102, 79, 125)) {
+            if (isNativeCanvasActive()) {
+                if (!nativeSurveyToolOverlay.undo()) nativeCadCanvas.undoNativeToolStep()
+            } else undo()
+        }
+        root.addView(quickDrawBar, LinearLayout.LayoutParams(-1, dp(52)).apply {
+            topMargin = dp(3)
+            bottomMargin = dp(3)
+        })
 
         fun toolGroup(title: String, actions: List<Pair<String, () -> Unit>>) {
             // Keep the selected renderer stable while tool groups are opened.
@@ -585,7 +651,14 @@ class MainActivity : Activity() {
             if (drawMode == DrawMode.FREE) addVertex(vertex)
         }
         plot.onPolylineTap = { vertex ->
-            if (plot.mode == PlotView.Mode.POLYLINE) addVertex(vertex)
+            if (plot.mode == PlotView.Mode.POLYLINE) {
+                addVertex(vertex)
+                if (manualLineMode && activeLine.size >= 2) {
+                    manualLineMode = false
+                    finishLine()
+                    plot.mode = PlotView.Mode.POINTS
+                }
+            }
         }
         plot.onQuickSelection = { selection -> showSelectionActions(selection) }
         // Keep the original ALIGN/COPY group-selection path unchanged.
