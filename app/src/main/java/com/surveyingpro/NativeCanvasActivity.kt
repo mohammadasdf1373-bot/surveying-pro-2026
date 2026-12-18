@@ -80,18 +80,47 @@ class NativeCanvasActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
         }
-        header.addView(newDrawingButton, LinearLayout.LayoutParams(dp(104), dp(42)).apply { marginEnd = dp(5) })
         layerButton = actionButton("لایه‌بندی", Color.rgb(48, 82, 112)) { showLayerProperties() }
         header.addView(layerButton, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(5) })
-        val openButton = actionButton("OPEN FILE", Color.rgb(0, 130, 166)) { chooseDrawingFile() }
-        header.addView(openButton, LinearLayout.LayoutParams(-2, dp(42)))
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
+        val commandBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(4), dp(3), dp(4))
+            background = rounded(Color.rgb(232, 236, 240), Color.rgb(215, 221, 226))
+        }
+        fun addCommand(symbol: String, label: String, action: () -> Unit) {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setOnClickListener { action() }
+            }
+            item.addView(TextView(this).apply {
+                text = symbol; textSize = 23f; gravity = Gravity.CENTER
+                setTextColor(Color.rgb(28, 39, 50))
+            }, LinearLayout.LayoutParams(-1, dp(32)))
+            item.addView(TextView(this).apply {
+                text = label; textSize = 9f; gravity = Gravity.CENTER
+                setTextColor(Color.rgb(55, 67, 78))
+            }, LinearLayout.LayoutParams(-1, dp(17)))
+            commandBar.addView(item, LinearLayout.LayoutParams(0, dp(51), 1f))
+        }
+        addCommand("▤➜", "Export Data") { exportDrawing() }
+        addCommand("↶", "Undo") { if (::canvas.isInitialized) canvas.undoNative(false) }
+        addCommand("📂", "Open File") { chooseDrawingFile() }
+        addCommand("▣", "Total Station") { showTotalStationOptions() }
+        root.addView(commandBar, LinearLayout.LayoutParams(-1, dp(57)).apply { topMargin = dp(4) })
 
         tabsStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(5), 0, dp(2))
         }
+        newDrawingButton = actionButton("+", Color.rgb(35, 47, 58)) { createDrawingTab() }.apply {
+            textSize = 23f
+            minWidth = 0
+        }
+        tabsStrip.addView(newDrawingButton, LinearLayout.LayoutParams(dp(42), dp(38)).apply { marginEnd = dp(6) })
         root.addView(tabsStrip, LinearLayout.LayoutParams(-1, dp(48)))
 
         status = TextView(this).apply {
@@ -271,6 +300,27 @@ class NativeCanvasActivity : Activity() {
             chip.addView(close, LinearLayout.LayoutParams(dp(27), dp(38)))
             tabsStrip.addView(chip, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) })
         }
+    }
+
+    private fun exportDrawing() {
+        if (!canvas.isDrawingLoaded()) { status.text = "ابتدا یک Drawing باز کن."; return }
+        val choices = arrayOf("DWG", "DXF")
+        AlertDialog.Builder(this).setTitle("Export Data").setItems(choices) { _, which ->
+            val dwg = which == 0
+            val ext = if (dwg) "dwg" else "dxf"
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = if (dwg) "application/acad" else "application/dxf"
+                putExtra(Intent.EXTRA_TITLE, (drawings.firstOrNull { it.id == activeTabId }?.name ?: "drawing") + "." + ext)
+            }
+            startActivityForResult(intent, if (dwg) REQUEST_EXPORT_DWG else REQUEST_EXPORT_DXF)
+        }.show()
+    }
+
+    private fun showTotalStationOptions() {
+        AlertDialog.Builder(this).setTitle("Total Station")
+            .setMessage("اتصال USB/RS232 و چراغ وضعیت در مرحلهٔ بعد به سرویس سریال موجود متصل می‌شود. در این نسخه هنوز فرمان اتصال از این دکمه اجرا نمی‌شود.")
+            .setPositiveButton("متوجه شدم", null).show()
     }
 
     private fun closeDrawingTab(tab: DrawingTab) {
@@ -512,8 +562,16 @@ class NativeCanvasActivity : Activity() {
     @Deprecated("Deprecated by Android; retained for compatibility with the current minSdk and project setup.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_OPEN_DRAWING || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
+        if (requestCode == REQUEST_EXPORT_DWG || requestCode == REQUEST_EXPORT_DXF) {
+            val name = queryDisplayName(uri) ?: "drawing"
+            canvas.saveNativeDrawing(uri, name, requestCode == REQUEST_EXPORT_DWG) { _, message ->
+                status.text = message
+            }
+            return
+        }
+        if (requestCode != REQUEST_OPEN_DRAWING) return
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) { }
