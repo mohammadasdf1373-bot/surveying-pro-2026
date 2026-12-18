@@ -19,6 +19,7 @@ class NativeSurveyToolOverlay(
     context: Context,
     private val screenToWorldProvider: (Float, Float) -> DoubleArray?,
     private val worldToScreenProvider: (Double, Double) -> FloatArray?,
+    private val nativeDynamicWorldPoints: () -> Array<DoubleArray>?,
     private val beginNativeDraw: (Int) -> Boolean,
     private val nativeDrawInput: (Int, Float, Float) -> String,
     private val finishNativeDraw: (Boolean) -> String,
@@ -213,6 +214,7 @@ class NativeSurveyToolOverlay(
                 if (nativeSessionActive && (tool == Tool.LINE || tool == Tool.POLYLINE)) {
                     val response = nativeDrawInput(NativeBridge.DRAW_INPUT_HOVER, cursorX, cursorY)
                     if (nativeFailed(response)) status(response)
+                    else nativeDynamicWorldPoints()?.lastOrNull()?.let { liveWorld = it }
                 }
                 if (tool == Tool.COORDINATE && liveWorld != null) {
                     status("E ${fmt(liveWorld!![0])} m   N ${fmt(liveWorld!![1])} m")
@@ -223,8 +225,8 @@ class NativeSurveyToolOverlay(
             MotionEvent.ACTION_UP -> {
                 val x = event.x
                 val y = cursorScreenY(event.y)
-                val point = worldAt(x, y)
-                if (point == null) {
+                var point = worldAt(x, y)
+                if (point == null && tool != Tool.COORDINATE) {
                     status("تبدیل مختصات با Viewport واقعی uCAD ناموفق بود؛ نقطه ثبت نشد.")
                     return true
                 }
@@ -239,16 +241,28 @@ class NativeSurveyToolOverlay(
                             status(hover)
                             return true
                         }
+                        // Native hover runs the engine's SnapCursor. Capture its projected
+                        // endpoints and invert them back to world coordinates so the
+                        // verifier compares the actual snapped CAD vertices, not raw finger XY.
+                        val snapped = nativeDynamicWorldPoints()
+                        if (snapped != null && snapped.size >= 2) {
+                            if (vertices.isNotEmpty()) vertices[vertices.lastIndex] = snapped[0]
+                            point = snapped[1]
+                        }
+                        if (point == null) {
+                            status("مختصات رأس از SnapCursor موتور uCAD قابل بازیابی نبود؛ رأس ثبت نشد.")
+                            return true
+                        }
                         val tap = nativeDrawInput(NativeBridge.DRAW_INPUT_TAP, x, y)
                         if (nativeFailed(tap)) {
                             status("$tap | رأس به فهرست موقت اضافه نشد.")
                             return true
                         }
                         vertices.add(point)
-                        status("${tool.name}: رأس ${vertices.size} به DrawSession موتور ارسال شد؛ طول ${fmt(pathLength(vertices))} متر.")
+                        status("${tool.name}: رأس ${vertices.size} با مختصات واقعی SnapCursor به DrawSession ارسال شد؛ طول ${fmt(pathLength(vertices))} متر.")
                         if (tool == Tool.LINE && vertices.size == 2) finish(false)
                     }
-                    Tool.COORDINATE -> status("مختصات: E ${fmt(point[0])} m | N ${fmt(point[1])} m")
+                    Tool.COORDINATE -> if (point != null) status("مختصات: E ${fmt(point[0])} m | N ${fmt(point[1])} m")
                     else -> Unit
                 }
                 invalidate()
