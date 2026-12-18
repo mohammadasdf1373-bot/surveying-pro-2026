@@ -243,87 +243,55 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showLayerProperties() {
-        if (!canvas.isDrawingLoaded()) {
-            status.text = "ابتدا یک Drawing باز کن."
-            return
-        }
+        if (!canvas.isDrawingLoaded()) { status.text = "ابتدا یک Drawing باز کن."; return }
         val raw = canvas.getNativeLayers()
-        if (raw.isNullOrBlank()) {
-            status.text = "موتور uCAD فهرست لایه‌ها را برنگرداند."
-            return
-        }
+        if (raw.isNullOrBlank()) { status.text = "موتور uCAD فهرست لایه‌ها را برنگرداند."; return }
         val parsed = parseLayers(raw)
-        if (parsed.isEmpty()) {
-            AlertDialog.Builder(this).setTitle("Layer Properties")
-                .setMessage(raw.take(3500))
-                .setPositiveButton("بستن", null).show()
-            return
-        }
-
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-        }
+        if (parsed.isEmpty()) { AlertDialog.Builder(this).setTitle("Layer Properties").setMessage(raw.take(3500)).setPositiveButton("بستن",null).show(); return }
+        val sheet = android.app.Dialog(this)
+        val panel = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(35,35,37)); setPadding(dp(12),dp(8),dp(12),dp(8)) }
+        val handle = View(this).apply { background=rounded(Color.rgb(105,105,108),Color.TRANSPARENT) }
+        panel.addView(handle,LinearLayout.LayoutParams(dp(42),dp(4)).apply { gravity=Gravity.CENTER; bottomMargin=dp(12) })
+        val heading = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        val title = TextView(this).apply { text="LAYER PROPERTIES"; textSize=17f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE) }
+        heading.addView(title,LinearLayout.LayoutParams(0,dp(42),1f))
+        heading.addView(TextView(this).apply { text=parsed.size.toString()+" LAYERS"; textSize=11f; setTextColor(Color.rgb(160,180,185)) })
+        panel.addView(heading)
+        val list = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         parsed.forEach { layer ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), dp(5), dp(5), dp(5))
-                background = rounded(Color.rgb(25, 39, 54), Color.rgb(53, 76, 96))
+            val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(dp(8),dp(2),dp(4),dp(2)); background=android.graphics.drawable.ColorDrawable(Color.rgb(43,43,45)) }
+            val name=TextView(this).apply {
+                text=layer.name+(if(layer.current) "  •" else ""); textSize=15f; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
+                setTextColor(if(layer.current) Color.rgb(100,220,220) else Color.WHITE); gravity=Gravity.CENTER_VERTICAL; setPadding(dp(8),0,dp(4),0)
+                setOnClickListener { val ok=canvas.setNativeCurrentLayer(layer.name); status.text=if(ok) "لایه جاری: "+layer.name else "انتخاب لایه ناموفق بود."; if(ok){sheet.dismiss();showLayerProperties()} }
             }
-            val visible = CheckBox(this).apply {
-                isChecked = layer.visible
-                buttonTintList = android.content.res.ColorStateList.valueOf(Color.rgb(50, 190, 190))
-                setOnCheckedChangeListener { _, checked ->
-                    val ok = canvas.setNativeLayerVisibility(layer.name, checked)
-                    if (!ok) isChecked = !checked
-                    status.text = if (ok) "وضعیت لایه «${layer.name}» تغییر کرد." else "تغییر وضعیت لایه انجام نشد."
-                }
+            row.addView(name,LinearLayout.LayoutParams(0,dp(54),1f))
+            val lock=TextView(this).apply {
+                text=if(layer.locked) "🔒" else "🔓"; textSize=19f; gravity=Gravity.CENTER
+                setOnClickListener { val ok=canvas.toggleNativeLayerLocked(layer.name); if(ok){text=if(layer.locked) "🔓" else "🔒";status.text=if(layer.locked) "قفل لایه «"+layer.name+"» باز شد." else "لایه «"+layer.name+"» قفل شد."} else status.text="تغییر قفل لایه انجام نشد." }
             }
-            row.addView(visible)
-            val label = TextView(this).apply {
-                text = buildString {
-                    append(layer.name)
-                    if (layer.current) append("  (Current)")
-                    val details = mutableListOf<String>()
-                    if (layer.frozen) details.add("Frozen")
-                    if (layer.locked) details.add("Locked")
-                    if (layer.colorIndex >= 0) details.add("ACI ${layer.colorIndex}")
-                    if (layer.id.isNotBlank()) details.add("#${layer.id}")
-                    if (details.isNotEmpty()) append("\n").append(details.joinToString(" · "))
-                }
-                textSize = 12f
-                setTextColor(Color.WHITE)
-                setPadding(dp(6), 0, dp(4), 0)
-                setOnClickListener {
-                    val ok = canvas.setNativeCurrentLayer(layer.name)
-                    status.text = if (ok) "لایه جاری: ${layer.name}" else "انتخاب لایه ناموفق بود."
-                }
-                setOnLongClickListener {
-                    showLayerActions(layer.name)
-                    true
-                }
+            row.addView(lock,LinearLayout.LayoutParams(dp(46),dp(50)))
+            val bulb=TextView(this).apply {
+                text=if(layer.visible) "💡" else "◌"; textSize=21f; gravity=Gravity.CENTER; alpha=if(layer.visible) 1f else .48f
+                setOnClickListener { val next=!layer.visible; val ok=canvas.setNativeLayerVisibility(layer.name,next); if(ok){text=if(next) "💡" else "◌";alpha=if(next) 1f else .48f} }
             }
-            row.addView(label, LinearLayout.LayoutParams(0, dp(46), 1f))
-            val edit = TextView(this).apply {
-                text = "⋮"
-                textSize = 23f
-                setTextColor(Color.rgb(95, 210, 220))
-                gravity = Gravity.CENTER
-                setOnClickListener { showLayerActions(layer.name) }
-            }
-            row.addView(edit, LinearLayout.LayoutParams(dp(36), dp(42)))
-            content.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply {
-                bottomMargin = dp(5)
-            })
+            row.addView(bulb,LinearLayout.LayoutParams(dp(46),dp(50)))
+            val more=TextView(this).apply { text="▱"; textSize=25f; gravity=Gravity.CENTER; setTextColor(Color.rgb(175,180,185)); setOnClickListener { showLayerActions(layer.name) } }
+            row.addView(more,LinearLayout.LayoutParams(dp(42),dp(50)))
+            row.addView(View(this).apply { setBackgroundColor(layerColor(layer.colorIndex)) },LinearLayout.LayoutParams(dp(7),dp(50)))
+            list.addView(row,LinearLayout.LayoutParams(-1,dp(55)))
+            list.addView(View(this).apply { setBackgroundColor(Color.rgb(78,78,80)) },LinearLayout.LayoutParams(-1,dp(1)))
         }
-        val scroll = ScrollView(this).apply { addView(content) }
-        AlertDialog.Builder(this).setTitle("Layer Properties · ${parsed.size} layers")
-            .setView(scroll)
-            .setNeutralButton("＋ افزودن لایه") { _, _ -> addLayerDialog() }
-            .setPositiveButton("بستن", null)
-            .show()
+        panel.addView(ScrollView(this).apply { addView(list) },LinearLayout.LayoutParams(-1,0,1f))
+        val bottom=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER }
+        bottom.addView(actionButton("＋ افزودن لایه",Color.rgb(65,75,78)){sheet.dismiss();addLayerDialog()},LinearLayout.LayoutParams(0,dp(44),1f).apply{marginEnd=dp(5)})
+        bottom.addView(actionButton("نمایش همه",Color.rgb(45,105,110)){if(canvas.showAllNativeLayers()){sheet.dismiss();showLayerProperties()}},LinearLayout.LayoutParams(0,dp(44),1f))
+        panel.addView(bottom,LinearLayout.LayoutParams(-1,dp(52)))
+        sheet.setContentView(panel); sheet.show()
+        sheet.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setLayout(-1,(resources.displayMetrics.heightPixels*.76f).toInt()); setGravity(Gravity.BOTTOM); addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND); attributes=attributes.apply{dimAmount=.45f} }
     }
+
+    private fun layerColor(aci:Int):Int=when(aci){1->Color.RED;2->Color.YELLOW;3->Color.GREEN;4->Color.CYAN;5->Color.BLUE;6->Color.MAGENTA;7->Color.WHITE;30->Color.rgb(255,127,0);else->Color.rgb(110,150,190)}
 
     private data class LayerRow(
         val name: String,

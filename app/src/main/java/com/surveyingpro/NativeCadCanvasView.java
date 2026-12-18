@@ -750,6 +750,18 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /** Toggle native uCAD lock state for one layer. */
+    public boolean toggleNativeLayerLocked(String name) {
+        long h=handle;
+        if(h==0L || !drawingLoaded || released || name==null || name.trim().isEmpty()) return false;
+        try {
+            if(!engine.nativeLayerActionAllowed(h,name.trim(),NativeBridge.LAYER_TOGGLE_LOCKED)) return false;
+            boolean ok=engine.nativeLayerAction(h,name.trim(),NativeBridge.LAYER_TOGGLE_LOCKED);
+            if(ok) scheduleFrame();
+            return ok;
+        } catch(Throwable error) { report("تغییر قفل لایه ناموفق بود: "+error.getMessage()); return false; }
+    }
+
     public String renameNativeLayer(String from, String to) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) return "نقشه‌ای در uCAD باز نیست.";
