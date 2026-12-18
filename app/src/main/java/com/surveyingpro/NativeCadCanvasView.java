@@ -628,15 +628,14 @@ public final class NativeCadCanvasView extends SurfaceView
             return false;
         }
         try {
-            // End other active interaction modes before starting a fresh DrawSession.
-            if (nativePickMode) engine.nativeEdit(h, 5, 0f, 0f);
-            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
-            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
-            // Clear stale hover/preview vertices; this does not delete committed geometry.
-            engine.nativeDraw(h, 5, 0f, 0f);
+            // Keep the native DrawSession activation sequence minimal.
+            // The pinned uCAD engine's established path is setTool -> hover -> tap.
+            // Do not issue speculative finish/clear actions before setTool:
+            // those actions mutate DrawSession state and are unnecessary for LINE/POLYLINE.
             engine.nativeDrawTool(h, tool);
             pendingNativeText = null;
             pendingNativeTextHeight = Double.NaN;
+            if (nativePickMode) engine.nativeEdit(h, 5, 0f, 0f);
             nativePickMode = false;
             activeNativeEditMode = -1;
             nativeMeasureToolActive = false;
