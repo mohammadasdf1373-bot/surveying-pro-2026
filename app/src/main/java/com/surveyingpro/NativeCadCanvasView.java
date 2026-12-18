@@ -791,35 +791,77 @@ public final class NativeCadCanvasView extends SurfaceView
         return count;
     }
 
-    /** Verify both a new exported line feature and the exact captured world-coordinate sequence. */
-    public boolean verifySurveyNativeLine(int beforeCount, double[][] expected) {
-        if (beforeCount < 0 || expected == null || expected.length < 2) return false;
+    /** Snapshot the existing native line geometries; signatures are counted as a multiset
+     * so a newly-created duplicate of an existing line is still distinguishable. */
+    public String[] nativeLineFeatureSnapshotForVerification() {
         org.json.JSONObject root = readNativeDrawingGeoJson();
-        if (root == null) return false;
+        if (root == null) return null;
         org.json.JSONArray features = root.optJSONArray("features");
-        if (features == null) return false;
-        int afterCount = 0;
-        boolean exactMatch = false;
+        if (features == null) return null;
+        java.util.ArrayList<String> snapshot = new java.util.ArrayList<>();
         for (int i = 0; i < features.length(); i++) {
             org.json.JSONObject feature = features.optJSONObject(i);
             org.json.JSONObject geometry = feature == null ? null : feature.optJSONObject("geometry");
             if (geometry == null) continue;
             String type = geometry.optString("type", "");
-            if ("LineString".equalsIgnoreCase(type) || "MultiLineString".equalsIgnoreCase(type)) {
-                afterCount++;
-                org.json.JSONArray coordinates = geometry.optJSONArray("coordinates");
-                if (coordinates != null && nativeCoordinatesMatch(coordinates, expected)) exactMatch = true;
-                if ("MultiLineString".equalsIgnoreCase(type) && coordinates != null) {
-                    for (int part = 0; part < coordinates.length(); part++) {
-                        org.json.JSONArray segment = coordinates.optJSONArray(part);
-                        if (segment != null && nativeCoordinatesMatch(segment, expected)) exactMatch = true;
+            if (!"LineString".equalsIgnoreCase(type) && !"MultiLineString".equalsIgnoreCase(type)) continue;
+            org.json.JSONArray coordinates = geometry.optJSONArray("coordinates");
+            snapshot.add(type.toLowerCase(java.util.Locale.ROOT) + "|" + (coordinates == null ? "" : coordinates.toString()));
+        }
+        return snapshot.toArray(new String[0]);
+    }
+
+    /** Verify the expected coordinates belong to a line geometry absent from the pre-draw snapshot. */
+    public boolean verifySurveyNativeLine(String[] beforeSnapshot, double[][] expected) {
+        if (beforeSnapshot == null || expected == null || expected.length < 2) return false;
+        org.json.JSONObject root = readNativeDrawingGeoJson();
+        if (root == null) return false;
+        org.json.JSONArray features = root.optJSONArray("features");
+        if (features == null) return false;
+
+        java.util.HashMap<String, Integer> baselineOccurrences = new java.util.HashMap<>();
+        for (String signature : beforeSnapshot) {
+            if (signature != null) baselineOccurrences.put(signature,
+                    baselineOccurrences.getOrDefault(signature, 0) + 1);
+        }
+
+        int afterCount = 0;
+        int newlyAddedCount = 0;
+        boolean exactNewEntityMatch = false;
+        for (int i = 0; i < features.length(); i++) {
+            org.json.JSONObject feature = features.optJSONObject(i);
+            org.json.JSONObject geometry = feature == null ? null : feature.optJSONObject("geometry");
+            if (geometry == null) continue;
+            String type = geometry.optString("type", "");
+            if (!"LineString".equalsIgnoreCase(type) && !"MultiLineString".equalsIgnoreCase(type)) continue;
+            afterCount++;
+            org.json.JSONArray coordinates = geometry.optJSONArray("coordinates");
+            String signature = type.toLowerCase(java.util.Locale.ROOT) + "|"
+                    + (coordinates == null ? "" : coordinates.toString());
+            int oldOccurrences = baselineOccurrences.getOrDefault(signature, 0);
+            if (oldOccurrences > 0) {
+                if (oldOccurrences == 1) baselineOccurrences.remove(signature);
+                else baselineOccurrences.put(signature, oldOccurrences - 1);
+                continue;
+            }
+
+            newlyAddedCount++;
+            if (coordinates != null && nativeCoordinatesMatch(coordinates, expected)) {
+                exactNewEntityMatch = true;
+            }
+            if ("MultiLineString".equalsIgnoreCase(type) && coordinates != null) {
+                for (int part = 0; part < coordinates.length(); part++) {
+                    org.json.JSONArray segment = coordinates.optJSONArray(part);
+                    if (segment != null && nativeCoordinatesMatch(segment, expected)) {
+                        exactNewEntityMatch = true;
                     }
                 }
             }
         }
-        boolean verified = afterCount > beforeCount && exactMatch;
-        report("DRAW_DIAG EXPORT_VERIFY | before=" + beforeCount + " | after=" + afterCount
-                + " | exactCoordinates=" + exactMatch + " | verified=" + verified);
+        boolean verified = newlyAddedCount > 0 && exactNewEntityMatch;
+        report("DRAW_DIAG EXPORT_VERIFY | baselineLines=" + beforeSnapshot.length
+                + " | afterLines=" + afterCount + " | newlyAdded=" + newlyAddedCount
+                + " | exactNewEntityCoordinates=" + exactNewEntityMatch + " | verified=" + verified);
         return verified;
     }
 
