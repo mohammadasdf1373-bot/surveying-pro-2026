@@ -47,6 +47,8 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile int activeNativeEditMode = -1;
     private volatile boolean nativeDrawToolActive;
     private volatile int activeNativeDrawTool = -1;
+    private volatile String pendingNativeText;
+    private volatile double pendingNativeTextHeight = Double.NaN;
     private volatile boolean nativeMeasureToolActive;
     private volatile int activeNativeMeasureTool = -1;
     private final Object nativeDrawLock = new Object();
@@ -549,6 +551,53 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    public double nativeDrawTextHeight() {
+        long h = handle;
+        if (h == 0L || released) return 2.5;
+        try {
+            double value = engine.nativeDrawTextHeight(h);
+            return Double.isFinite(value) && value > 0.0 ? value : 2.5;
+        } catch (Throwable error) {
+            return 2.5;
+        }
+    }
+
+    /** Start a native text placement; the text is committed at the next map tap. */
+    public boolean activateTextPlacement(String text, double height) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || text == null || text.trim().isEmpty()) {
+            report("متن یا نقشه برای درج آماده نیست.");
+            return false;
+        }
+        try {
+            if (nativeMeasureToolActive) engine.nativeMeasure(h, NativeBridge.MEASURE_COMMIT, 0f, 0f);
+            if (nativeDrawToolActive) engine.nativeDraw(h, 3, 0f, 0f);
+            if (nativePickMode) engine.nativeEdit(h, 5, 0f, 0f);
+            engine.nativeDraw(h, 5, 0f, 0f);
+            engine.nativeDrawTool(h, NativeBridge.DRAW_TEXT);
+            pendingNativeText = text.trim();
+            pendingNativeTextHeight = Double.isFinite(height) && height > 0.0 ? height : nativeDrawTextHeight();
+            nativePickMode = false;
+            activeNativeEditMode = -1;
+            nativeMeasureToolActive = false;
+            activeNativeMeasureTool = -1;
+            ordinateMode = false;
+            alignedDimensionPending = false;
+            activeNativeDrawTool = NativeBridge.DRAW_TEXT;
+            nativeDrawToolActive = true;
+            report("متن آماده است؛ محل درج آن را روی نقشه لمس کن.");
+            scheduleFrame();
+            return true;
+        } catch (Throwable error) {
+            pendingNativeText = null;
+            pendingNativeTextHeight = Double.NaN;
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
+            report("فعال‌سازی درج متن ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
     public boolean activateDrawTool(int tool) {
         long h = handle;
         if (h == 0L || !drawingLoaded || released) {
@@ -566,6 +615,8 @@ public final class NativeCadCanvasView extends SurfaceView
             // Clear stale hover/preview vertices; this does not delete committed geometry.
             engine.nativeDraw(h, 5, 0f, 0f);
             engine.nativeDrawTool(h, tool);
+            pendingNativeText = null;
+            pendingNativeTextHeight = Double.NaN;
             nativePickMode = false;
             activeNativeEditMode = -1;
             nativeMeasureToolActive = false;
@@ -789,6 +840,14 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean finishNativeDraw() {
         long h = handle;
+        if (activeNativeDrawTool == NativeBridge.DRAW_TEXT && pendingNativeText != null) {
+            pendingNativeText = null;
+            pendingNativeTextHeight = Double.NaN;
+            nativeDrawToolActive = false;
+            activeNativeDrawTool = -1;
+            report("درج متن پیش از انتخاب محل لغو شد.");
+            return true;
+        }
         if (h == 0L || !drawingLoaded || released) {
             report("برای پایان ترسیم، ابتدا نقشه‌ای در uCAD باز کن.");
             return false;
@@ -813,6 +872,8 @@ public final class NativeCadCanvasView extends SurfaceView
 
     public boolean cancelNativeDraw() {
         long h = handle;
+        pendingNativeText = null;
+        pendingNativeTextHeight = Double.NaN;
         if (h == 0L || !drawingLoaded || released) return false;
         try {
             synchronized (nativeDrawLock) {
@@ -1128,6 +1189,42 @@ public final class NativeCadCanvasView extends SurfaceView
 
         // Drawing tools use native DrawSession events; nativeTouch is only the camera gesture path.
         if (nativeDrawToolActive) {
+            if (activeNativeDrawTool == NativeBridge.DRAW_TEXT && pendingNativeText != null) {
+                try {
+                    switch (action) {
+                        case MotionEvent.ACTION_DOWN:
+                        case MotionEvent.ACTION_MOVE:
+                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                            break;
+                        case MotionEvent.ACTION_UP:
+                            engine.nativeDraw(h, 0, event.getX(0), event.getY(0));
+                            boolean placed = engine.nativeDrawText(h, pendingNativeText, pendingNativeTextHeight);
+                            pendingNativeText = null;
+                            pendingNativeTextHeight = Double.NaN;
+                            nativeDrawToolActive = false;
+                            activeNativeDrawTool = -1;
+                            report(placed ? "متن در نقشه درج شد." : "موتور uCAD درج متن را نپذیرفت.");
+                            scheduleFrame();
+                            break;
+                        case MotionEvent.ACTION_CANCEL:
+                            pendingNativeText = null;
+                            pendingNativeTextHeight = Double.NaN;
+                            nativeDrawToolActive = false;
+                            activeNativeDrawTool = -1;
+                            report("درج متن لغو شد.");
+                            break;
+                        default:
+                            break;
+                    }
+                } catch (Throwable error) {
+                    pendingNativeText = null;
+                    pendingNativeTextHeight = Double.NaN;
+                    nativeDrawToolActive = false;
+                    activeNativeDrawTool = -1;
+                    report("درج متن ناموفق بود: " + error.getMessage());
+                }
+                return true;
+            }
             try {
                 synchronized (nativeDrawLock) {
                     switch (action) {

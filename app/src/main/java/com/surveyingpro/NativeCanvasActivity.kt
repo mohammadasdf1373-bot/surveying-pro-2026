@@ -365,14 +365,48 @@ class NativeCanvasActivity : Activity() {
             }.show()
     }
 
+    private fun showTextAnnotationDialog() {
+        val textInput = EditText(this).apply {
+            hint = "متن یادداشت"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        }
+        val defaultHeight = canvas.nativeDrawTextHeight()
+        val heightInput = EditText(this).apply {
+            hint = "ارتفاع متن"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText(defaultHeight.toString())
+            setSingleLine(true)
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+            addView(textInput, LinearLayout.LayoutParams(-1, dp(82)))
+            addView(heightInput, LinearLayout.LayoutParams(-1, dp(52)))
+        }
+        AlertDialog.Builder(this).setTitle("درج متن روی نقشه").setView(panel)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("انتخاب محل درج") { _, _ ->
+                val value = textInput.text.toString().trim()
+                val height = heightInput.text.toString().toDoubleOrNull() ?: defaultHeight
+                if (value.isBlank()) status.text = "متن یادداشت خالی است."
+                else if (height <= 0.0) status.text = "ارتفاع متن باید بزرگ‌تر از صفر باشد."
+                else canvas.activateTextPlacement(value, height)
+            }.show()
+    }
+
     private fun showDrawTools() {
         pauseLiveAutoLine()
-        val options = arrayOf("LINE", "POLYLINE", "POINT", "CIRCLE", "RECTANGLE", "TEXT", "ARROW", "CLOUD", "PEN")
+        val options = arrayOf("LINE", "POLYLINE", "POINT", "CIRCLE", "RECTANGLE", "TEXT", "ARROW", "CLOUD", "PEN", "HATCH")
         val tools = intArrayOf(NativeBridge.DRAW_LINE, NativeBridge.DRAW_POLYLINE,
             NativeBridge.DRAW_POINT, NativeBridge.DRAW_CIRCLE, NativeBridge.DRAW_RECT,
-            NativeBridge.DRAW_TEXT, NativeBridge.DRAW_ARROW, NativeBridge.DRAW_CLOUD, NativeBridge.DRAW_PEN)
+            NativeBridge.DRAW_TEXT, NativeBridge.DRAW_ARROW, NativeBridge.DRAW_CLOUD,
+            NativeBridge.DRAW_PEN, NativeBridge.DRAW_HATCH)
         AlertDialog.Builder(this).setTitle("Draw").setItems(options) { _, which ->
-            canvas.activateDrawTool(tools[which])
+            if (tools[which] == NativeBridge.DRAW_TEXT) showTextAnnotationDialog()
+            else canvas.activateDrawTool(tools[which])
         }.show()
     }
 
@@ -382,7 +416,8 @@ class NativeCanvasActivity : Activity() {
         val tools = intArrayOf(NativeBridge.DRAW_TEXT, NativeBridge.DRAW_ARROW,
             NativeBridge.DRAW_CLOUD, NativeBridge.DRAW_POINT)
         AlertDialog.Builder(this).setTitle("Annotation").setItems(options) { _, which ->
-            canvas.activateDrawTool(tools[which])
+            if (tools[which] == NativeBridge.DRAW_TEXT) showTextAnnotationDialog()
+            else canvas.activateDrawTool(tools[which])
         }.show()
     }
 
