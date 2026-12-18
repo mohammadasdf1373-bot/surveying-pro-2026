@@ -197,6 +197,78 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /**
+     * Convert overlay-local screen coordinates through the engine's own
+     * world-to-screen transform. Newton iteration inverts the native transform,
+     * including viewport scale/rotation, instead of assuming a rectangular
+     * linear mapping from visible extents.
+     */
+    public double[] nativeScreenToWorld(float screenX, float screenY) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || !surfaceReady
+                || getWidth() <= 0 || getHeight() <= 0
+                || !Float.isFinite(screenX) || !Float.isFinite(screenY)) return null;
+        try {
+            double[] bounds = engine.nativeVisibleWorld(h);
+            if (bounds == null || bounds.length < 4) return null;
+            double minX = Math.min(bounds[0], bounds[2]);
+            double maxX = Math.max(bounds[0], bounds[2]);
+            double minY = Math.min(bounds[1], bounds[3]);
+            double maxY = Math.max(bounds[1], bounds[3]);
+            if (!Double.isFinite(minX) || !Double.isFinite(maxX)
+                    || !Double.isFinite(minY) || !Double.isFinite(maxY)
+                    || maxX - minX <= 1e-12 || maxY - minY <= 1e-12) return null;
+            double wx = (minX + maxX) * 0.5;
+            double wy = (minY + maxY) * 0.5;
+            for (int i = 0; i < 12; i++) {
+                float[] p = engine.nativeWorldToScreen(h, wx, wy);
+                if (p == null || p.length < 2 || !Float.isFinite(p[0]) || !Float.isFinite(p[1])) return null;
+                double ex = screenX - p[0];
+                double ey = screenY - p[1];
+                if (Math.hypot(ex, ey) <= 0.35) return new double[]{wx, wy, 0.0};
+                double stepX = Math.max((maxX - minX) * 1e-6, 1e-5);
+                double stepY = Math.max((maxY - minY) * 1e-6, 1e-5);
+                float[] px = engine.nativeWorldToScreen(h, wx + stepX, wy);
+                float[] py = engine.nativeWorldToScreen(h, wx, wy + stepY);
+                if (px == null || py == null || px.length < 2 || py.length < 2) return null;
+                double a = (px[0] - p[0]) / stepX;
+                double c = (px[1] - p[1]) / stepX;
+                double b = (py[0] - p[0]) / stepY;
+                double d = (py[1] - p[1]) / stepY;
+                double det = a * d - b * c;
+                if (!Double.isFinite(det) || Math.abs(det) < 1e-15) return null;
+                double dx = (d * ex - b * ey) / det;
+                double dy = (-c * ex + a * ey) / det;
+                if (!Double.isFinite(dx) || !Double.isFinite(dy)
+                        || Math.abs(dx) > (maxX - minX) * 2.0
+                        || Math.abs(dy) > (maxY - minY) * 2.0) return null;
+                wx += dx;
+                wy += dy;
+            }
+            float[] check = engine.nativeWorldToScreen(h, wx, wy);
+            if (check != null && check.length >= 2
+                    && Math.hypot(screenX - check[0], screenY - check[1]) <= 1.5) {
+                return new double[]{wx, wy, 0.0};
+            }
+            return null;
+        } catch (Throwable error) {
+            report("تبدیل مختصات با ماتریس واقعی uCAD ناموفق بود: " + error.getMessage());
+            return null;
+        }
+    }
+
+    public float[] nativeWorldToScreenPoint(double worldX, double worldY) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try {
+            float[] point = engine.nativeWorldToScreen(h, worldX, worldY);
+            return point != null && point.length >= 2 ? point : null;
+        } catch (Throwable error) {
+            report("تبدیل مختصات نمایشی uCAD ناموفق بود: " + error.getMessage());
+            return null;
+        }
+    }
+
     public void refreshAfterSurveyToolImport() { scheduleFrame(); }
 
 
