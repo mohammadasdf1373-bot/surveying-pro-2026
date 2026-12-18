@@ -89,6 +89,8 @@ class NativeSurveyToolOverlay(
         cursorVisible = false
         liveWorld = null
         visibility = VISIBLE
+        bringToFront()
+        requestFocus()
         status("DRAW_DIAG TOOL_SELECTED | tool=${next.name} | baselineLineFeatures=$before | overlay=${width}x$height | session=ACTIVE")
         invalidate()
     }
