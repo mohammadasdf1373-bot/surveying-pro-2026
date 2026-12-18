@@ -267,6 +267,7 @@ class NativeCanvasActivity : Activity() {
         setContentView(root)
         refreshTabs()
         registerUsbBroadcasts()
+        updateConnectionLamp(false)
     }
 
     private fun showDimensionTools() {

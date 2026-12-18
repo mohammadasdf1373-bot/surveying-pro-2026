@@ -71,6 +71,7 @@ public final class NativeCadCanvasView extends SurfaceView
         this.listener = listener;
         this.engine = new NativeBridge();
         setFocusable(true);
+        setClickable(true);
         getHolder().addCallback(this);
         this.scaleDetector = new ScaleGestureDetector(context,
             new ScaleGestureDetector.SimpleOnScaleGestureListener() {
