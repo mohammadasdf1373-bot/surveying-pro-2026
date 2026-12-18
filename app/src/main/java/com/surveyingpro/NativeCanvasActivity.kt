@@ -261,7 +261,7 @@ class NativeCanvasActivity : Activity() {
     }
 
     private fun showEditTools() {
-        val options = arrayOf("انتخاب عارضه و مشاهده مشخصات", "Undo", "Redo")
+        val options = arrayOf("انتخاب عارضه و ویرایش مشخصات", "Undo", "Redo")
         AlertDialog.Builder(this).setTitle("Edit").setItems(options) { _, which ->
             when (which) {
                 0 -> canvas.beginNativePickMode()
@@ -269,6 +269,62 @@ class NativeCanvasActivity : Activity() {
                 2 -> canvas.undoNative(true)
             }
         }.show()
+    }
+
+    private fun showNativeSelectionEditor(raw: String) {
+        val properties = try {
+            if (raw.trim().startsWith("{")) JSONObject(raw) else null
+        } catch (_: Exception) { null }
+        if (properties == null || properties.length() == 0) {
+            AlertDialog.Builder(this).setTitle("مشخصات عارضه انتخاب‌شده")
+                .setMessage(raw.take(5000))
+                .setPositiveButton("ویرایش دستی") { _, _ -> showManualNativePropertyEditor() }
+                .setNegativeButton("بستن", null).show()
+            return
+        }
+        val keys = mutableListOf<String>()
+        val iterator = properties.keys()
+        while (iterator.hasNext()) keys.add(iterator.next())
+        val labels = keys.map { key -> "${key}  =  ${properties.opt(key)}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("مشخصات عارضه · انتخاب ویژگی")
+            .setItems(labels) { _, index ->
+                val key = keys[index]
+                val input = EditText(this).apply {
+                    setSingleLine(true)
+                    setText(properties.optString(key))
+                    setSelection(text.length)
+                }
+                AlertDialog.Builder(this).setTitle("ویرایش ${key}").setView(input)
+                    .setNegativeButton("انصراف", null)
+                    .setPositiveButton("اعمال") { _, _ ->
+                        val accepted = canvas.setNativeSelectionProperty(key, input.text.toString())
+                        status.text = if (accepted) canvas.applyNativeSelectionEdits()
+                            else "موتور uCAD این ویژگی یا مقدار را نپذیرفت."
+                        canvas.refreshNativeFrame()
+                    }.show()
+            }.setNegativeButton("ویرایش دستی") { _, _ -> showManualNativePropertyEditor() }
+            .show()
+    }
+
+    private fun showManualNativePropertyEditor() {
+        val keyInput = EditText(this).apply { hint = "نام دقیق ویژگی در موتور uCAD"; setSingleLine(true) }
+        val valueInput = EditText(this).apply { hint = "مقدار جدید"; setSingleLine(true) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+            addView(keyInput, LinearLayout.LayoutParams(-1, dp(52)))
+            addView(valueInput, LinearLayout.LayoutParams(-1, dp(52)))
+        }
+        AlertDialog.Builder(this).setTitle("ویرایش ویژگی native").setView(panel)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("اعمال") { _, _ ->
+                val key = keyInput.text.toString().trim()
+                val value = valueInput.text.toString()
+                val accepted = canvas.setNativeSelectionProperty(key, value)
+                status.text = if (accepted) canvas.applyNativeSelectionEdits()
+                    else "ویرایش انجام نشد؛ نام ویژگی را بررسی کن."
+                canvas.refreshNativeFrame()
+            }.show()
     }
 
     private fun showDrawTools() {
@@ -374,7 +430,7 @@ class NativeCanvasActivity : Activity() {
                         val message = intent.getStringExtra(UsbSerialService.EXTRA_MESSAGE).orEmpty()
                         status.text = message
                         val connected = message.contains("اتصال پایدار برقرار است") ||
-                            message.contains("دادهٔ سریال دریافت شد")
+                            message.contains("دادهٔ سریال دریافت شد") || message.contains("USB متصل است")
                         updateConnectionLamp(connected)
                     }
                     UsbSerialService.ACTION_DATA -> {
@@ -937,6 +993,10 @@ class NativeCanvasActivity : Activity() {
 
     private fun onCanvasStatus(source: NativeCadCanvasView, message: String) {
         if (!::status.isInitialized || !::canvas.isInitialized || source !== canvas) return
+        if (message.startsWith("NATIVE_SELECTION:")) {
+            showNativeSelectionEditor(message.substringAfter("NATIVE_SELECTION:"))
+            return
+        }
         status.text = message
         if (!source.isDrawingLoaded()) return
         val name = pendingTabName ?: return

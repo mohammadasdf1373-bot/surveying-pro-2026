@@ -387,6 +387,44 @@ public final class NativeCadCanvasView extends SurfaceView
         }
     }
 
+    /** Read editable properties of the object most recently selected by native uCAD. */
+    public String getNativeSelectionProperties() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return null;
+        try { return engine.nativeSelectionProperties(h); }
+        catch (Throwable error) {
+            report("خواندن مشخصات عارضه انتخاب‌شده ناموفق بود: " + error.getMessage());
+            return null;
+        }
+    }
+
+    /** Set one native object property; the engine validates the property and value. */
+    public boolean setNativeSelectionProperty(String key, String value) {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released || key == null || key.trim().isEmpty()) return false;
+        try {
+            boolean accepted = engine.nativeEditSetProperty(h, key.trim(), value == null ? "" : value);
+            if (accepted) scheduleFrame();
+            return accepted;
+        } catch (Throwable error) {
+            report("ویرایش مشخصه عارضه ناموفق بود: " + error.getMessage());
+            return false;
+        }
+    }
+
+    /** Commit pending native object-property edits through the uCAD edit session. */
+    public String applyNativeSelectionEdits() {
+        long h = handle;
+        if (h == 0L || !drawingLoaded || released) return "نقشه‌ای برای ثبت ویرایش وجود ندارد.";
+        try {
+            String result = engine.nativeApplyEdits(h);
+            scheduleFrame();
+            return result == null || result.trim().isEmpty() ? "ویرایش مشخصات در موتور uCAD ثبت شد." : result;
+        } catch (Throwable error) {
+            return "ثبت ویرایش عارضه ناموفق بود: " + error.getMessage();
+        }
+    }
+
     public boolean beginNativePickMode() {
         nativePickMode = false;
         activeNativeDrawTool = -1;
@@ -901,9 +939,12 @@ public final class NativeCadCanvasView extends SurfaceView
                 try {
                     String selected = engine.nativeChooseObject(h, event.getX(), event.getY(), 0L, false);
                     String properties = engine.nativeSelectionProperties(h);
-                    String message = selected != null && !selected.isEmpty() ? selected
-                            : (properties == null || properties.isEmpty() ? "عارضه‌ای در محل انتخاب‌شده پیدا نشد." : properties);
-                    report(message);
+                    if (properties != null && !properties.trim().isEmpty()) {
+                        report("NATIVE_SELECTION:" + properties);
+                    } else {
+                        report(selected != null && !selected.isEmpty()
+                                ? selected : "عارضه‌ای در محل انتخاب‌شده پیدا نشد.");
+                    }
                     scheduleFrame();
                 } catch (Throwable error) {
                     report("انتخاب عارضه در uCAD ناموفق بود: " + error.getMessage());
