@@ -53,6 +53,10 @@ class NativeSurveyToolOverlay(
     fun activateLine() = activate(Tool.LINE, NativeBridge.DRAW_LINE)
     fun activatePolyline() = activate(Tool.POLYLINE, NativeBridge.DRAW_POLYLINE)
     fun activateCoordinate() {
+        if (pendingVerification) {
+            status("نتیجهٔ LINE/POLYLINE قبلی هنوز تأیید نشده؛ ابتدا FINISH را دوباره بزن.")
+            return
+        }
         cancel()
         tool = Tool.COORDINATE
         visibility = VISIBLE
