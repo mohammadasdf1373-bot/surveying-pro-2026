@@ -659,25 +659,34 @@ class NativeCanvasActivity : Activity() {
             features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
         }
         val collection = JSONObject().put("type", "FeatureCollection").put("features", features).toString()
-        if (liveAutoLineEnabled) {
-            if (!canvas.isNativePolylineToolActive()) {
-                liveAutoLineEnabled = canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
-            }
+        val result = canvas.importSurveyGeoJson(collection, "GSI Points")
+        val importFailed = result.contains("ناموفق") || result.contains("خطا") ||
+            result.contains("failed", true) || result.contains("error", true)
+        if (importFailed) {
+            liveGsiPoints.addAll(0, batch)
+            status.text = result
+        } else {
+            livePointCount += batch.size
             if (liveAutoLineEnabled) {
-                batch.forEach { point ->
-                    val lineResult = canvas.appendNativeSurveyVertex(point.easting, point.northing)
-                    if (lineResult.contains("ناموفق") || lineResult.contains("فعال نیست")) {
-                        status.text = lineResult
-                        liveAutoLineEnabled = false
-                        liveAutoLineSuppressed = true
+                if (!canvas.isNativePolylineToolActive()) {
+                    liveAutoLineEnabled = canvas.activateDrawTool(NativeBridge.DRAW_POLYLINE)
+                }
+                if (liveAutoLineEnabled) {
+                    batch.forEach { point ->
+                        val lineResult = canvas.appendNativeSurveyVertex(point.easting, point.northing)
+                        if (lineResult.contains("ناموفق") || lineResult.contains("فعال نیست")) {
+                            status.text = lineResult
+                            liveAutoLineEnabled = false
+                            liveAutoLineSuppressed = true
+                        }
                     }
                 }
             }
+            status.text = if (result.isBlank())
+                "${batch.size} نقطه زنده وارد نقشه شد | مجموع برداشت زنده: $livePointCount"
+                else result
         }
-        val result = canvas.importSurveyGeoJson(collection, "GSI Points")
-        livePointCount += batch.size
-        status.text = if (result.isBlank()) "${batch.size} نقطه زنده وارد نقشه شد | مجموع برداشت زنده: $livePointCount" else result
-        if (liveGsiPoints.isNotEmpty() && !liveImportScheduled) {
+        if (liveGsiPoints.isNotEmpty() && !liveImportScheduled && !importFailed) {
             liveImportScheduled = true
             mainHandler.postDelayed({ liveImportScheduled = false; flushLiveGsiPoints() }, 350)
         }
