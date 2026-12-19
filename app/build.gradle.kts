@@ -15,6 +15,12 @@ android {
         versionName = "0.20"
     }
 
+    packaging {
+        jniLibs {
+            keepDebugSymbols += setOf("**/libucadmobile.so")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
