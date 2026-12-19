@@ -26,6 +26,27 @@ class FontLibraryManager(private val context: Context) {
 
     fun directoryPath(): String = root.absolutePath
 
+    /**
+     * DWG font tables may store SHX filenames in uppercase even when the
+     * selected font pack uses lowercase filenames. Android's filesystem is
+     * case-sensitive, so publish a harmless uppercase alias while retaining
+     * the original font file and basename.
+     */
+    private fun createUppercaseShxAliases() {
+        root.listFiles()?.filter { it.isFile && it.extension.equals("shx", ignoreCase = true) }?.forEach { source ->
+            val alias = File(root, source.name.uppercase(Locale.ROOT))
+            if (alias.name != source.name && !alias.exists()) {
+                try {
+                    source.inputStream().use { input ->
+                        FileOutputStream(alias).use { output -> input.copyTo(output) }
+                    }
+                } catch (_: Exception) {
+                    // Keep the original font available if an optional alias cannot be created.
+                }
+            }
+        }
+    }
+
     fun savedTreeUri(): Uri? = prefs.getString("tree_uri", null)?.let {
         try { Uri.parse(it) } catch (_: Exception) { null }
     }
@@ -100,6 +121,7 @@ class FontLibraryManager(private val context: Context) {
                     } ?: throw IllegalStateException("پوشه فونت قابل خواندن نیست.")
                 }
                 walk(treeId)
+                createUppercaseShxAliases()
                 prefs.edit().putString("tree_uri", treeUri.toString()).apply()
                 main.post { callback(Result(copied, skipped, unsupported, root), null) }
             } catch (error: Exception) {
