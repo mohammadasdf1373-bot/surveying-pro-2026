@@ -41,6 +41,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile long handle;
     private volatile boolean surfaceReady;
     private volatile boolean drawingLoaded;
+    private volatile String fontDirectory;
     private volatile boolean released;
     private boolean frameScheduled;
     private volatile boolean drawFrameDiagnosticPending;
@@ -92,12 +93,39 @@ public final class NativeCadCanvasView extends SurfaceView
         setOnTouchListener((view, event) -> handleTouch(event));
         try {
             handle = engine.nativeCreate(context.getResources().getDisplayMetrics().density);
+            if (handle != 0L) {
+                // Keep the native canvas on the drawing workspace, not its sample/welcome panel.
+                try { engine.nativeSetSampleOpen(handle, false); } catch (Throwable ignored) { }
+                applyDefaultFontDirectory();
+            }
             report(handle != 0L ? "بوم native uCAD آماده است؛ فایل DWG/DXF را باز کنید."
                     : "ساخت نمونه موتور uCAD ناموفق بود.");
         } catch (Throwable error) {
             report("راه‌اندازی موتور uCAD ناموفق بود: " + error.getClass().getSimpleName()
                     + " — " + error.getMessage());
         }
+    }
+
+    /** Configure uCAD to load CAD fonts from the app-managed copy of the user's selected folder. */
+    public void setFontDirectory(String directory) {
+        long h = handle;
+        if (h == 0L || released || directory == null || directory.trim().isEmpty()) return;
+        try {
+            fontDirectory = directory;
+            engine.nativeSetFontDir(h, directory);
+            engine.nativeSetSymbolFontDir(directory);
+            scheduleFrame();
+        } catch (Throwable error) {
+            report("تنظیم پوشه فونت‌های CAD ناموفق بود: " + error.getMessage());
+        }
+    }
+
+    private void applyDefaultFontDirectory() {
+        java.io.File base = activity.getExternalFilesDir(null);
+        if (base == null) base = activity.getFilesDir();
+        java.io.File fonts = new java.io.File(base, "Fonts");
+        if (!fonts.exists()) fonts.mkdirs();
+        setFontDirectory(fonts.getAbsolutePath());
     }
 
     public void openDrawing(Uri uri, String fileName) {
@@ -158,6 +186,14 @@ public final class NativeCadCanvasView extends SurfaceView
                         : activity.getContentResolver().openFileDescriptor(uri, "r");
                 if (descriptor == null) throw new IOException("فایل قابل خواندن نیست.");
                 int nativeFd = descriptor.detachFd();
+                // Rebind both per-canvas and global symbol-font paths immediately
+                // before parsing each DWG/DXF. The native engine resolves SHX
+                // references while opening the drawing, not only while painting.
+                String fonts = fontDirectory;
+                if (fonts != null && !fonts.trim().isEmpty()) {
+                    engine.nativeSetFontDir(handle, fonts);
+                    engine.nativeSetSymbolFontDir(fonts);
+                }
                 nativeMessage = engine.nativeOpenDrawingFd(handle, nativeFd, fileName);
                 boolean loaded = engine.nativeHasDrawing(handle);
                 if (loaded) engine.nativeFitView(handle);

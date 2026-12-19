@@ -122,6 +122,7 @@ class UnifiedDrawingEngine {
 class MainActivity : Activity() {
 
     private lateinit var usb: UsbManager
+    private lateinit var fontLibraryManager: FontLibraryManager
     private var usbReceiverRegistered = false
     private lateinit var usbDataReceiver: android.content.BroadcastReceiver
     private lateinit var toolsPanel: LinearLayout
@@ -198,11 +199,13 @@ class MainActivity : Activity() {
         private const val SAVE_NATIVE_PDF = 1009
         private const val SAVE_NATIVE_KML = 1010
         private const val SAVE_NATIVE_KMZ = 1011
+        private const val PICK_FONT_DIRECTORY = 1012
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         usb = getSystemService(USB_SERVICE) as UsbManager
+        fontLibraryManager = FontLibraryManager(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -387,6 +390,11 @@ class MainActivity : Activity() {
                 setMargins(dp(3), 0, dp(3), 0)
             })
         }
+
+        category("فونت", Color.rgb(82, 91, 145), listOf(
+            "انتخاب پوشه فونت" to { chooseFontDirectory() },
+            "به‌روزرسانی فونت‌ها" to { refreshFontLibrary() }
+        ))
 
         category("نقاط", Color.rgb(26, 116, 132), listOf(
             "کروزر مختصات" to {
@@ -2588,6 +2596,31 @@ class MainActivity : Activity() {
         startActivityForResult(intent, SAVE_CSV)
     }
 
+    private fun chooseFontDirectory() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, PICK_FONT_DIRECTORY)
+    }
+
+    private fun refreshFontLibrary() {
+        val uri = fontLibraryManager.savedTreeUri()
+        if (uri == null) {
+            chooseFontDirectory()
+            return
+        }
+        status.text = "در حال بررسی تغییرات پوشه فونت…"
+        fontLibraryManager.importTree(uri) { result, error ->
+            if (error != null || result == null) {
+                status.text = "به‌روزرسانی فونت‌ها ناموفق بود: ${error ?: "خطای نامشخص"}"
+            } else {
+                if (::nativeCadCanvas.isInitialized) nativeCadCanvas.setFontDirectory(result.directory.absolutePath)
+                status.text = "به‌روزرسانی انجام شد: ${result.copied} فونت جدید/تغییریافته، ${result.skipped} بدون تغییر، ${result.unsupported} فایل نامرتبط."
+            }
+        }
+    }
+
     private fun requestDxf() {
         if (points.isEmpty() && lines.isEmpty() && activeLine.isEmpty()) {
             status.text = "اطلاعاتی برای خروجی وجود ندارد."
@@ -2604,6 +2637,31 @@ class MainActivity : Activity() {
     @Deprecated("Use Activity Result API in a future update")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == PICK_FONT_DIRECTORY) {
+            if (resultCode != RESULT_OK) return
+            val treeUri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                try { contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                catch (_: SecurityException) { }
+            }
+            status.text = "در حال فهرست‌کردن و واردکردن فونت‌های پشتیبانی‌شده…"
+            fontLibraryManager.importTree(treeUri) { result, error ->
+                if (error != null || result == null) {
+                    status.text = "ورود پوشه فونت ناموفق بود: ${error ?: "خطای نامشخص"}"
+                } else {
+                    if (::nativeCadCanvas.isInitialized) nativeCadCanvas.setFontDirectory(result.directory.absolutePath)
+                    status.text = "کتابخانه فونت به‌روزرسانی شد: ${result.copied} فونت جدید/تغییریافته، ${result.skipped} بدون تغییر، ${result.unsupported} فایل نامرتبط. اسکن بعدی فقط هنگام به‌روزرسانی انجام می‌شود."
+                    Toast.makeText(this, "${result.copied} فونت وارد شد", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
 
         if (requestCode == SAVE_NATIVE_DWG || requestCode == SAVE_NATIVE_DXF) {
             if (resultCode != RESULT_OK) return

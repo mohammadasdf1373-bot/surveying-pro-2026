@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
@@ -15,6 +14,12 @@ android {
         versionName = "0.20"
     }
 
+    packaging {
+        jniLibs {
+            keepDebugSymbols += setOf("**/libucadmobile.so")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -27,10 +32,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 }
 
