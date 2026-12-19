@@ -41,6 +41,7 @@ public final class NativeCadCanvasView extends SurfaceView
     private volatile long handle;
     private volatile boolean surfaceReady;
     private volatile boolean drawingLoaded;
+    private volatile String fontDirectory;
     private volatile boolean released;
     private boolean frameScheduled;
     private volatile boolean drawFrameDiagnosticPending;
@@ -110,6 +111,7 @@ public final class NativeCadCanvasView extends SurfaceView
         long h = handle;
         if (h == 0L || released || directory == null || directory.trim().isEmpty()) return;
         try {
+            fontDirectory = directory;
             engine.nativeSetFontDir(h, directory);
             engine.nativeSetSymbolFontDir(directory);
             scheduleFrame();
@@ -184,6 +186,14 @@ public final class NativeCadCanvasView extends SurfaceView
                         : activity.getContentResolver().openFileDescriptor(uri, "r");
                 if (descriptor == null) throw new IOException("فایل قابل خواندن نیست.");
                 int nativeFd = descriptor.detachFd();
+                // Rebind both per-canvas and global symbol-font paths immediately
+                // before parsing each DWG/DXF. The native engine resolves SHX
+                // references while opening the drawing, not only while painting.
+                String fonts = fontDirectory;
+                if (fonts != null && !fonts.trim().isEmpty()) {
+                    engine.nativeSetFontDir(handle, fonts);
+                    engine.nativeSetSymbolFontDir(fonts);
+                }
                 nativeMessage = engine.nativeOpenDrawingFd(handle, nativeFd, fileName);
                 boolean loaded = engine.nativeHasDrawing(handle);
                 if (loaded) engine.nativeFitView(handle);
