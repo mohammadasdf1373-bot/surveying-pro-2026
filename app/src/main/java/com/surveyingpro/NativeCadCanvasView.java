@@ -119,8 +119,8 @@ public final class NativeCadCanvasView extends SurfaceView
     }
 
     private void applyDefaultFontDirectory() {
-        java.io.File base = context.getExternalFilesDir(null);
-        if (base == null) base = context.getFilesDir();
+        java.io.File base = activity.getExternalFilesDir(null);
+        if (base == null) base = activity.getFilesDir();
         java.io.File fonts = new java.io.File(base, "Fonts");
         if (!fonts.exists()) fonts.mkdirs();
         setFontDirectory(fonts.getAbsolutePath());
